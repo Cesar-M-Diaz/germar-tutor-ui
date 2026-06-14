@@ -1,0 +1,41 @@
+import type { APIRoute } from 'astro';
+import { getProviderConfig, fetchProviderModels } from '../../../../lib/providers';
+
+export const GET: APIRoute = async ({ params }) => {
+  const { providerId } = params;
+  if (!providerId) {
+    return new Response(JSON.stringify({ error: 'Missing providerId' }), {
+      status: 400,
+      headers: { 'Content-Type': 'application/json' },
+    });
+  }
+
+  const config = getProviderConfig(providerId);
+  if (!config) {
+    return new Response(JSON.stringify({ error: 'Provider not found' }), {
+      status: 404,
+      headers: { 'Content-Type': 'application/json' },
+    });
+  }
+
+  const apiKey = process.env[config.apiKeyEnv];
+  if (!apiKey) {
+    return new Response(JSON.stringify({ error: 'Provider not configured' }), {
+      status: 404,
+      headers: { 'Content-Type': 'application/json' },
+    });
+  }
+
+  try {
+    const models = await fetchProviderModels(providerId);
+    return new Response(JSON.stringify({ models }), {
+      headers: { 'Content-Type': 'application/json' },
+    });
+  } catch (err) {
+    const message = err instanceof Error ? err.message : 'Unknown error';
+    return new Response(
+      JSON.stringify({ error: message, fallback: true }),
+      { status: 502, headers: { 'Content-Type': 'application/json' } },
+    );
+  }
+};
