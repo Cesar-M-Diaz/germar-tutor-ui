@@ -36,7 +36,7 @@ const audioUrls = session.audioFiles
   .map((file) => {
     const match = file.match(/-part(\d+)\.ogg$/);
     if (!match) return null;
-    return `/api/audio/${session.date}/${session.topic}/${match[1]}`;
+    return `/api/audio/${session.date}/${session.topic}/part${match[1]}`;
   })
   .filter((url): url is string => url !== null);
 ---

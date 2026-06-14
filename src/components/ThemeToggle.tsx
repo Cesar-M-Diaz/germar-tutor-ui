@@ -22,7 +22,7 @@ export function ThemeToggle() {
   return (
     <button
       onClick={toggle}
-      className="rounded-md border border-zinc-700 px-3 py-1 text-sm hover:bg-zinc-800"
+      className="rounded-md border border-zinc-700 px-3 py-1 text-sm hover:bg-zinc-800 light:border-zinc-300 light:hover:bg-zinc-100"
       aria-label="Toggle theme"
     >
       {theme === 'dark' ? 'Oscuro' : 'Claro'}

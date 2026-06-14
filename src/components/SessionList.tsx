@@ -22,6 +22,9 @@ export function SessionList({ sessions }: Props) {
     });
   }, [sessions, query, selectedTopic]);
 
+  const activeBtn = 'bg-zinc-100 text-zinc-900 light:bg-zinc-900 light:text-white';
+  const inactiveBtn = 'bg-zinc-800 text-zinc-300 light:bg-zinc-100 light:text-zinc-600';
+
   return (
     <div>
       <div className="mb-6 flex flex-col gap-4 sm:flex-row sm:items-center sm:justify-between">
@@ -30,12 +33,12 @@ export function SessionList({ sessions }: Props) {
           value={query}
           onChange={(e) => setQuery(e.target.value)}
           placeholder="Buscar por titulo..."
-          className="w-full rounded-md border border-zinc-700 bg-zinc-900 px-4 py-2 text-zinc-100 placeholder-zinc-500 sm:w-72"
+          className="w-full rounded-md border border-zinc-700 bg-zinc-900 px-4 py-2 text-zinc-100 placeholder-zinc-500 sm:w-72 light:border-zinc-300 light:bg-white light:text-zinc-900 light:placeholder-zinc-400"
         />
         <div className="flex flex-wrap gap-2">
           <button
             onClick={() => setSelectedTopic(null)}
-            className={`rounded-full px-3 py-1 text-sm ${selectedTopic === null ? 'bg-zinc-100 text-zinc-900' : 'bg-zinc-800 text-zinc-300'}`}
+            className={`rounded-full px-3 py-1 text-sm ${selectedTopic === null ? activeBtn : inactiveBtn}`}
           >
             Todos
           </button>
@@ -43,7 +46,7 @@ export function SessionList({ sessions }: Props) {
             <button
               key={topic}
               onClick={() => setSelectedTopic(topic)}
-              className={`rounded-full px-3 py-1 text-sm ${selectedTopic === topic ? 'bg-zinc-100 text-zinc-900' : 'bg-zinc-800 text-zinc-300'}`}
+              className={`rounded-full px-3 py-1 text-sm ${selectedTopic === topic ? activeBtn : inactiveBtn}`}
             >
               {topic}
             </button>
@@ -52,7 +55,7 @@ export function SessionList({ sessions }: Props) {
       </div>
 
       {filtered.length === 0 ? (
-        <p className="text-zinc-500">No se encontraron sesiones.</p>
+        <p className="text-zinc-500 light:text-zinc-400">No se encontraron sesiones.</p>
       ) : (
         <div className="grid gap-4">
           {filtered.map((session) => (

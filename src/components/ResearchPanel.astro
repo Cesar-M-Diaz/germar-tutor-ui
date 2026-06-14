@@ -7,10 +7,10 @@ const { html } = Astro.props;
 ---
 
 {html && (
-  <details class="mt-8 rounded-lg border border-zinc-800 bg-zinc-900">
+  <details class="mt-8 rounded-lg border border-zinc-800 bg-zinc-900 light:border-zinc-200 light:bg-white">
     <summary class="cursor-pointer p-4 font-semibold">Ver research log</summary>
     <div
-      class="prose prose-invert max-w-none border-t border-zinc-800 p-4"
+      class="prose prose-invert max-w-none border-t border-zinc-800 p-4 light:prose light:border-zinc-200"
       set:html={html}
     />
   </details>

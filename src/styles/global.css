@@ -1,6 +1,8 @@
 @import "tailwindcss";
 @plugin "@tailwindcss/typography";
 
+@custom-variant light (&:where(.light, .light *));
+
 :root {
   color-scheme: dark;
 }

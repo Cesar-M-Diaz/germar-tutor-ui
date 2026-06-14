@@ -18,7 +18,7 @@ export function BilingualReader({ htmlEs, htmlDe }: Props) {
 
   const renderHtml = (html: string) => (
     <div
-      className="prose prose-invert max-w-none"
+      className="prose prose-invert max-w-none light:prose"
       dangerouslySetInnerHTML={{ __html: html }}
     />
   );
@@ -32,8 +32,8 @@ export function BilingualReader({ htmlEs, htmlDe }: Props) {
             onClick={() => setMode(key)}
             className={`rounded-md px-3 py-1 text-sm ${
               mode === key
-                ? 'bg-zinc-100 text-zinc-900'
-                : 'bg-zinc-800 text-zinc-300'
+                ? 'bg-zinc-100 text-zinc-900 light:bg-zinc-900 light:text-white'
+                : 'bg-zinc-800 text-zinc-300 light:bg-zinc-100 light:text-zinc-600'
             }`}
           >
             {label}
@@ -47,16 +47,16 @@ export function BilingualReader({ htmlEs, htmlDe }: Props) {
         }`}
       >
         {(mode === 'bilingual' || mode === 'de') && htmlDe && (
-          <article className="rounded-lg border border-zinc-800 bg-zinc-900 p-6">
-            <h3 className="mb-4 text-sm font-semibold uppercase tracking-wide text-zinc-500">
+          <article className="rounded-lg border border-zinc-800 bg-zinc-900 p-6 light:border-zinc-200 light:bg-white">
+            <h3 className="mb-4 text-sm font-semibold uppercase tracking-wide text-zinc-500 light:text-zinc-400">
               Aleman
             </h3>
             {renderHtml(htmlDe)}
           </article>
         )}
         {(mode === 'bilingual' || mode === 'es') && htmlEs && (
-          <article className="rounded-lg border border-zinc-800 bg-zinc-900 p-6">
-            <h3 className="mb-4 text-sm font-semibold uppercase tracking-wide text-zinc-500">
+          <article className="rounded-lg border border-zinc-800 bg-zinc-900 p-6 light:border-zinc-200 light:bg-white">
+            <h3 className="mb-4 text-sm font-semibold uppercase tracking-wide text-zinc-500 light:text-zinc-400">
               Espanol
             </h3>
             {renderHtml(htmlEs)}

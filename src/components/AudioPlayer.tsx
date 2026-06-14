@@ -41,7 +41,28 @@ export function AudioPlayer({ urls }: Props) {
     if (!audio) return;
 
     const onTime = () => setCurrentTime(audio.currentTime);
-    const onDuration = () => setDuration(audio.duration || 0);
+    const onDuration = () => {
+      const d = audio.duration;
+      if (isFinite(d) && d > 0) {
+        setDuration(d);
+      }
+    };
+    const onLoadedMetadata = () => {
+      const d = audio.duration;
+      if (isFinite(d) && d > 0) {
+        setDuration(d);
+      } else {
+        audio.currentTime = 1e101;
+        const fixDuration = () => {
+          audio.removeEventListener('timeupdate', fixDuration);
+          audio.currentTime = 0;
+          if (isFinite(audio.duration) && audio.duration > 0) {
+            setDuration(audio.duration);
+          }
+        };
+        audio.addEventListener('timeupdate', fixDuration);
+      }
+    };
     const onEnded = () => {
       if (currentIndex < urls.length - 1) {
         setCurrentIndex((i) => i + 1);
@@ -56,12 +77,14 @@ export function AudioPlayer({ urls }: Props) {
 
     audio.addEventListener('timeupdate', onTime);
     audio.addEventListener('durationchange', onDuration);
+    audio.addEventListener('loadedmetadata', onLoadedMetadata);
     audio.addEventListener('ended', onEnded);
     audio.addEventListener('error', onError);
 
     return () => {
       audio.removeEventListener('timeupdate', onTime);
       audio.removeEventListener('durationchange', onDuration);
+      audio.removeEventListener('loadedmetadata', onLoadedMetadata);
       audio.removeEventListener('ended', onEnded);
       audio.removeEventListener('error', onError);
     };
@@ -95,25 +118,25 @@ export function AudioPlayer({ urls }: Props) {
   };
 
   return (
-    <div className="fixed bottom-0 left-0 right-0 z-50 border-t border-zinc-800 bg-zinc-900 px-4 py-4 shadow-lg">
+    <div className="fixed bottom-0 left-0 right-0 z-50 border-t border-zinc-800 bg-zinc-900 px-4 py-4 shadow-lg light:border-zinc-200 light:bg-white">
       <div className="mx-auto flex max-w-6xl flex-col gap-3">
         <div className="flex items-center justify-between text-sm">
-          <span className="truncate font-medium text-zinc-200">Reproductor de audio</span>
-          <span className="text-zinc-400">Parte {currentIndex + 1} de {urls.length}</span>
+          <span className="truncate font-medium text-zinc-200 light:text-zinc-700">Reproductor de audio</span>
+          <span className="text-zinc-400 light:text-zinc-500">Parte {currentIndex + 1} de {urls.length}</span>
         </div>
 
         <div className="flex items-center gap-3">
           <button
             onClick={() => setCurrentIndex((i) => Math.max(0, i - 1))}
             disabled={currentIndex === 0}
-            className="rounded-md bg-zinc-800 px-3 py-2 text-zinc-200 disabled:opacity-40"
+            className="rounded-md bg-zinc-800 px-3 py-2 text-zinc-200 disabled:opacity-40 light:bg-zinc-100 light:text-zinc-700"
           >
             Anterior
           </button>
 
           <button
             onClick={() => setIsPlaying((p) => !p)}
-            className="rounded-md bg-zinc-100 px-5 py-2 font-semibold text-zinc-900"
+            className="rounded-md bg-zinc-100 px-5 py-2 font-semibold text-zinc-900 light:bg-zinc-900 light:text-white"
           >
             {isPlaying ? 'Pausa' : 'Reproducir'}
           </button>
@@ -123,7 +146,7 @@ export function AudioPlayer({ urls }: Props) {
               setCurrentIndex((i) => Math.min(urls.length - 1, i + 1))
             }
             disabled={currentIndex === urls.length - 1}
-            className="rounded-md bg-zinc-800 px-3 py-2 text-zinc-200 disabled:opacity-40"
+            className="rounded-md bg-zinc-800 px-3 py-2 text-zinc-200 disabled:opacity-40 light:bg-zinc-100 light:text-zinc-700"
           >
             Siguiente
           </button>
@@ -144,14 +167,14 @@ export function AudioPlayer({ urls }: Props) {
             />
           </div>
 
-          <span className="w-20 text-right text-sm text-zinc-400">
+          <span className="w-20 text-right text-sm text-zinc-400 light:text-zinc-500">
             {formatTime(currentTime)} / {formatTime(duration)}
           </span>
 
           <select
             value={playbackRate}
             onChange={(e) => setPlaybackRate(Number(e.target.value))}
-            className="rounded-md border border-zinc-700 bg-zinc-950 px-2 py-2 text-sm text-zinc-200"
+            className="rounded-md border border-zinc-700 bg-zinc-950 px-2 py-2 text-sm text-zinc-200 light:border-zinc-300 light:bg-white light:text-zinc-700"
           >
             {SPEEDS.map((s) => (
               <option key={s} value={s}>{s}x</option>

@@ -72,14 +72,31 @@ function loadLastSession(outputDir: string): LastSessionJson | null {
   }
 }
 
+function extractFirstHeading(filePath: string | null): string | null {
+  if (!filePath) return null;
+  try {
+    const content = fs.readFileSync(filePath, 'utf-8');
+    const match = content.match(/^#\s+(.+)$/m);
+    return match ? match[1].trim() : null;
+  } catch {
+    return null;
+  }
+}
+
 function buildSession(group: FileGroup, lastSession: LastSessionJson | null, outputDir: string): Session {
   const isLast = lastSession?.date === group.date && lastSession?.text_files.es?.startsWith(`${group.date}-${group.topic}`);
+
+  const fallbackEs = group.es?.replace(/\.md$/, '') ?? `${group.date}-${group.topic}`;
+  const fallbackDe = group.de?.replace(/\.md$/, '') ?? `${group.date}-${group.topic}`;
+
+  const headingEs = group.es ? extractFirstHeading(path.join(outputDir, group.es)) : null;
+  const headingDe = group.de ? extractFirstHeading(path.join(outputDir, group.de)) : null;
 
   return {
     date: group.date,
     topic: group.topic,
-    titleEs: isLast ? lastSession!.title_es : group.es?.replace(/\.md$/, '') ?? `${group.date}-${group.topic}`,
-    titleDe: isLast ? lastSession!.title_de : group.de?.replace(/\.md$/, '') ?? `${group.date}-${group.topic}`,
+    titleEs: isLast ? lastSession!.title_es : (headingEs ?? fallbackEs),
+    titleDe: isLast ? lastSession!.title_de : (headingDe ?? fallbackDe),
     wordCount: isLast ? lastSession!.word_count : undefined,
     difficultyLevel: isLast ? lastSession!.difficulty_level : undefined,
     textFiles: { es: group.es, de: group.de },
