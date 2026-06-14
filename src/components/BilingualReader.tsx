@@ -24,7 +24,7 @@ export function BilingualReader({ htmlEs, htmlDe, onSelect }: Props) {
       const sel = window.getSelection();
       console.log('[BilingualReader] mouseup, selection:', sel?.toString());
       if (!sel || sel.isCollapsed || sel.toString().trim().length === 0) {
-        onSelect?.(null);
+        // Don't clear immediately on empty mouseup to avoid race with popover
         return;
       }
 
@@ -32,7 +32,6 @@ export function BilingualReader({ htmlEs, htmlDe, onSelect }: Props) {
       const rect = range.getBoundingClientRect();
       console.log('[BilingualReader] range rect:', rect);
       if (rect.width === 0 && rect.height === 0) {
-        onSelect?.(null);
         return;
       }
 
@@ -43,7 +42,6 @@ export function BilingualReader({ htmlEs, htmlDe, onSelect }: Props) {
 
       const text = sel.toString().trim();
       if (text.length === 0) {
-        onSelect?.(null);
         return;
       }
 
@@ -53,8 +51,15 @@ export function BilingualReader({ htmlEs, htmlDe, onSelect }: Props) {
 
     const handleSelectionChange = () => {
       const sel = window.getSelection();
+      console.log('[BilingualReader] selectionchange, collapsed:', sel?.isCollapsed);
       if (!sel || sel.isCollapsed) {
-        onSelect?.(null);
+        // Delay clear to allow popover click to register
+        window.setTimeout(() => {
+          const currentSel = window.getSelection();
+          if (!currentSel || currentSel.isCollapsed) {
+            onSelect?.(null);
+          }
+        }, 200);
       }
     };
 
