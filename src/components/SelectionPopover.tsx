@@ -61,7 +61,7 @@ export function SelectionPopover({ selection, onSave, onTranslate, onGrammar, on
     <div
       ref={ref}
       className="fixed z-[9999] flex gap-1 rounded-lg border border-zinc-700 bg-zinc-900 p-1 shadow-2xl light:border-zinc-300 light:bg-white"
-      style={{ top: `${position.top}px`, left: `${position.left}px` }}
+      style={{ top: `${position.top}px`, left: `${position.left}px`, minWidth: '200px' }}
     >
       <button
         onClick={(e) => { e.stopPropagation(); onSave(selection); }}

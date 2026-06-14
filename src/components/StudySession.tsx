@@ -29,6 +29,7 @@ export function StudySession({ htmlEs, htmlDe, sessionDate, sessionTopic }: Prop
   }, []);
 
   const handleSelect = useCallback((sel: SelectionData | null) => {
+    console.log('[StudySession] handleSelect', sel);
     setSelection(sel);
   }, []);
 
