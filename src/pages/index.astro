@@ -1,8 +1,13 @@
 ---
 import Layout from '../layouts/Layout.astro';
+import { SessionList } from '../components/SessionList';
+import { scanSessions } from '../lib/sessions';
+import { getOutputDir } from '../lib/config';
+
+const sessions = scanSessions(getOutputDir());
 ---
 
 <Layout>
   <h1 class="mb-6 text-3xl font-bold">Feeds de aprendizaje</h1>
-  <p>La lista de sesiones se cargara aqui.</p>
+  <SessionList sessions={sessions} client:load />
 </Layout>

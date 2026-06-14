@@ -1,0 +1,65 @@
+import { useMemo, useState } from 'react';
+import type { Session } from '../types/session';
+import { SessionCard } from './SessionCard';
+
+interface Props {
+  sessions: Session[];
+}
+
+const TOPICS = ['ia', 'politik', 'china', 'colombia', 'llm-hardware'];
+
+export function SessionList({ sessions }: Props) {
+  const [query, setQuery] = useState('');
+  const [selectedTopic, setSelectedTopic] = useState<string | null>(null);
+
+  const filtered = useMemo(() => {
+    return sessions.filter((s) => {
+      const matchesTopic = selectedTopic ? s.topic === selectedTopic : true;
+      const matchesQuery = query
+        ? `${s.titleEs} ${s.titleDe}`.toLowerCase().includes(query.toLowerCase())
+        : true;
+      return matchesTopic && matchesQuery;
+    });
+  }, [sessions, query, selectedTopic]);
+
+  return (
+    <div>
+      <div className="mb-6 flex flex-col gap-4 sm:flex-row sm:items-center sm:justify-between">
+        <input
+          type="text"
+          value={query}
+          onChange={(e) => setQuery(e.target.value)}
+          placeholder="Buscar por titulo..."
+          className="w-full rounded-md border border-zinc-700 bg-zinc-900 px-4 py-2 text-zinc-100 placeholder-zinc-500 sm:w-72"
+        />
+        <div className="flex flex-wrap gap-2">
+          <button
+            onClick={() => setSelectedTopic(null)}
+            className={`rounded-full px-3 py-1 text-sm ${selectedTopic === null ? 'bg-zinc-100 text-zinc-900' : 'bg-zinc-800 text-zinc-300'}`}
+          >
+            Todos
+          </button>
+          {TOPICS.map((topic) => (
+            <button
+              key={topic}
+              onClick={() => setSelectedTopic(topic)}
+              className={`rounded-full px-3 py-1 text-sm ${selectedTopic === topic ? 'bg-zinc-100 text-zinc-900' : 'bg-zinc-800 text-zinc-300'}`}
+            >
+              {topic}
+            </button>
+          ))}
+        </div>
+      </div>
+
+      {filtered.length === 0 ? (
+        <p className="text-zinc-500">No se encontraron sesiones.</p>
+      ) : (
+        <div className="grid gap-4">
+          {filtered.map((session) => (
+            <SessionCard key={`${session.date}-${session.topic}`} session={session} />
+          ))}
+        </div>
+      )}
+    </div>
+  );
+}
