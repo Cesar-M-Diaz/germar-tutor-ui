@@ -19,15 +19,15 @@ const session = sessions.find((s) => s.date === date && s.topic === topic);
 if (!session) {
   return Astro.redirect('/404');
 }
-
-const audioSrc = session.audioFiles[0]
-  ? `/api/audio/${session.date}/${session.topic}/${session.audioFiles[0].part}`
-  : '';
 ---
 
 <Layout title={`${session.titleEs} | German News Feed`}>
   <BilingualReader session={session} />
-  {audioSrc ? (
-    <AudioPlayer src={audioSrc} title={session.titleEs} client:load />
-  ) : null}
+  <AudioPlayer
+    date={session.date}
+    topic={session.topic}
+    title={session.titleEs}
+    audioFiles={session.audioFiles}
+    client:load
+  />
 </Layout>
