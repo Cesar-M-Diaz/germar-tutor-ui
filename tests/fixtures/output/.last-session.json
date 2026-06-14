@@ -1,0 +1,21 @@
+{
+  "date": "2026-06-12",
+  "day_of_week": "Friday",
+  "scheduled_topic": "LLM Hardware & Modelos Locales",
+  "actual_topic": "LLM Hardware & Modelos Locales",
+  "title_es": "La Revolucion del Hardware Local para LLM",
+  "title_de": "Die Revolution der lokalen Hardware fuer KI-Modelle",
+  "grammar_structures": [],
+  "word_count": 1095,
+  "difficulty_level": "B1-B2",
+  "text_files": {
+    "es": "2026-06-12-llm-hardware-es.md",
+    "de": "2026-06-12-llm-hardware-de.md"
+  },
+  "research_file": "2026-06-12-llm-hardware-research.md",
+  "audio_files": [
+    "2026-06-12-llm-hardware-part1.ogg",
+    "2026-06-12-llm-hardware-part2.ogg"
+  ],
+  "output_dir": "/home/cesardiaz/.hermes/cron/output/german-news-feed"
+}
