@@ -1,6 +1,6 @@
 import fs from 'node:fs';
 import path from 'node:path';
-import { createOpenAI } from '@ai-sdk/openai-compatible';
+import { createOpenAICompatible } from '@ai-sdk/openai-compatible';
 import type { LanguageModel } from 'ai';
 import type { ProvidersConfigFile, ProviderConfig, AvailableProvider, ModelInfo } from '../types/provider';
 
@@ -41,7 +41,7 @@ export function getModel(providerId: string, modelId: string): LanguageModel {
   if (!apiKey) {
     throw new Error(`Provider ${providerId} is not configured (missing ${providerConfig.apiKeyEnv})`);
   }
-  const provider = createOpenAI({
+  const provider = createOpenAICompatible({
     baseURL: providerConfig.baseURL,
     apiKey,
     name: providerConfig.name,

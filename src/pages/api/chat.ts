@@ -56,5 +56,5 @@ export const POST: APIRoute = async ({ request }) => {
     messages,
   });
 
-  return result.toDataStreamResponse();
+  return result.toUIMessageStreamResponse();
 };

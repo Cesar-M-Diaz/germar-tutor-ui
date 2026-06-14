@@ -43,13 +43,13 @@ export function getWordsBySession(
   return db.prepare(`
     SELECT * FROM vocabulary
     WHERE session_date = ? AND session_topic = ?
-    ORDER BY created_at DESC
+    ORDER BY created_at DESC, rowid DESC
   `).all(session_date, session_topic) as Vocabulary[];
 }
 
 export function getAllWords(db: DatabaseType): Vocabulary[] {
   return db.prepare(`
-    SELECT * FROM vocabulary ORDER BY created_at DESC
+    SELECT * FROM vocabulary ORDER BY created_at DESC, rowid DESC
   `).all() as Vocabulary[];
 }
 
