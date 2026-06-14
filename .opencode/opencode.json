@@ -26,9 +26,9 @@
       }
     },
     "explore": {
-      "model": "kimi-for-coding/k2p7",
+      "model": "opencode-go/mimo-v2.5",
       "temperature": 0.1,
-      "description": "Revisa codigo, specs y calidad sin modificar archivos",
+      "description": "Explora codigo y datos sin modificar archivos",
       "permission": {
         "read": "allow",
         "edit": "deny",
