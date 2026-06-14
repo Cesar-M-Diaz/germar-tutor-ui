@@ -1,8 +1,9 @@
-import { useState } from 'react';
+import { useState, useRef, useEffect } from 'react';
 
 interface Props {
   htmlEs: string | null;
   htmlDe: string | null;
+  onSelect?: (selection: { text: string; rect: DOMRect; language: 'de' | 'es' } | null) => void;
 }
 
 type Mode = 'bilingual' | 'de' | 'es';
@@ -13,8 +14,54 @@ const MODES: { key: Mode; label: string }[] = [
   { key: 'es', label: 'Solo espanol' },
 ];
 
-export function BilingualReader({ htmlEs, htmlDe }: Props) {
+export function BilingualReader({ htmlEs, htmlDe, onSelect }: Props) {
   const [mode, setMode] = useState<Mode>('bilingual');
+  const deRef = useRef<HTMLDivElement>(null);
+  const esRef = useRef<HTMLDivElement>(null);
+
+  useEffect(() => {
+    const handleMouseUp = () => {
+      const sel = window.getSelection();
+      if (!sel || sel.isCollapsed || sel.toString().trim().length === 0) {
+        onSelect?.(null);
+        return;
+      }
+
+      const range = sel.getRangeAt(0);
+      const rect = range.getBoundingClientRect();
+      if (rect.width === 0 && rect.height === 0) {
+        onSelect?.(null);
+        return;
+      }
+
+      let language: 'de' | 'es' = 'de';
+      if (esRef.current && esRef.current.contains(range.commonAncestorContainer)) {
+        language = 'es';
+      }
+
+      const text = sel.toString().trim();
+      if (text.length === 0) {
+        onSelect?.(null);
+        return;
+      }
+
+      onSelect?.({ text, rect, language });
+    };
+
+    const handleSelectionChange = () => {
+      const sel = window.getSelection();
+      if (!sel || sel.isCollapsed) {
+        onSelect?.(null);
+      }
+    };
+
+    document.addEventListener('mouseup', handleMouseUp);
+    document.addEventListener('selectionchange', handleSelectionChange);
+    return () => {
+      document.removeEventListener('mouseup', handleMouseUp);
+      document.removeEventListener('selectionchange', handleSelectionChange);
+    };
+  }, [onSelect]);
 
   const renderHtml = (html: string) => (
     <div
@@ -47,7 +94,10 @@ export function BilingualReader({ htmlEs, htmlDe }: Props) {
         }`}
       >
         {(mode === 'bilingual' || mode === 'de') && htmlDe && (
-          <article className="rounded-lg border border-zinc-800 bg-zinc-900 p-6 light:border-zinc-200 light:bg-white">
+          <article
+            ref={deRef}
+            className="rounded-lg border border-zinc-800 bg-zinc-900 p-6 light:border-zinc-200 light:bg-white"
+          >
             <h3 className="mb-4 text-sm font-semibold uppercase tracking-wide text-zinc-500 light:text-zinc-400">
               Aleman
             </h3>
@@ -55,7 +105,10 @@ export function BilingualReader({ htmlEs, htmlDe }: Props) {
           </article>
         )}
         {(mode === 'bilingual' || mode === 'es') && htmlEs && (
-          <article className="rounded-lg border border-zinc-800 bg-zinc-900 p-6 light:border-zinc-200 light:bg-white">
+          <article
+            ref={esRef}
+            className="rounded-lg border border-zinc-800 bg-zinc-900 p-6 light:border-zinc-200 light:bg-white"
+          >
             <h3 className="mb-4 text-sm font-semibold uppercase tracking-wide text-zinc-500 light:text-zinc-400">
               Espanol
             </h3>
