@@ -9,3 +9,8 @@ export function getOutputDir(): string {
 export function getAllowedAudioDir(): string {
   return path.resolve(getOutputDir());
 }
+
+export function getDataDir(): string {
+  const defaultDir = path.join(process.env.HOME ?? '/tmp', '.germar-tutor', 'data');
+  return process.env.DATA_DIR ?? defaultDir;
+}

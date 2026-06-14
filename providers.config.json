@@ -1,0 +1,41 @@
+{
+  "providers": [
+    {
+      "id": "opencode-go",
+      "name": "OpenCode Go",
+      "baseURL": "http://localhost:<PORT>/v1",
+      "apiKeyEnv": "OPENCODE_GO_API_KEY"
+    },
+    {
+      "id": "kimi",
+      "name": "Kimi (Moonshot)",
+      "baseURL": "https://api.moonshot.cn/v1",
+      "apiKeyEnv": "KIMI_API_KEY"
+    },
+    {
+      "id": "openrouter",
+      "name": "OpenRouter",
+      "baseURL": "https://openrouter.ai/api/v1",
+      "apiKeyEnv": "OPENROUTER_API_KEY"
+    },
+    {
+      "id": "deepseek",
+      "name": "DeepSeek",
+      "baseURL": "https://api.deepseek.com/v1",
+      "apiKeyEnv": "DEEPSEEK_API_KEY"
+    },
+    {
+      "id": "glm",
+      "name": "GLM (Zhipu)",
+      "baseURL": "https://open.bigmodel.cn/api/paas/v4",
+      "apiKeyEnv": "GLM_API_KEY"
+    },
+    {
+      "id": "lmstudio",
+      "name": "LM Studio (local)",
+      "baseURL": "http://127.0.0.1:1234/v1",
+      "apiKeyEnv": "LMSTUDIO_API_KEY"
+    }
+  ],
+  "defaultProvider": "opencode-go"
+}
