@@ -69,6 +69,14 @@ export function StudySession({ htmlEs, htmlDe, sessionDate, sessionTopic }: Prop
 
   return (
     <>
+      <div className="mb-4 flex justify-end">
+        <button
+          onClick={() => setDrawerOpen(true)}
+          className="rounded-md bg-indigo-500 px-4 py-2 text-sm text-white hover:bg-indigo-600"
+        >
+          Abrir asistente de estudio
+        </button>
+      </div>
       <BilingualReader
         htmlEs={htmlEs}
         htmlDe={htmlDe}
