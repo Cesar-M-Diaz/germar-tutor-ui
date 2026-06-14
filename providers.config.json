@@ -3,7 +3,7 @@
     {
       "id": "opencode-go",
       "name": "OpenCode Go",
-      "baseURL": "http://localhost:<PORT>/v1",
+      "baseURL": "https://opencode.ai/zen/go/v1",
       "apiKeyEnv": "OPENCODE_GO_API_KEY"
     },
     {

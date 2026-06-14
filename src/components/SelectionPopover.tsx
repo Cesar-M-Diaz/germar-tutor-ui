@@ -60,23 +60,23 @@ export function SelectionPopover({ selection, onSave, onTranslate, onGrammar, on
   return (
     <div
       ref={ref}
-      className="fixed z-50 flex gap-1 rounded-lg border border-zinc-700 bg-zinc-900 p-1 shadow-xl light:border-zinc-300 light:bg-white"
+      className="fixed z-[9999] flex gap-1 rounded-lg border border-zinc-700 bg-zinc-900 p-1 shadow-2xl light:border-zinc-300 light:bg-white"
       style={{ top: `${position.top}px`, left: `${position.left}px` }}
     >
       <button
-        onClick={() => onSave(selection)}
+        onClick={(e) => { e.stopPropagation(); onSave(selection); }}
         className="rounded-md px-3 py-1.5 text-sm text-zinc-300 hover:bg-zinc-800 light:text-zinc-700 light:hover:bg-zinc-100"
       >
         Guardar
       </button>
       <button
-        onClick={() => onTranslate(selection)}
+        onClick={(e) => { e.stopPropagation(); onTranslate(selection); }}
         className="rounded-md bg-indigo-500 px-3 py-1.5 text-sm text-white hover:bg-indigo-600"
       >
         Traducir
       </button>
       <button
-        onClick={() => onGrammar(selection)}
+        onClick={(e) => { e.stopPropagation(); onGrammar(selection); }}
         className="rounded-md px-3 py-1.5 text-sm text-zinc-300 hover:bg-zinc-800 light:text-zinc-700 light:hover:bg-zinc-100"
       >
         Gramática

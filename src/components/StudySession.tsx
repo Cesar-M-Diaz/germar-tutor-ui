@@ -15,7 +15,7 @@ export function StudySession({ htmlEs, htmlDe, sessionDate, sessionTopic }: Prop
   const [drawerOpen, setDrawerOpen] = useState(false);
   const [seed, setSeed] = useState<DrawerSeed | null>(null);
   const [activeProvider, setActiveProvider] = useState('opencode-go');
-  const [activeModel, setActiveModel] = useState('');
+  const [activeModel, setActiveModel] = useState('glm-5.1');
 
   useEffect(() => {
     const saved = localStorage.getItem('germar-active-model');
@@ -33,6 +33,7 @@ export function StudySession({ htmlEs, htmlDe, sessionDate, sessionTopic }: Prop
   }, []);
 
   const handleSave = useCallback(async (sel: SelectionData) => {
+    console.log('[StudySession] handleSave', sel.text);
     await fetch('/api/vocabulary', {
       method: 'POST',
       headers: { 'Content-Type': 'application/json' },
@@ -46,12 +47,14 @@ export function StudySession({ htmlEs, htmlDe, sessionDate, sessionTopic }: Prop
   }, [sessionDate, sessionTopic]);
 
   const handleTranslate = useCallback((sel: SelectionData) => {
+    console.log('[StudySession] handleTranslate', sel.text);
     setSeed({ text: sel.text, mode: 'translate', rect: sel.rect });
     setDrawerOpen(true);
     setSelection(null);
   }, []);
 
   const handleGrammar = useCallback((sel: SelectionData) => {
+    console.log('[StudySession] handleGrammar', sel.text);
     setSeed({ text: sel.text, mode: 'grammar', rect: sel.rect });
     setDrawerOpen(true);
     setSelection(null);

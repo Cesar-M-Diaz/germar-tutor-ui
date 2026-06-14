@@ -22,6 +22,7 @@ export function BilingualReader({ htmlEs, htmlDe, onSelect }: Props) {
   useEffect(() => {
     const handleMouseUp = () => {
       const sel = window.getSelection();
+      console.log('[BilingualReader] mouseup, selection:', sel?.toString());
       if (!sel || sel.isCollapsed || sel.toString().trim().length === 0) {
         onSelect?.(null);
         return;
@@ -29,6 +30,7 @@ export function BilingualReader({ htmlEs, htmlDe, onSelect }: Props) {
 
       const range = sel.getRangeAt(0);
       const rect = range.getBoundingClientRect();
+      console.log('[BilingualReader] range rect:', rect);
       if (rect.width === 0 && rect.height === 0) {
         onSelect?.(null);
         return;
@@ -45,6 +47,7 @@ export function BilingualReader({ htmlEs, htmlDe, onSelect }: Props) {
         return;
       }
 
+      console.log('[BilingualReader] selected:', text, language);
       onSelect?.({ text, rect, language });
     };
 
