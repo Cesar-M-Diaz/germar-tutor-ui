@@ -1,0 +1,17 @@
+---
+interface Props {
+  html: string | null;
+}
+
+const { html } = Astro.props;
+---
+
+{html && (
+  <details class="mt-8 rounded-lg border border-zinc-800 bg-zinc-900">
+    <summary class="cursor-pointer p-4 font-semibold">Ver research log</summary>
+    <div
+      class="prose prose-invert max-w-none border-t border-zinc-800 p-4"
+      set:html={html}
+    />
+  </details>
+)}

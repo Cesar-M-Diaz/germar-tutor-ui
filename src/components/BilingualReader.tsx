@@ -1,40 +1,68 @@
-import { useMemo } from 'react';
-import type { Session } from '../types/session';
+import { useState } from 'react';
 
 interface Props {
-  session: Session;
+  htmlEs: string | null;
+  htmlDe: string | null;
 }
 
-export function BilingualReader({ session }: Props) {
-  const paragraphs = useMemo(() => {
-    const esLines = session.textEs.split('\n').filter(Boolean);
-    const deLines = session.textDe.split('\n').filter(Boolean);
-    const count = Math.min(esLines.length, deLines.length);
-    return Array.from({ length: count }, (_, i) => ({
-      es: esLines[i].trim(),
-      de: deLines[i].trim(),
-    }));
-  }, [session]);
+type Mode = 'bilingual' | 'de' | 'es';
+
+const MODES: { key: Mode; label: string }[] = [
+  { key: 'bilingual', label: 'Bilingue' },
+  { key: 'de', label: 'Solo aleman' },
+  { key: 'es', label: 'Solo espanol' },
+];
+
+export function BilingualReader({ htmlEs, htmlDe }: Props) {
+  const [mode, setMode] = useState<Mode>('bilingual');
+
+  const renderHtml = (html: string) => (
+    <div
+      className="prose prose-invert max-w-none"
+      dangerouslySetInnerHTML={{ __html: html }}
+    />
+  );
 
   return (
-    <article className="mx-auto max-w-3xl">
-      <header className="mb-8">
-        <p className="mb-2 text-sm font-medium text-zinc-400">{session.date} · {session.topic}</p>
-        <h1 className="mb-3 text-2xl font-bold sm:text-3xl">{session.titleEs}</h1>
-        <h2 className="text-xl text-zinc-400 sm:text-2xl">{session.titleDe}</h2>
-      </header>
-
-      <section className="space-y-6">
-        {paragraphs.map((p, idx) => (
-          <div
-            key={idx}
-            className="rounded-lg border border-zinc-800 bg-zinc-900 p-4 sm:p-5"
+    <div>
+      <div className="mb-4 flex gap-2">
+        {MODES.map(({ key, label }) => (
+          <button
+            key={key}
+            onClick={() => setMode(key)}
+            className={`rounded-md px-3 py-1 text-sm ${
+              mode === key
+                ? 'bg-zinc-100 text-zinc-900'
+                : 'bg-zinc-800 text-zinc-300'
+            }`}
           >
-            <p className="mb-2 text-zinc-100">{p.es}</p>
-            <p className="text-zinc-400">{p.de}</p>
-          </div>
+            {label}
+          </button>
         ))}
-      </section>
-    </article>
+      </div>
+
+      <div
+        className={`grid gap-6 ${
+          mode === 'bilingual' ? 'lg:grid-cols-2' : 'grid-cols-1'
+        }`}
+      >
+        {(mode === 'bilingual' || mode === 'de') && htmlDe && (
+          <article className="rounded-lg border border-zinc-800 bg-zinc-900 p-6">
+            <h3 className="mb-4 text-sm font-semibold uppercase tracking-wide text-zinc-500">
+              Aleman
+            </h3>
+            {renderHtml(htmlDe)}
+          </article>
+        )}
+        {(mode === 'bilingual' || mode === 'es') && htmlEs && (
+          <article className="rounded-lg border border-zinc-800 bg-zinc-900 p-6">
+            <h3 className="mb-4 text-sm font-semibold uppercase tracking-wide text-zinc-500">
+              Espanol
+            </h3>
+            {renderHtml(htmlEs)}
+          </article>
+        )}
+      </div>
+    </div>
   );
 }

@@ -1,9 +1,12 @@
 ---
 import Layout from '../../../layouts/Layout.astro';
 import { BilingualReader } from '../../../components/BilingualReader';
+import ResearchPanel from '../../../components/ResearchPanel.astro';
 import { AudioPlayer } from '../../../components/AudioPlayer';
-import { scanSessions } from '../../../lib/sessions';
+import { loadSession } from '../../../lib/sessions';
 import { getOutputDir } from '../../../lib/config';
+import { remark } from 'remark';
+import html from 'remark-html';
 
 export function getStaticPaths() {
   return [];
@@ -14,20 +17,44 @@ if (!date || !topic) {
   return Astro.redirect('/404');
 }
 
-const sessions = scanSessions(getOutputDir());
-const session = sessions.find((s) => s.date === date && s.topic === topic);
+const session = loadSession(getOutputDir(), date, topic);
 if (!session) {
   return Astro.redirect('/404');
 }
+
+async function mdToHtml(md: string | null): Promise<string | null> {
+  if (!md) return null;
+  const result = await remark().use(html).process(md);
+  return String(result);
+}
+
+const htmlEs = await mdToHtml(session.contentEs);
+const htmlDe = await mdToHtml(session.contentDe);
+const htmlResearch = await mdToHtml(session.contentResearch);
+
+const audioUrls = session.audioFiles
+  .map((file) => {
+    const match = file.match(/-part(\d+)\.ogg$/);
+    if (!match) return null;
+    return `/api/audio/${session.date}/${session.topic}/${match[1]}`;
+  })
+  .filter((url): url is string => url !== null);
 ---
 
-<Layout title={`${session.titleEs} | German News Feed`}>
-  <BilingualReader session={session} />
-  <AudioPlayer
-    date={session.date}
-    topic={session.topic}
-    title={session.titleEs}
-    audioFiles={session.audioFiles}
-    client:load
-  />
+<Layout title={`${session.titleEs} — German Learning Feed`}>
+  <div class="mb-6">
+    <a href="/" class="text-sm text-zinc-400 hover:text-zinc-200">
+      Volver al inicio
+    </a>
+  </div>
+
+  <header class="mb-8">
+    <div class="mb-2 text-sm text-zinc-400">{session.date} · {session.topic}</div>
+    <h1 class="mb-2 text-3xl font-bold">{session.titleEs}</h1>
+    <p class="text-xl text-zinc-400">{session.titleDe}</p>
+  </header>
+
+  <BilingualReader htmlEs={htmlEs} htmlDe={htmlDe} client:load />
+  <ResearchPanel html={htmlResearch} />
+  <AudioPlayer urls={audioUrls} client:load />
 </Layout>

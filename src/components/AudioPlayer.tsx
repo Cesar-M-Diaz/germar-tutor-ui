@@ -1,20 +1,12 @@
 import { useEffect, useRef, useState } from 'react';
 
-interface AudioFile {
-  part: string;
-  filename: string;
-}
-
 interface Props {
-  date: string;
-  topic: string;
-  title: string;
-  audioFiles: AudioFile[];
+  urls: string[];
 }
 
 const SPEEDS = [0.75, 1, 1.25, 1.5];
 
-export function AudioPlayer({ date, topic, title, audioFiles }: Props) {
+export function AudioPlayer({ urls }: Props) {
   const audioRef = useRef<HTMLAudioElement>(null);
   const [currentIndex, setCurrentIndex] = useState(0);
   const [isPlaying, setIsPlaying] = useState(false);
@@ -23,10 +15,9 @@ export function AudioPlayer({ date, topic, title, audioFiles }: Props) {
   const [playbackRate, setPlaybackRate] = useState(1);
   const [error, setError] = useState<string | null>(null);
 
-  if (audioFiles.length === 0) return null;
+  if (urls.length === 0) return null;
 
-  const current = audioFiles[currentIndex];
-  const src = `/api/audio/${date}/${topic}/${current.part}`;
+  const currentUrl = urls[currentIndex];
 
   useEffect(() => {
     const audio = audioRef.current;
@@ -52,7 +43,7 @@ export function AudioPlayer({ date, topic, title, audioFiles }: Props) {
     const onTime = () => setCurrentTime(audio.currentTime);
     const onDuration = () => setDuration(audio.duration || 0);
     const onEnded = () => {
-      if (currentIndex < audioFiles.length - 1) {
+      if (currentIndex < urls.length - 1) {
         setCurrentIndex((i) => i + 1);
       } else {
         setIsPlaying(false);
@@ -74,7 +65,7 @@ export function AudioPlayer({ date, topic, title, audioFiles }: Props) {
       audio.removeEventListener('ended', onEnded);
       audio.removeEventListener('error', onError);
     };
-  }, [currentIndex, audioFiles.length]);
+  }, [currentIndex, urls.length]);
 
   useEffect(() => {
     const audio = audioRef.current;
@@ -107,8 +98,8 @@ export function AudioPlayer({ date, topic, title, audioFiles }: Props) {
     <div className="fixed bottom-0 left-0 right-0 z-50 border-t border-zinc-800 bg-zinc-900 px-4 py-4 shadow-lg">
       <div className="mx-auto flex max-w-6xl flex-col gap-3">
         <div className="flex items-center justify-between text-sm">
-          <span className="truncate font-medium text-zinc-200">{title}</span>
-          <span className="text-zinc-400">Parte {currentIndex + 1} de {audioFiles.length}</span>
+          <span className="truncate font-medium text-zinc-200">Reproductor de audio</span>
+          <span className="text-zinc-400">Parte {currentIndex + 1} de {urls.length}</span>
         </div>
 
         <div className="flex items-center gap-3">
@@ -117,22 +108,24 @@ export function AudioPlayer({ date, topic, title, audioFiles }: Props) {
             disabled={currentIndex === 0}
             className="rounded-md bg-zinc-800 px-3 py-2 text-zinc-200 disabled:opacity-40"
           >
-            Prev
+            Anterior
           </button>
 
           <button
             onClick={() => setIsPlaying((p) => !p)}
             className="rounded-md bg-zinc-100 px-5 py-2 font-semibold text-zinc-900"
           >
-            {isPlaying ? 'Pause' : 'Play'}
+            {isPlaying ? 'Pausa' : 'Reproducir'}
           </button>
 
           <button
-            onClick={() => setCurrentIndex((i) => Math.min(audioFiles.length - 1, i + 1))}
-            disabled={currentIndex === audioFiles.length - 1}
+            onClick={() =>
+              setCurrentIndex((i) => Math.min(urls.length - 1, i + 1))
+            }
+            disabled={currentIndex === urls.length - 1}
             className="rounded-md bg-zinc-800 px-3 py-2 text-zinc-200 disabled:opacity-40"
           >
-            Next
+            Siguiente
           </button>
 
           <div className="mx-2 flex-1">
@@ -169,7 +162,7 @@ export function AudioPlayer({ date, topic, title, audioFiles }: Props) {
         {error ? <p className="text-sm text-red-400">{error}</p> : null}
       </div>
 
-      <audio ref={audioRef} src={src} preload="metadata" />
+      <audio ref={audioRef} src={currentUrl} preload="metadata" />
     </div>
   );
 }
