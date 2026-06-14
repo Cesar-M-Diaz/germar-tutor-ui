@@ -1,6 +1,6 @@
 ---
 import Layout from '../../../layouts/Layout.astro';
-import { BilingualReader } from '../../../components/BilingualReader';
+import { StudySession } from '../../../components/StudySession';
 import ResearchPanel from '../../../components/ResearchPanel.astro';
 import { AudioPlayer } from '../../../components/AudioPlayer';
 import { loadSession } from '../../../lib/sessions';
@@ -54,7 +54,7 @@ const audioUrls = session.audioFiles
     <p class="text-xl text-zinc-400">{session.titleDe}</p>
   </header>
 
-  <BilingualReader htmlEs={htmlEs} htmlDe={htmlDe} client:load />
+  <StudySession htmlEs={htmlEs} htmlDe={htmlDe} sessionDate={session.date} sessionTopic={session.topic} client:load />
   <ResearchPanel html={htmlResearch} />
   <AudioPlayer urls={audioUrls} client:load />
 </Layout>
