@@ -1,1 +1,24 @@
 @import "tailwindcss";
+@plugin "@tailwindcss/typography";
+
+:root {
+  color-scheme: dark;
+}
+
+html.dark {
+  color-scheme: dark;
+}
+
+html.light {
+  color-scheme: light;
+}
+
+body {
+  background-color: #09090b;
+  color: #f4f4f5;
+}
+
+html.light body {
+  background-color: #fafafa;
+  color: #18181b;
+}
