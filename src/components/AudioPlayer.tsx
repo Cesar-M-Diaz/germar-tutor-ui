@@ -2,18 +2,30 @@ import { useEffect, useRef, useState } from 'react';
 
 interface Props {
   urls: string[];
+  onHeightChange?: (height: number) => void;
 }
 
 const SPEEDS = [0.75, 1, 1.25, 1.5];
 
-export function AudioPlayer({ urls }: Props) {
+export function AudioPlayer({ urls, onHeightChange }: Props) {
   const audioRef = useRef<HTMLAudioElement>(null);
+  const rootRef = useRef<HTMLDivElement>(null);
   const [currentIndex, setCurrentIndex] = useState(0);
   const [isPlaying, setIsPlaying] = useState(false);
   const [currentTime, setCurrentTime] = useState(0);
   const [duration, setDuration] = useState(0);
   const [playbackRate, setPlaybackRate] = useState(1);
   const [error, setError] = useState<string | null>(null);
+
+  useEffect(() => {
+    const el = rootRef.current;
+    if (!el || !onHeightChange) return;
+    const update = () => onHeightChange(el.offsetHeight);
+    update();
+    const ro = new ResizeObserver(update);
+    ro.observe(el);
+    return () => ro.disconnect();
+  }, [onHeightChange]);
 
   if (urls.length === 0) return null;
 
@@ -118,7 +130,7 @@ export function AudioPlayer({ urls }: Props) {
   };
 
   return (
-    <div className="fixed bottom-0 left-0 right-0 z-40 border-t border-zinc-800 bg-zinc-900 px-4 py-4 shadow-lg light:border-zinc-200 light:bg-white">
+    <div ref={rootRef} className="fixed bottom-0 left-0 right-0 z-40 border-t border-zinc-800 bg-zinc-900 px-4 py-4 shadow-lg light:border-zinc-200 light:bg-white">
       <div className="flex flex-col gap-3 px-8">
         <div className="flex items-center justify-between text-sm">
           <span className="truncate font-medium text-zinc-200 light:text-zinc-700">Reproductor de audio</span>
