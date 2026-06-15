@@ -39,7 +39,7 @@ const audioUrls = session.audioFiles
   .filter((url): url is string => url !== null);
 ---
 
-<Layout title={`${session.titleEs} — German Learning Feed`} hideHeader={true}>
+<Layout title={`${session.titleEs} — German Learning Feed`} hideHeader={true} fullBleed={true}>
   <SessionReader
     title={session.titleEs}
     htmlEs={htmlEs}

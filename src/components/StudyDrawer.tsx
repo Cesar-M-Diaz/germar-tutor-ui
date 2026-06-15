@@ -60,7 +60,7 @@ export function StudyDrawer({
   useEffect(() => { dateRef.current = sessionDate; }, [sessionDate]);
   useEffect(() => { topicRef.current = sessionTopic; }, [sessionTopic]);
 
-  const { messages, sendMessage } = useChat({
+  const { messages, sendMessage, error, status, clearError } = useChat({
     transport: new DefaultChatTransport({
       api: '/api/chat',
       prepareSendMessagesRequest: ({ id, messages: currentMessages, trigger, messageId }) => {
@@ -79,6 +79,8 @@ export function StudyDrawer({
       },
     }),
   });
+
+  const isLoading = status === 'submitted' || status === 'streaming';
 
   const loadVocab = useCallback(async () => {
     const res = await fetch(`/api/vocabulary?date=${sessionDate}&topic=${sessionTopic}`);
@@ -125,13 +127,15 @@ export function StudyDrawer({
 
   const handleSubmit = (e: FormEvent) => {
     e.preventDefault();
-    if (!input.trim()) return;
+    if (!input.trim() || isLoading) return;
+    clearError();
     sendMessage({ text: input });
     setInput('');
   };
 
   const handleInputChange = (e: ChangeEvent<HTMLInputElement>) => {
     setInput(e.target.value);
+    if (error) clearError();
   };
 
   if (!open) return null;
@@ -140,135 +144,146 @@ export function StudyDrawer({
   const lastAiText = lastAiMessage ? getMessageText(lastAiMessage) : '';
 
   return (
-      <aside className="flex h-full w-full flex-col bg-zinc-950 light:bg-white">
-        <div className="flex items-center justify-between border-b border-zinc-800 px-5 py-3 light:border-zinc-200">
-          <div className="flex gap-1">
-            <button
-              onClick={() => setTab('chat')}
-              className={`rounded-md px-3 py-1.5 text-sm ${
-                tab === 'chat'
-                  ? 'bg-zinc-800 text-zinc-100 light:bg-zinc-100 light:text-zinc-900'
-                  : 'text-zinc-500'
-              }`}
-            >
-              Chat IA
-            </button>
-            <button
-              onClick={() => setTab('vocab')}
-              className={`rounded-md px-3 py-1.5 text-sm ${
-                tab === 'vocab'
-                  ? 'bg-zinc-800 text-zinc-100 light:bg-zinc-100 light:text-zinc-900'
-                  : 'text-zinc-500'
-              }`}
-            >
-              Palabras ({vocab.length})
-            </button>
-          </div>
+    <aside data-testid="chat-drawer" className="flex h-full w-full flex-col overflow-hidden bg-zinc-950 light:bg-white">
+      <div className="flex items-center justify-between border-b border-zinc-800 px-5 py-3 light:border-zinc-200">
+        <div className="flex gap-1">
           <button
-            onClick={onClose}
-            className="text-lg text-zinc-500 hover:text-zinc-300 light:hover:text-zinc-700"
+            onClick={() => setTab('chat')}
+            className={`rounded-md px-3 py-1.5 text-sm ${
+              tab === 'chat'
+                ? 'bg-zinc-800 text-zinc-100 light:bg-zinc-100 light:text-zinc-900'
+                : 'text-zinc-500'
+            }`}
           >
-            ✕
+            Chat IA
+          </button>
+          <button
+            onClick={() => setTab('vocab')}
+            className={`rounded-md px-3 py-1.5 text-sm ${
+              tab === 'vocab'
+                ? 'bg-zinc-800 text-zinc-100 light:bg-zinc-100 light:text-zinc-900'
+                : 'text-zinc-500'
+            }`}
+          >
+            Palabras ({vocab.length})
           </button>
         </div>
+        <button
+          onClick={onClose}
+          className="text-lg text-zinc-500 hover:text-zinc-300 light:hover:text-zinc-700"
+        >
+          ✕
+        </button>
+      </div>
 
-        {tab === 'chat' && (
-          <>
-            <div className="border-b border-zinc-800 px-4 py-2 light:border-zinc-200">
-              <ModelSelector
-                activeProvider={activeProvider}
-                activeModel={activeModel}
-                onSelect={onProviderModelChange}
-              />
-            </div>
+      {tab === 'chat' && (
+        <>
+          <div className="border-b border-zinc-800 px-4 py-2 light:border-zinc-200">
+            <ModelSelector
+              activeProvider={activeProvider}
+              activeModel={activeModel}
+              onSelect={onProviderModelChange}
+            />
+          </div>
 
-            <div className="flex-1 overflow-y-auto px-5 py-4">
-              {messages.length === 0 && (
-                <p className="text-sm text-zinc-500">
-                  Selecciona texto en el lector y pulsa Traducir o Gramática, o escribe una pregunta.
-                </p>
-              )}
-              {messages.map((m) => (
-                <div
-                  key={m.id}
-                  className={`mb-4 ${m.role === 'user' ? 'text-zinc-400' : ''}`}
-                >
-                  <div className="mb-1 text-xs font-semibold uppercase tracking-wide text-zinc-600">
-                    {m.role === 'user' ? 'Tú' : 'IA'}
-                  </div>
-                  {m.role === 'user' ? (
-                    <div className="inline-block rounded-lg bg-zinc-800 px-3 py-2 text-sm text-zinc-200 light:bg-zinc-100 light:text-zinc-800">
-                      {getMessageText(m)}
-                    </div>
-                  ) : (
-                    <div className="prose prose-invert max-w-none text-sm light:prose">
-                      {getMessageText(m)}
-                    </div>
-                  )}
-                </div>
-              ))}
-              {saveTarget && lastAiText && (
-                <button
-                  onClick={() => handleSaveFromChat(lastAiText)}
-                  className="mb-4 rounded-md bg-emerald-600 px-3 py-1.5 text-sm text-white hover:bg-emerald-700"
-                >
-                  Guardar palabra
-                </button>
-              )}
-            </div>
-
-            <form
-              onSubmit={handleSubmit}
-              className="flex gap-2 border-t border-zinc-800 px-5 py-3 light:border-zinc-200"
-            >
-              <input
-                value={input}
-                onChange={handleInputChange}
-                placeholder="Pregunta algo sobre el texto..."
-                className="flex-1 rounded-lg border border-zinc-700 bg-zinc-900 px-3 py-2 text-sm text-zinc-200 placeholder:text-zinc-600 light:border-zinc-300 light:bg-white light:text-zinc-800"
-              />
-              <button
-                type="submit"
-                className="rounded-lg bg-indigo-500 px-4 py-2 text-sm text-white hover:bg-indigo-600"
-              >
-                Enviar
-              </button>
-            </form>
-          </>
-        )}
-
-        {tab === 'vocab' && (
-          <div className="flex-1 overflow-y-auto px-5 py-4">
-            {vocab.length === 0 ? (
+          <div className="flex-1 min-h-0 overflow-y-auto px-5 py-4">
+            {messages.length === 0 && (
               <p className="text-sm text-zinc-500">
-                No hay palabras guardadas para esta sesión todavía.
+                Selecciona texto en el lector y pulsa Traducir o Gramática, o escribe una pregunta.
               </p>
-            ) : (
-              vocab.map((w) => (
-                <div
-                  key={w.id}
-                  className="flex items-start justify-between border-b border-zinc-900 py-3 light:border-zinc-100"
-                >
-                  <div className="flex-1">
-                    <div className="font-semibold text-indigo-400">{w.word}</div>
-                    {w.translation && (
-                      <div className="text-sm text-zinc-400">{w.translation}</div>
-                    )}
-                    {w.context && (
-                      <div className="mt-1 text-xs italic text-zinc-600">{w.context}</div>
-                    )}
-                  </div>
-                  <button
-                    onClick={() => handleDeleteVocab(w.id)}
-                    className="ml-2 text-sm text-zinc-600 hover:text-red-400"
-                  >
-                    Eliminar
-                  </button>
+            )}
+            {messages.map((m) => (
+              <div
+                key={m.id}
+                className={`mb-4 ${m.role === 'user' ? 'text-zinc-400' : ''}`}
+              >
+                <div className="mb-1 text-xs font-semibold uppercase tracking-wide text-zinc-600">
+                  {m.role === 'user' ? 'Tú' : 'IA'}
                 </div>
-              ))
+                {m.role === 'user' ? (
+                  <div className="inline-block rounded-lg bg-zinc-800 px-3 py-2 text-sm text-zinc-200 light:bg-zinc-100 light:text-zinc-800">
+                    {getMessageText(m)}
+                  </div>
+                ) : (
+                  <div className="prose prose-invert max-w-none text-sm light:prose">
+                    {getMessageText(m)}
+                  </div>
+                )}
+              </div>
+            ))}
+            {isLoading && (
+              <div className="mb-4 text-sm text-zinc-500">La IA está escribiendo…</div>
+            )}
+            {saveTarget && lastAiText && (
+              <button
+                onClick={() => handleSaveFromChat(lastAiText)}
+                className="mb-4 rounded-md bg-emerald-600 px-3 py-1.5 text-sm text-white hover:bg-emerald-700"
+              >
+                Guardar palabra
+              </button>
+            )}
+            {error && (
+              <div data-testid="chat-error" className="rounded-md border border-red-900/50 bg-red-900/20 px-3 py-2 text-sm text-red-200">
+                Error: {error.message}
+              </div>
             )}
           </div>
-        )}
-      </aside>
+
+          <form
+            onSubmit={handleSubmit}
+            className="flex gap-2 border-t border-zinc-800 px-5 py-3 light:border-zinc-200"
+          >
+            <input
+              data-testid="chat-input"
+              value={input}
+              onChange={handleInputChange}
+              placeholder="Pregunta algo sobre el texto..."
+              className="flex-1 rounded-lg border border-zinc-700 bg-zinc-900 px-3 py-2 text-sm text-zinc-200 placeholder:text-zinc-600 light:border-zinc-300 light:bg-white light:text-zinc-800"
+            />
+            <button
+              data-testid="chat-send"
+              type="submit"
+              disabled={isLoading || !input.trim()}
+              className="rounded-lg bg-indigo-500 px-4 py-2 text-sm text-white hover:bg-indigo-600 disabled:cursor-not-allowed disabled:opacity-50"
+            >
+              Enviar
+            </button>
+          </form>
+        </>
+      )}
+
+      {tab === 'vocab' && (
+        <div className="flex-1 min-h-0 overflow-y-auto px-5 py-4">
+          {vocab.length === 0 ? (
+            <p className="text-sm text-zinc-500">
+              No hay palabras guardadas para esta sesión todavía.
+            </p>
+          ) : (
+            vocab.map((w) => (
+              <div
+                key={w.id}
+                className="flex items-start justify-between border-b border-zinc-900 py-3 light:border-zinc-100"
+              >
+                <div className="flex-1">
+                  <div className="font-semibold text-indigo-400">{w.word}</div>
+                  {w.translation && (
+                    <div className="text-sm text-zinc-400">{w.translation}</div>
+                  )}
+                  {w.context && (
+                    <div className="mt-1 text-xs italic text-zinc-600">{w.context}</div>
+                  )}
+                </div>
+                <button
+                  onClick={() => handleDeleteVocab(w.id)}
+                  className="ml-2 text-sm text-zinc-600 hover:text-red-400"
+                >
+                  Eliminar
+                </button>
+              </div>
+            ))
+          )}
+        </div>
+      )}
+    </aside>
   );
 }

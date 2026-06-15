@@ -44,17 +44,27 @@ export const POST: APIRoute = async ({ request }) => {
     model = getModel(providerId, modelId);
   } catch (err) {
     const message = err instanceof Error ? err.message : 'Unknown error';
+    console.error('[chat] getModel error:', message);
     return new Response(JSON.stringify({ error: message }), {
       status: 400,
       headers: { 'Content-Type': 'application/json' },
     });
   }
 
-  const result = streamText({
-    model,
-    system: systemPrompt,
-    messages,
-  });
+  try {
+    const result = streamText({
+      model,
+      system: systemPrompt,
+      messages,
+    });
 
-  return result.toUIMessageStreamResponse();
+    return result.toUIMessageStreamResponse();
+  } catch (err) {
+    const message = err instanceof Error ? err.message : 'Unknown error';
+    console.error('[chat] streamText error:', message);
+    return new Response(JSON.stringify({ error: message }), {
+      status: 500,
+      headers: { 'Content-Type': 'application/json' },
+    });
+  }
 };

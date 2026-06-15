@@ -1,4 +1,4 @@
-import { SessionProvider } from './SessionContext';
+import { SessionProvider, useSession } from './SessionContext';
 import { StudyHeaderControls } from './StudyHeaderControls';
 import { ThemeToggle } from './ThemeToggle';
 import { SessionController } from './SessionController';
@@ -14,7 +14,7 @@ interface Props {
   audioUrls: string[];
 }
 
-export function SessionReader({
+function SessionReaderInner({
   title,
   htmlEs,
   htmlDe,
@@ -23,51 +23,59 @@ export function SessionReader({
   sessionTopic,
   audioUrls,
 }: Props) {
+  const { drawerOpen } = useSession();
+
   return (
-    <SessionProvider>
-      <div className="min-h-screen">
-        <header className="fixed left-0 right-0 top-0 z-10 border-b border-zinc-800 bg-zinc-950/90 px-8 py-4 backdrop-blur light:border-zinc-200 light:bg-white/90">
-          <div className="flex items-center justify-between">
-            <a href="/" className="text-xl font-bold">German Learning Feed</a>
-            <div className="flex items-center gap-2">
-              <StudyHeaderControls />
-              <ThemeToggle />
-            </div>
+    <div className="min-h-screen">
+      <header className="fixed left-0 right-0 top-0 z-10 border-b border-zinc-800 bg-zinc-950/90 px-8 py-4 backdrop-blur light:border-zinc-200 light:bg-white/90">
+        <div className="flex items-center justify-between">
+          <a href="/" className="text-xl font-bold">German Learning Feed</a>
+          <div className="flex items-center gap-2">
+            <StudyHeaderControls />
+            <ThemeToggle />
           </div>
+        </div>
+      </header>
+
+      <main className={`px-8 pb-32 pt-24 transition-all duration-300 ${drawerOpen ? 'mr-[420px]' : ''}`}>
+        <div className="mb-6">
+          <a href="/" className="text-sm text-zinc-400 hover:text-zinc-200">
+            Volver al inicio
+          </a>
+        </div>
+
+        <header className="mb-8">
+          <div className="mb-2 text-sm text-zinc-400">{sessionDate} · {sessionTopic}</div>
+          <h1 className="mb-2 text-3xl font-bold">{title}</h1>
         </header>
 
-        <main className="px-8 pb-32 pt-24">
-          <div className="mb-6">
-            <a href="/" className="text-sm text-zinc-400 hover:text-zinc-200">
-              Volver al inicio
-            </a>
-          </div>
+        <SessionController
+          htmlEs={htmlEs}
+          htmlDe={htmlDe}
+          sessionDate={sessionDate}
+          sessionTopic={sessionTopic}
+        />
 
-          <header className="mb-8">
-            <div className="mb-2 text-sm text-zinc-400">{sessionDate} · {sessionTopic}</div>
-            <h1 className="mb-2 text-3xl font-bold">{title}</h1>
-          </header>
+        {htmlResearch && (
+          <details className="mt-8 rounded-lg border border-zinc-800 bg-zinc-900 light:border-zinc-200 light:bg-white">
+            <summary className="cursor-pointer p-4 font-semibold">Ver research log</summary>
+            <div
+              className="prose prose-invert max-w-none border-t border-zinc-800 p-4 light:prose light:border-zinc-200"
+              dangerouslySetInnerHTML={{ __html: htmlResearch }}
+            />
+          </details>
+        )}
+      </main>
 
-          <SessionController
-            htmlEs={htmlEs}
-            htmlDe={htmlDe}
-            sessionDate={sessionDate}
-            sessionTopic={sessionTopic}
-          />
+      <AudioPlayer urls={audioUrls} />
+    </div>
+  );
+}
 
-          {htmlResearch && (
-            <details className="mt-8 rounded-lg border border-zinc-800 bg-zinc-900 light:border-zinc-200 light:bg-white">
-              <summary className="cursor-pointer p-4 font-semibold">Ver research log</summary>
-              <div
-                className="prose prose-invert max-w-none border-t border-zinc-800 p-4 light:prose light:border-zinc-200"
-                dangerouslySetInnerHTML={{ __html: htmlResearch }}
-              />
-            </details>
-          )}
-        </main>
-
-        <AudioPlayer urls={audioUrls} />
-      </div>
+export function SessionReader(props: Props) {
+  return (
+    <SessionProvider>
+      <SessionReaderInner {...props} />
     </SessionProvider>
   );
 }

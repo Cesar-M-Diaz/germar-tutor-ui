@@ -5,9 +5,10 @@ import { ThemeToggle } from '../components/ThemeToggle';
 interface Props {
   title?: string;
   hideHeader?: boolean;
+  fullBleed?: boolean;
 }
 
-const { title = 'German Learning Feed', hideHeader = false } = Astro.props;
+const { title = 'German Learning Feed', hideHeader = false, fullBleed = false } = Astro.props;
 ---
 
 <!doctype html>
@@ -26,8 +27,10 @@ const { title = 'German Learning Feed', hideHeader = false } = Astro.props;
         </div>
       </header>
     )}
-    <main class="mx-auto max-w-6xl px-6 py-8 pb-32">
-      <slot />
-    </main>
+    {fullBleed ? <slot /> : (
+      <main class="mx-auto max-w-6xl px-6 py-8 pb-32">
+        <slot />
+      </main>
+    )}
   </body>
 </html>

@@ -25,6 +25,7 @@ export function ModelSelector({ activeProvider, activeModel, onSelect }: Props) 
   const [manualMode, setManualMode] = useState(false);
   const [manualModelId, setManualModelId] = useState('');
   const ref = useRef<HTMLDivElement>(null);
+  const hasAdjustedRef = useRef(false);
 
   useEffect(() => {
     fetch('/api/providers')
@@ -32,6 +33,24 @@ export function ModelSelector({ activeProvider, activeModel, onSelect }: Props) 
       .then((data) => setProviders(data.providers ?? []))
       .catch(() => setProviders([]));
   }, []);
+
+  useEffect(() => {
+    if (loading || hasAdjustedRef.current) return;
+    const currentModels = models[activeProvider] ?? [];
+    const isValid = currentModels.some((m) => m.id === activeModel);
+    if (isValid) {
+      hasAdjustedRef.current = true;
+      return;
+    }
+    for (const p of providers) {
+      const list = models[p.id] ?? [];
+      if (list.length > 0) {
+        onSelect(p.id, list[0].id);
+        hasAdjustedRef.current = true;
+        return;
+      }
+    }
+  }, [loading, models, activeProvider, activeModel, providers, onSelect]);
 
   useEffect(() => {
     const providerIds = providers.map((p) => p.id);

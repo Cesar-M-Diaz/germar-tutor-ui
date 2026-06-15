@@ -12,6 +12,7 @@ export function StudyHeaderControls() {
         onSelect={setProviderModel}
       />
       <button
+        data-testid="assistant-toggle"
         onClick={toggleDrawer}
         className={`shrink-0 rounded-md px-3 py-2 text-sm font-medium transition-colors ${
           drawerOpen
