@@ -96,7 +96,7 @@ export function ModelSelector({ activeProvider, activeModel, onSelect }: Props) 
       </button>
 
       {open && (
-        <div className="absolute bottom-full mb-2 max-h-80 w-full overflow-hidden rounded-md border border-zinc-700 bg-zinc-900 shadow-xl light:border-zinc-300 light:bg-white">
+        <div className="absolute left-0 top-full z-50 mt-1 max-h-80 w-full overflow-hidden rounded-md border border-zinc-700 bg-zinc-900 shadow-xl light:border-zinc-300 light:bg-white">
           <input
             type="text"
             value={search}
