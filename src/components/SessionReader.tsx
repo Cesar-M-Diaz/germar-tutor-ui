@@ -1,3 +1,4 @@
+import { useState, useEffect, useRef } from 'react';
 import { SessionProvider, useSession } from './SessionContext';
 import { StudyHeaderControls } from './StudyHeaderControls';
 import { ThemeToggle } from './ThemeToggle';
@@ -24,6 +25,18 @@ function SessionReaderInner({
   audioUrls,
 }: Props) {
   const { drawerOpen } = useSession();
+  const audioBarRef = useRef<HTMLDivElement>(null);
+  const [audioBarHeight, setAudioBarHeight] = useState(0);
+
+  useEffect(() => {
+    const el = audioBarRef.current;
+    if (!el) return;
+    const update = () => setAudioBarHeight(el.offsetHeight);
+    update();
+    const ro = new ResizeObserver(update);
+    ro.observe(el);
+    return () => ro.disconnect();
+  }, []);
 
   return (
     <div className="min-h-screen">
@@ -54,6 +67,7 @@ function SessionReaderInner({
           htmlDe={htmlDe}
           sessionDate={sessionDate}
           sessionTopic={sessionTopic}
+          audioBarHeight={audioBarHeight}
         />
 
         {htmlResearch && (
@@ -67,7 +81,9 @@ function SessionReaderInner({
         )}
       </main>
 
-      <AudioPlayer urls={audioUrls} />
+      <div ref={audioBarRef}>
+        <AudioPlayer urls={audioUrls} />
+      </div>
     </div>
   );
 }

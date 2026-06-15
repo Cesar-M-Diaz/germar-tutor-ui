@@ -7,9 +7,10 @@ export interface Props {
   htmlDe: string | null;
   sessionDate: string;
   sessionTopic: string;
+  audioBarHeight: number;
 }
 
-export function SessionController({ htmlEs, htmlDe, sessionDate, sessionTopic }: Props) {
+export function SessionController({ htmlEs, htmlDe, sessionDate, sessionTopic, audioBarHeight }: Props) {
   const {
     drawerOpen,
     activeProvider,
@@ -32,7 +33,10 @@ export function SessionController({ htmlEs, htmlDe, sessionDate, sessionTopic }:
         onGrammar={triggerGrammar}
       />
       {drawerOpen && (
-        <div className="fixed bottom-[88px] right-0 top-[72px] z-50 w-[420px] max-w-full overflow-hidden border-l border-zinc-800 bg-zinc-950 shadow-2xl light:border-zinc-200 light:bg-white">
+        <div
+          className="fixed right-0 top-[72px] z-50 w-[420px] max-w-full overflow-hidden border-l border-zinc-800 bg-zinc-950 shadow-2xl light:border-zinc-200 light:bg-white"
+          style={{ bottom: `${audioBarHeight}px` }}
+        >
           <StudyDrawer
             open={drawerOpen}
             onClose={closeDrawer}
