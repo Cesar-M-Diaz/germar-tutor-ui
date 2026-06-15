@@ -1,29 +1,18 @@
 import { ModelSelector } from './ModelSelector';
+import { useSession } from './SessionContext';
 
-interface Props {
-  drawerOpen: boolean;
-  onToggleDrawer: () => void;
-  activeProvider: string;
-  activeModel: string;
-  onProviderModelChange: (providerId: string, modelId: string) => void;
-}
+export function StudyHeaderControls() {
+  const { drawerOpen, toggleDrawer, activeProvider, activeModel, setProviderModel } = useSession();
 
-export function StudyHeaderControls({
-  drawerOpen,
-  onToggleDrawer,
-  activeProvider,
-  activeModel,
-  onProviderModelChange,
-}: Props) {
   return (
     <div className="flex gap-2">
       <ModelSelector
         activeProvider={activeProvider}
         activeModel={activeModel}
-        onSelect={onProviderModelChange}
+        onSelect={setProviderModel}
       />
       <button
-        onClick={onToggleDrawer}
+        onClick={toggleDrawer}
         className={`rounded-md px-3 py-1.5 text-sm font-medium transition-colors ${
           drawerOpen
             ? 'bg-indigo-600 text-white'

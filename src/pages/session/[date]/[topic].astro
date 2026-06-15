@@ -1,5 +1,5 @@
 ---
-import Layout from '../../../layouts/Layout.astro';
+import { SessionPageShell } from '../../../components/SessionPageShell';
 import { SessionController } from '../../../components/SessionController';
 import ResearchPanel from '../../../components/ResearchPanel.astro';
 import { AudioPlayer } from '../../../components/AudioPlayer';
@@ -41,7 +41,7 @@ const audioUrls = session.audioFiles
   .filter((url): url is string => url !== null);
 ---
 
-<Layout title={`${session.titleEs} — German Learning Feed`} hideHeader={true}>
+<SessionPageShell title={`${session.titleEs} — German Learning Feed`}>
   <div class="mb-6">
     <a href="/" class="text-sm text-zinc-400 hover:text-zinc-200">
       Volver al inicio
@@ -57,4 +57,4 @@ const audioUrls = session.audioFiles
   <SessionController htmlEs={htmlEs} htmlDe={htmlDe} sessionDate={session.date} sessionTopic={session.topic} client:load />
   <ResearchPanel html={htmlResearch} />
   <AudioPlayer urls={audioUrls} client:load />
-</Layout>
+</SessionPageShell>
