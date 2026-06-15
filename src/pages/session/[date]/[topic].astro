@@ -1,8 +1,6 @@
 ---
-import { SessionPageShell } from '../../../components/SessionPageShell';
-import { SessionController } from '../../../components/SessionController';
-import ResearchPanel from '../../../components/ResearchPanel.astro';
-import { AudioPlayer } from '../../../components/AudioPlayer';
+import Layout from '../../../layouts/Layout.astro';
+import { SessionReader } from '../../../components/SessionReader';
 import { loadSession } from '../../../lib/sessions';
 import { getOutputDir } from '../../../lib/config';
 import { remark } from 'remark';
@@ -41,20 +39,15 @@ const audioUrls = session.audioFiles
   .filter((url): url is string => url !== null);
 ---
 
-<SessionPageShell title={`${session.titleEs} — German Learning Feed`} client:load>
-  <div class="mb-6">
-    <a href="/" class="text-sm text-zinc-400 hover:text-zinc-200">
-      Volver al inicio
-    </a>
-  </div>
-
-  <header class="mb-8">
-    <div class="mb-2 text-sm text-zinc-400">{session.date} · {session.topic}</div>
-    <h1 class="mb-2 text-3xl font-bold">{session.titleEs}</h1>
-    <p class="text-xl text-zinc-400">{session.titleDe}</p>
-  </header>
-
-  <SessionController htmlEs={htmlEs} htmlDe={htmlDe} sessionDate={session.date} sessionTopic={session.topic} client:load />
-  <ResearchPanel html={htmlResearch} />
-  <AudioPlayer urls={audioUrls} client:load />
-</SessionPageShell>
+<Layout title={`${session.titleEs} — German Learning Feed`} hideHeader={true}>
+  <SessionReader
+    title={session.titleEs}
+    htmlEs={htmlEs}
+    htmlDe={htmlDe}
+    htmlResearch={htmlResearch}
+    sessionDate={session.date}
+    sessionTopic={session.topic}
+    audioUrls={audioUrls}
+    client:load
+  />
+</Layout>
