@@ -1,5 +1,5 @@
 import type { APIRoute } from 'astro';
-import { streamText } from 'ai';
+import { streamText, convertToModelMessages } from 'ai';
 import { loadSession } from '../../lib/sessions';
 import { getOutputDir } from '../../lib/config';
 import { getModel, getProviderConfig } from '../../lib/providers';
@@ -52,13 +52,20 @@ export const POST: APIRoute = async ({ request }) => {
   }
 
   try {
+    const modelMessages = await convertToModelMessages(messages);
     const result = streamText({
       model,
       system: systemPrompt,
-      messages,
+      messages: modelMessages,
     });
 
-    return result.toUIMessageStreamResponse();
+    return result.toUIMessageStreamResponse({
+      onError: (err) => {
+        const message = err instanceof Error ? err.message : 'Unknown error';
+        console.error('[chat] stream error:', message);
+        return message;
+      },
+    });
   } catch (err) {
     const message = err instanceof Error ? err.message : 'Unknown error';
     console.error('[chat] streamText error:', message);
