@@ -1,19 +1,7 @@
 import { useState, useEffect, useCallback } from 'react';
 import { StudyHeaderControls } from './StudyHeaderControls';
+import { StudySession } from './StudySession';
 import { StudyDrawer, type DrawerSeed } from './StudyDrawer';
-
-interface StudySessionProps {
-  htmlEs: string | null;
-  htmlDe: string | null;
-  sessionDate: string;
-  sessionTopic: string;
-  onTranslate: (text: string, rect: DOMRect) => void;
-  onGrammar: (text: string, rect: DOMRect) => void;
-}
-
-function StudySessionPlaceholder(_props: StudySessionProps) {
-  return null;
-}
 
 interface SessionControllerState {
   drawerOpen: boolean;
@@ -116,9 +104,9 @@ export function SessionController({ htmlEs, htmlDe, sessionDate, sessionTopic }:
           />
         </div>
       </header>
-      <main className="relative mx-auto flex max-w-6xl px-6 py-8 pb-32">
-        <div className={`min-w-0 flex-1 transition-all duration-300 ${drawerOpen ? 'lg:mr-[420px]' : ''}`}>
-          <StudySessionPlaceholder
+      <main className="mx-auto flex max-w-6xl px-6 py-8 pb-32">
+        <div className="min-w-0 flex-1">
+          <StudySession
             htmlEs={htmlEs}
             htmlDe={htmlDe}
             sessionDate={sessionDate}
@@ -128,7 +116,7 @@ export function SessionController({ htmlEs, htmlDe, sessionDate, sessionTopic }:
           />
         </div>
         {drawerOpen && (
-          <div className="absolute right-6 top-0 hidden h-full lg:block">
+          <div className="w-[420px] max-w-full flex-shrink-0">
             <StudyDrawer
               open={drawerOpen}
               onClose={closeDrawer}
