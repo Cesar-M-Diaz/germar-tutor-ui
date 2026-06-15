@@ -34,7 +34,7 @@ export function SessionController({ htmlEs, htmlDe, sessionDate, sessionTopic }:
         />
       </div>
       {drawerOpen && (
-        <div className="w-[420px] max-w-full flex-shrink-0">
+        <div className="w-[420px] max-w-full flex-shrink-0 border-l border-zinc-800 light:border-zinc-200">
           <StudyDrawer
             open={drawerOpen}
             onClose={closeDrawer}

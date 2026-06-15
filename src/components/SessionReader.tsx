@@ -26,7 +26,7 @@ export function SessionReader({
   return (
     <SessionProvider>
       <div className="min-h-screen">
-        <header className="sticky top-0 z-10 border-b border-zinc-800 bg-zinc-950/90 px-8 py-4 backdrop-blur light:border-zinc-200 light:bg-white/90">
+        <header className="fixed left-0 right-0 top-0 z-10 border-b border-zinc-800 bg-zinc-950/90 px-8 py-4 backdrop-blur light:border-zinc-200 light:bg-white/90">
           <div className="flex items-center justify-between">
             <a href="/" className="text-xl font-bold">German Learning Feed</a>
             <div className="flex items-center gap-2">
@@ -36,7 +36,7 @@ export function SessionReader({
           </div>
         </header>
 
-        <main className="px-8 py-8 pb-32">
+        <main className="px-8 pb-32 pt-24">
           <div className="mb-6">
             <a href="/" className="text-sm text-zinc-400 hover:text-zinc-200">
               Volver al inicio
@@ -64,9 +64,9 @@ export function SessionReader({
               />
             </details>
           )}
-
-          <AudioPlayer urls={audioUrls} />
         </main>
+
+        <AudioPlayer urls={audioUrls} />
       </div>
     </SessionProvider>
   );

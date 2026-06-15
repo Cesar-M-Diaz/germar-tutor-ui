@@ -87,16 +87,16 @@ export function ModelSelector({ activeProvider, activeModel, onSelect }: Props) 
   };
 
   return (
-    <div ref={ref} className="relative">
+    <div ref={ref} className="relative w-64">
       <button
         onClick={() => setOpen(!open)}
-        className="w-full rounded-md border border-zinc-700 bg-zinc-800 px-3 py-2 text-left text-sm text-zinc-200 hover:border-zinc-600 light:border-zinc-300 light:bg-white light:text-zinc-800"
+        className="w-full truncate rounded-md border border-zinc-700 bg-zinc-800 px-3 py-2 text-left text-sm text-zinc-200 hover:border-zinc-600 light:border-zinc-300 light:bg-white light:text-zinc-800"
       >
         {activeModel || 'Seleccionar modelo...'}
       </button>
 
       {open && (
-        <div className="absolute left-0 top-full z-50 mt-1 max-h-80 w-full overflow-hidden rounded-md border border-zinc-700 bg-zinc-900 shadow-xl light:border-zinc-300 light:bg-white">
+        <div className="absolute left-0 top-full z-50 mt-1 max-h-80 w-72 overflow-hidden rounded-md border border-zinc-700 bg-zinc-900 shadow-xl light:border-zinc-300 light:bg-white">
           <input
             type="text"
             value={search}

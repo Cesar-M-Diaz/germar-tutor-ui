@@ -1,4 +1,4 @@
-import { useState, useEffect, useCallback, type FormEvent, type ChangeEvent } from 'react';
+import { useState, useEffect, useCallback, useRef, type FormEvent, type ChangeEvent } from 'react';
 import { useChat } from '@ai-sdk/react';
 import { DefaultChatTransport } from 'ai';
 import { ModelSelector } from './ModelSelector';
@@ -50,14 +50,32 @@ export function StudyDrawer({
   const [saveTarget, setSaveTarget] = useState<{ text: string; mode: string } | null>(null);
   const [input, setInput] = useState('');
 
+  const providerRef = useRef(activeProvider);
+  const modelRef = useRef(activeModel);
+  const dateRef = useRef(sessionDate);
+  const topicRef = useRef(sessionTopic);
+
+  useEffect(() => { providerRef.current = activeProvider; }, [activeProvider]);
+  useEffect(() => { modelRef.current = activeModel; }, [activeModel]);
+  useEffect(() => { dateRef.current = sessionDate; }, [sessionDate]);
+  useEffect(() => { topicRef.current = sessionTopic; }, [sessionTopic]);
+
   const { messages, sendMessage } = useChat({
     transport: new DefaultChatTransport({
       api: '/api/chat',
-      body: {
-        providerId: activeProvider,
-        modelId: activeModel,
-        sessionDate,
-        sessionTopic,
+      prepareSendMessagesRequest: ({ id, messages: currentMessages, trigger, messageId }) => {
+        return {
+          body: {
+            id,
+            messages: currentMessages,
+            trigger,
+            messageId,
+            providerId: providerRef.current,
+            modelId: modelRef.current,
+            sessionDate: dateRef.current,
+            sessionTopic: topicRef.current,
+          },
+        };
       },
     }),
   });
@@ -122,7 +140,7 @@ export function StudyDrawer({
   const lastAiText = lastAiMessage ? getMessageText(lastAiMessage) : '';
 
   return (
-      <aside className="flex h-full w-[420px] max-w-full flex-col border-l border-zinc-800 bg-zinc-950 shadow-2xl light:border-zinc-200 light:bg-white">
+      <aside className="flex h-full w-[420px] max-w-full flex-col bg-zinc-950 shadow-2xl light:bg-white">
         <div className="flex items-center justify-between border-b border-zinc-800 px-5 py-3 light:border-zinc-200">
           <div className="flex gap-1">
             <button
