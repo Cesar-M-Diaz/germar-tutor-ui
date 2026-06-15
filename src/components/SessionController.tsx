@@ -1,21 +1,10 @@
 import { useState, useEffect, useCallback } from 'react';
+import { StudyHeaderControls } from './StudyHeaderControls';
 
 export interface DrawerSeed {
   text: string;
   mode: 'translate' | 'grammar';
   rect: DOMRect;
-}
-
-interface StudyHeaderControlsProps {
-  drawerOpen: boolean;
-  onToggleDrawer: () => void;
-  activeProvider: string;
-  activeModel: string;
-  onProviderModelChange: (providerId: string, modelId: string) => void;
-}
-
-function StudyHeaderControlsPlaceholder(_props: StudyHeaderControlsProps) {
-  return null;
 }
 
 interface StudySessionProps {
@@ -138,7 +127,7 @@ export function SessionController({ htmlEs, htmlDe, sessionDate, sessionTopic }:
       <header className="sticky top-0 z-10 border-b border-zinc-800 bg-zinc-950/90 px-6 py-4 backdrop-blur light:border-zinc-200 light:bg-white/90">
         <div className="mx-auto flex max-w-6xl items-center justify-between">
           <a href="/" className="text-xl font-bold">German Learning Feed</a>
-          <StudyHeaderControlsPlaceholder
+          <StudyHeaderControls
             drawerOpen={drawerOpen}
             onToggleDrawer={toggleDrawer}
             activeProvider={activeProvider}
