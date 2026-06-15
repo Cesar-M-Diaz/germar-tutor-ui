@@ -41,7 +41,7 @@ const audioUrls = session.audioFiles
   .filter((url): url is string => url !== null);
 ---
 
-<SessionPageShell title={`${session.titleEs} — German Learning Feed`}>
+<SessionPageShell title={`${session.titleEs} — German Learning Feed`} client:load>
   <div class="mb-6">
     <a href="/" class="text-sm text-zinc-400 hover:text-zinc-200">
       Volver al inicio
