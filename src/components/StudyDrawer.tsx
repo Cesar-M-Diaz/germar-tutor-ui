@@ -122,12 +122,7 @@ export function StudyDrawer({
   const lastAiText = lastAiMessage ? getMessageText(lastAiMessage) : '';
 
   return (
-    <>
-      <div
-        className="fixed inset-0 z-40 bg-black/30"
-        onClick={onClose}
-      />
-      <aside className="fixed right-0 top-0 z-50 flex h-full w-[420px] max-w-full flex-col border-l border-zinc-800 bg-zinc-950 shadow-2xl light:border-zinc-200 light:bg-white">
+      <aside className="flex h-full w-[420px] max-w-full flex-col border-l border-zinc-800 bg-zinc-950 shadow-2xl light:border-zinc-200 light:bg-white">
         <div className="flex items-center justify-between border-b border-zinc-800 px-5 py-3 light:border-zinc-200">
           <div className="flex gap-1">
             <button
@@ -257,6 +252,5 @@ export function StudyDrawer({
           </div>
         )}
       </aside>
-    </>
   );
 }

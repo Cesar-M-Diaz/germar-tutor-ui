@@ -1,11 +1,6 @@
 import { useState, useEffect, useCallback } from 'react';
 import { StudyHeaderControls } from './StudyHeaderControls';
-
-export interface DrawerSeed {
-  text: string;
-  mode: 'translate' | 'grammar';
-  rect: DOMRect;
-}
+import { StudyDrawer, type DrawerSeed } from './StudyDrawer';
 
 interface StudySessionProps {
   htmlEs: string | null;
@@ -17,21 +12,6 @@ interface StudySessionProps {
 }
 
 function StudySessionPlaceholder(_props: StudySessionProps) {
-  return null;
-}
-
-interface StudyDrawerProps {
-  open: boolean;
-  onClose: () => void;
-  sessionDate: string;
-  sessionTopic: string;
-  seed: DrawerSeed | null;
-  activeProvider: string;
-  activeModel: string;
-  onProviderModelChange: (providerId: string, modelId: string) => void;
-}
-
-function StudyDrawerPlaceholder(_props: StudyDrawerProps) {
   return null;
 }
 
@@ -136,8 +116,8 @@ export function SessionController({ htmlEs, htmlDe, sessionDate, sessionTopic }:
           />
         </div>
       </header>
-      <main className="mx-auto max-w-6xl px-6 py-8 pb-32">
-        <div className={`transition-all duration-300 ${drawerOpen ? 'lg:mr-[420px]' : ''}`}>
+      <main className="relative mx-auto flex max-w-6xl px-6 py-8 pb-32">
+        <div className={`min-w-0 flex-1 transition-all duration-300 ${drawerOpen ? 'lg:mr-[420px]' : ''}`}>
           <StudySessionPlaceholder
             htmlEs={htmlEs}
             htmlDe={htmlDe}
@@ -147,16 +127,20 @@ export function SessionController({ htmlEs, htmlDe, sessionDate, sessionTopic }:
             onGrammar={triggerGrammar}
           />
         </div>
-        <StudyDrawerPlaceholder
-          open={drawerOpen}
-          onClose={closeDrawer}
-          sessionDate={sessionDate}
-          sessionTopic={sessionTopic}
-          seed={seed}
-          activeProvider={activeProvider}
-          activeModel={activeModel}
-          onProviderModelChange={handleProviderModelChange}
-        />
+        {drawerOpen && (
+          <div className="absolute right-6 top-0 hidden h-full lg:block">
+            <StudyDrawer
+              open={drawerOpen}
+              onClose={closeDrawer}
+              sessionDate={sessionDate}
+              sessionTopic={sessionTopic}
+              seed={seed}
+              activeProvider={activeProvider}
+              activeModel={activeModel}
+              onProviderModelChange={handleProviderModelChange}
+            />
+          </div>
+        )}
       </main>
     </div>
   );
