@@ -115,3 +115,22 @@ test('chat displays an error when the API fails', async ({ page }) => {
   await expect(page.getByTestId('chat-error')).toBeVisible();
   await expect(page.getByText('Modelo no disponible')).toBeVisible();
 });
+
+test('thinking tags from reasoning models are hidden and markdown is rendered', async ({ page }) => {
+  await page.route('/api/chat', async (route) => {
+    await route.fulfill(
+      uiMessageStream(
+        '<think>rascándose la cabeza</think>**Respuesta visible**',
+      ),
+    );
+  });
+
+  await page.getByTestId('assistant-toggle').click();
+  await page.getByTestId('chat-drawer').waitFor();
+
+  await page.getByTestId('chat-input').fill('algo');
+  await page.getByTestId('chat-send').click();
+
+  await expect(page.getByText('Respuesta visible')).toBeVisible();
+  await expect(page.getByText('rascándose la cabeza')).toHaveCount(0);
+});

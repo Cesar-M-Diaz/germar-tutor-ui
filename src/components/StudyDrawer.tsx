@@ -2,6 +2,7 @@ import { useState, useEffect, useCallback, useRef, type FormEvent, type ChangeEv
 import { useChat } from '@ai-sdk/react';
 import { DefaultChatTransport } from 'ai';
 import { ModelSelector } from './ModelSelector';
+import { Markdown } from './Markdown';
 
 export interface DrawerSeed {
   text: string;
@@ -28,11 +29,19 @@ interface Props {
   onProviderModelChange: (providerId: string, modelId: string) => void;
 }
 
+function stripThinking(text: string): string {
+  return text
+    .replace(/<think>[\s\S]*?<\/think>/g, '')
+    .replace(/<think>[\s\S]*$/g, '')
+    .trim();
+}
+
 function getMessageText(msg: { parts: Array<{ type: string; text?: string }> }): string {
-  return msg.parts
+  const raw = msg.parts
     .filter((p): p is { type: 'text'; text: string } => p.type === 'text')
     .map((p) => p.text)
     .join('');
+  return stripThinking(raw);
 }
 
 export function StudyDrawer({
@@ -205,9 +214,10 @@ export function StudyDrawer({
                     {getMessageText(m)}
                   </div>
                 ) : (
-                  <div className="prose prose-invert max-w-none text-sm light:prose">
-                    {getMessageText(m)}
-                  </div>
+                  <Markdown
+                    content={getMessageText(m)}
+                    className="prose prose-invert max-w-none text-sm light:prose"
+                  />
                 )}
               </div>
             ))}
