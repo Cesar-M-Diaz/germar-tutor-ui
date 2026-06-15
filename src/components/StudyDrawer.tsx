@@ -140,7 +140,7 @@ export function StudyDrawer({
   const lastAiText = lastAiMessage ? getMessageText(lastAiMessage) : '';
 
   return (
-      <aside className="flex h-full w-[420px] max-w-full flex-col bg-zinc-950 shadow-2xl light:bg-white">
+      <aside className="flex h-full w-full flex-col bg-zinc-950 light:bg-white">
         <div className="flex items-center justify-between border-b border-zinc-800 px-5 py-3 light:border-zinc-200">
           <div className="flex gap-1">
             <button

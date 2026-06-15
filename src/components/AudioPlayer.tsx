@@ -118,7 +118,7 @@ export function AudioPlayer({ urls }: Props) {
   };
 
   return (
-    <div className="fixed bottom-0 left-0 right-0 z-50 border-t border-zinc-800 bg-zinc-900 px-4 py-4 shadow-lg light:border-zinc-200 light:bg-white">
+    <div className="fixed bottom-0 left-0 right-0 z-40 border-t border-zinc-800 bg-zinc-900 px-4 py-4 shadow-lg light:border-zinc-200 light:bg-white">
       <div className="flex flex-col gap-3 px-8">
         <div className="flex items-center justify-between text-sm">
           <span className="truncate font-medium text-zinc-200 light:text-zinc-700">Reproductor de audio</span>
