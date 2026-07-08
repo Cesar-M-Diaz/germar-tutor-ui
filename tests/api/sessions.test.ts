@@ -8,7 +8,9 @@ const FIXTURE_DIR = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '
 describe('GET /api/sessions', () => {
   it('returns JSON array of sessions', async () => {
     process.env.FEED_OUTPUT_DIR = FIXTURE_DIR;
-    const response = await GET(new Request('http://localhost/api/sessions'));
+    const response = await GET({
+      request: new Request('http://localhost/api/sessions'),
+    } as any);
     expect(response.headers.get('Content-Type')).toContain('application/json');
     const body = await response.json();
     expect(Array.isArray(body)).toBe(true);
