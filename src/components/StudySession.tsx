@@ -1,5 +1,5 @@
 import { useState, useCallback } from 'react';
-import { BilingualReader } from './BilingualReader';
+import { BilingualReader, clearReaderSelection } from './BilingualReader';
 import { SelectionPopover, type SelectionData } from './SelectionPopover';
 
 interface Props {
@@ -28,16 +28,19 @@ export function StudySession({ htmlEs, htmlDe, sessionDate, sessionTopic, onTran
         session_topic: sessionTopic,
       }),
     });
+    clearReaderSelection();
     setSelection(null);
   }, [sessionDate, sessionTopic]);
 
   const handleTranslate = useCallback((sel: SelectionData) => {
     onTranslate(sel.text, sel.rect);
+    clearReaderSelection();
     setSelection(null);
   }, [onTranslate]);
 
   const handleGrammar = useCallback((sel: SelectionData) => {
     onGrammar(sel.text, sel.rect);
+    clearReaderSelection();
     setSelection(null);
   }, [onGrammar]);
 
@@ -54,7 +57,7 @@ export function StudySession({ htmlEs, htmlDe, sessionDate, sessionTopic, onTran
           onSave={handleSave}
           onTranslate={handleTranslate}
           onGrammar={handleGrammar}
-          onDismiss={() => setSelection(null)}
+          onDismiss={() => { clearReaderSelection(); setSelection(null); }}
         />
       )}
     </>

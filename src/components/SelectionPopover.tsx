@@ -4,6 +4,7 @@ export interface SelectionData {
   text: string;
   rect: DOMRect;
   language: 'de' | 'es';
+  range: Range;
 }
 
 interface Props {
@@ -64,19 +65,22 @@ export function SelectionPopover({ selection, onSave, onTranslate, onGrammar, on
       style={{ top: `${position.top}px`, left: `${position.left}px`, minWidth: '200px' }}
     >
       <button
-        onClick={(e) => { e.stopPropagation(); onSave(selection); }}
+        onMouseDown={(e) => e.preventDefault()}
+        onClick={() => onSave(selection)}
         className="rounded-md px-3 py-1.5 text-sm text-zinc-300 hover:bg-zinc-800 light:text-zinc-700 light:hover:bg-zinc-100"
       >
         Guardar
       </button>
       <button
-        onClick={(e) => { e.stopPropagation(); onTranslate(selection); }}
+        onMouseDown={(e) => e.preventDefault()}
+        onClick={() => onTranslate(selection)}
         className="rounded-md bg-indigo-500 px-3 py-1.5 text-sm text-white hover:bg-indigo-600"
       >
         Traducir
       </button>
       <button
-        onClick={(e) => { e.stopPropagation(); onGrammar(selection); }}
+        onMouseDown={(e) => e.preventDefault()}
+        onClick={() => onGrammar(selection)}
         className="rounded-md px-3 py-1.5 text-sm text-zinc-300 hover:bg-zinc-800 light:text-zinc-700 light:hover:bg-zinc-100"
       >
         Gramática

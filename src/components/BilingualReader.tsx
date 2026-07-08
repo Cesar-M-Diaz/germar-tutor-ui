@@ -1,9 +1,9 @@
-import { useState, useRef, useEffect } from 'react';
+import { useState, useRef, useEffect, useCallback, memo } from 'react';
 
 interface Props {
   htmlEs: string | null;
   htmlDe: string | null;
-  onSelect?: (selection: { text: string; rect: DOMRect; language: 'de' | 'es' } | null) => void;
+  onSelect?: (selection: { text: string; rect: DOMRect; language: 'de' | 'es'; range: Range } | null) => void;
 }
 
 type Mode = 'bilingual' | 'de' | 'es';
@@ -14,16 +14,45 @@ const MODES: { key: Mode; label: string }[] = [
   { key: 'es', label: 'Solo espanol' },
 ];
 
-export function BilingualReader({ htmlEs, htmlDe, onSelect }: Props) {
+const HIGHLIGHT_NAME = 'reader-selection';
+
+function supportsCustomHighlight(): boolean {
+  return typeof CSS !== 'undefined' && 'highlights' in CSS && typeof Highlight !== 'undefined';
+}
+
+/** Clear the persisted reader highlight + native selection. */
+export function clearReaderSelection(): void {
+  if (supportsCustomHighlight()) {
+    CSS.highlights.delete(HIGHLIGHT_NAME);
+  }
+  const sel = window.getSelection();
+  if (sel) sel.removeAllRanges();
+}
+
+export const BilingualReader = memo(function BilingualReader({ htmlEs, htmlDe, onSelect }: Props) {
   const [mode, setMode] = useState<Mode>('bilingual');
   const deRef = useRef<HTMLDivElement>(null);
   const esRef = useRef<HTMLDivElement>(null);
+
+  // Track the highlight lifecycle. We bind the native selection's Range to a
+  // CSS Custom Highlight so the visible mark survives even after the browser
+  // collapses the native selection (e.g. when a popover button is clicked).
+  const paintHighlight = useCallback((range: Range) => {
+    if (!supportsCustomHighlight()) return;
+    const highlight = new Highlight(range);
+    CSS.highlights.set(HIGHLIGHT_NAME, highlight);
+  }, []);
+
+  const clearHighlight = useCallback(() => {
+    if (supportsCustomHighlight()) {
+      CSS.highlights.delete(HIGHLIGHT_NAME);
+    }
+  }, []);
 
   useEffect(() => {
     const handleMouseUp = () => {
       const sel = window.getSelection();
       if (!sel || sel.isCollapsed || sel.toString().trim().length === 0) {
-        // Don't clear immediately on empty mouseup to avoid race with popover
         return;
       }
 
@@ -43,29 +72,18 @@ export function BilingualReader({ htmlEs, htmlDe, onSelect }: Props) {
         return;
       }
 
-      onSelect?.({ text, rect, language });
-    };
-
-    const handleSelectionChange = () => {
-      const sel = window.getSelection();
-      if (!sel || sel.isCollapsed) {
-        // Delay clear to allow popover click to register
-        window.setTimeout(() => {
-          const currentSel = window.getSelection();
-          if (!currentSel || currentSel.isCollapsed) {
-            onSelect?.(null);
-          }
-        }, 200);
-      }
+      paintHighlight(range);
+      onSelect?.({ text, rect, language, range });
     };
 
     document.addEventListener('mouseup', handleMouseUp);
-    document.addEventListener('selectionchange', handleSelectionChange);
     return () => {
       document.removeEventListener('mouseup', handleMouseUp);
-      document.removeEventListener('selectionchange', handleSelectionChange);
     };
-  }, [onSelect]);
+  }, [onSelect, paintHighlight]);
+
+  // Clean up the highlight when the reader unmounts.
+  useEffect(() => clearHighlight, [clearHighlight]);
 
   const renderHtml = (html: string) => (
     <div
@@ -122,4 +140,4 @@ export function BilingualReader({ htmlEs, htmlDe, onSelect }: Props) {
       </div>
     </div>
   );
-}
+});
