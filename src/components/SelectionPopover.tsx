@@ -19,11 +19,6 @@ export function SelectionPopover({ selection, onSave, onTranslate, onGrammar, on
   const [position, setPosition] = useState<{ top: number; left: number }>({ top: 0, left: 0 });
 
   useEffect(() => {
-    console.log('[SelectionPopover] mounted with selection:', selection.text);
-    return () => console.log('[SelectionPopover] unmounted');
-  }, [selection]);
-
-  useEffect(() => {
     const popoverHeight = 44;
     const margin = 8;
     const rect = selection.rect;
@@ -41,7 +36,6 @@ export function SelectionPopover({ selection, onSave, onTranslate, onGrammar, on
       ),
     );
 
-    console.log('[SelectionPopover] position:', { top, left });
     setPosition({ top, left });
   }, [selection]);
 
