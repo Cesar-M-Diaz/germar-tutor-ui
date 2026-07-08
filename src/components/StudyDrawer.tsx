@@ -1,4 +1,5 @@
-import { useState, useEffect, useCallback, useRef, type FormEvent, type ChangeEvent } from 'react';
+import { useState, useEffect, useCallback, useRef } from 'react';
+import type React from 'react';
 import { useChat } from '@ai-sdk/react';
 import { DefaultChatTransport } from 'ai';
 import { ModelSelector } from './ModelSelector';
@@ -134,7 +135,7 @@ export function StudyDrawer({
     loadVocab();
   };
 
-  const handleSubmit = (e: FormEvent) => {
+  const handleSubmit = (e: React.SyntheticEvent) => {
     e.preventDefault();
     if (!input.trim() || isLoading) return;
     clearError();
@@ -142,7 +143,7 @@ export function StudyDrawer({
     setInput('');
   };
 
-  const handleInputChange = (e: ChangeEvent<HTMLInputElement>) => {
+  const handleInputChange = (e: React.ChangeEvent<HTMLInputElement>) => {
     setInput(e.target.value);
     if (error) clearError();
   };
