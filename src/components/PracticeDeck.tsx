@@ -1,6 +1,7 @@
 import { useState, useEffect, useCallback } from 'react';
 import type { Vocabulary, ReviewGrade } from '../types/vocabulary';
 import { Markdown } from './Markdown';
+import { renderClozeBlank, extractClozeWord } from '../lib/cloze';
 
 interface Props {
   initialWords: Vocabulary[];
@@ -83,7 +84,28 @@ export function PracticeDeck({ initialWords }: Props) {
         <div className="mb-2 text-xs font-semibold uppercase tracking-wide text-zinc-500 light:text-zinc-400">
           {current.session_topic} · {current.session_date}
         </div>
-        <h2 className="mb-6 text-3xl font-bold">{current.word}</h2>
+        {(() => {
+          const clozeWord = current.cloze_sentence ? extractClozeWord(current.cloze_sentence) : null;
+          const isCloze = clozeWord !== null;
+          return (
+            <div className="mb-2">
+              {isCloze && (
+                <span className="inline-block rounded-full bg-zinc-800 px-2 py-0.5 text-xs font-medium text-indigo-300 light:bg-zinc-100 light:text-indigo-600">
+                  Cloze
+                </span>
+              )}
+            </div>
+          );
+        })()}
+        {current.cloze_sentence ? (
+          <p className="mb-6 text-2xl leading-relaxed">
+            {!revealed
+              ? renderClozeBlank(current.cloze_sentence)
+              : current.cloze_sentence.replace(/\{\{([^}]+)\}\}/g, (_, w) => w)}
+          </p>
+        ) : (
+          <h2 className="mb-6 text-3xl font-bold">{current.word}</h2>
+        )}
 
         {!revealed ? (
           <button

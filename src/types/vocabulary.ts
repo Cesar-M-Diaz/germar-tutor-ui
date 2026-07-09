@@ -13,6 +13,7 @@ export interface Vocabulary {
   repetitions: number;
   due_at: number | null;
   last_reviewed: number | null;
+  cloze_sentence: string | null;
 }
 
 export interface NewVocabulary {
@@ -20,6 +21,7 @@ export interface NewVocabulary {
   translation?: string;
   context?: string;
   ai_note?: string;
+  cloze_sentence?: string;
   session_date: string;
   session_topic: string;
   language?: string;

@@ -1,88 +1,62 @@
-## SM-2 Spaced-Repetition Practice Feature
+## Cloze Deletion — frases con hueco desde el texto que lees
 
-Add an Anki-style practice mode. Saved vocabulary words become reviewable cards using the SM-2 algorithm (ease factor + growing intervals). A new `/practice` page presents due cards with a flip UI and 4-grade review buttons.
+Añade un modo de tarjeta cloze a `/practice`: cuando guardas una palabra que tiene una oración completa alrededor, la práctica te muestra la oración con la palabra huequeada y debes recordarla desde el contexto (no desde el aislamiento). Las palabras sin oración siguen siendo flashcards simples.
 
-### Design decisions (from your answers)
-- **Algorithm:** full SM-2 (ease factor, interval, repetitions, due dates)
-- **Location:** dedicated `/practice` page, linked from home
-- **Source:** all words globally (single deck)
+### Decisiones (de tus respuestas)
+- **Origen del cloze:** extraer del texto al guardar (del `Range` DOM). Sin IA.
+- **Modelo:** columna `cloze_sentence` opcional. Con oración → cloze; sin oración → flashcard simple.
 
 ---
 
-### 1. Schema migration — `src/lib/database.ts`
-
-`CREATE TABLE IF NOT EXISTS` won't add columns to the existing `vocab.db`, so add a `PRAGMA user_version`-gated migration. New columns (all nullable/defaulted so existing rows survive):
-
-```
-ease_factor    REAL NOT NULL DEFAULT 2.5
-interval_days  INTEGER NOT NULL DEFAULT 0
-repetitions    INTEGER NOT NULL DEFAULT 0
-due_at         INTEGER            -- epoch ms; null = never reviewed / due now
-last_reviewed  INTEGER
-```
-
-- Bump `SCHEMA_SQL` to include these columns (for fresh DBs).
-- Add a `runMigrations(db)` step in `openDatabase` after `db.exec(SCHEMA_SQL)`: read `PRAGMA user_version`; if `0`, run `ALTER TABLE vocabulary ADD COLUMN ...` for each new column, then `PRAGMA user_version = 1`.
-- Add a new index in `SCHEMA_SQL`: `CREATE INDEX IF NOT EXISTS idx_vocabulary_due ON vocabulary(due_at)`.
-
-### 2. Types — `src/types/vocabulary.ts`
-
-Extend `Vocabulary` with the 5 new fields:
-- `ease_factor: number; interval_days: number; repetitions: number;` (required)
-- `due_at: number | null; last_reviewed: number | null;` (nullable)
-
-Add a new interface for review input:
+### 1. Extracción de la oración — `src/lib/cloze.ts` (nuevo)
+Función **pura y testeable** que toma el texto completo del bloque contenedor + la palabra seleccionada y devuelve `{ sentence, marked }` o `null`:
 ```ts
-export type ReviewGrade = 'again' | 'hard' | 'good' | 'easy';
+export function buildCloze(blockText: string, word: string): { cloze_sentence: string } | null
 ```
+- Trocea `blockText` por terminadores de oración (`. ! ?` seguidos de espacio/salto, respetando abreviaturas comunes alemanas mínimas).
+- Selecciona la oración que contiene la **primera ocurrencia** (case-insensitive) de `word`.
+- Devuelve la oración con la palabra marcada en formato Anki: `Die beschleunigte {{Rechenleistung}} ist wichtig.`
+- Si no encuentra la palabra en ninguna oración válida (longitud mínima), devuelve `null` → el caller no guarda cloze_sentence.
 
-### 3. SM-2 logic — `src/lib/srs.ts` (new file)
+El helper de DOM que obtiene el `blockText` desde el `Range` vive en el componente (no es testeable sin DOM): subir desde `range.startContainer` hasta el elemento de bloque (`<p>`, `<li>`, `<td>`, o `display:block`), leer `textContent`.
 
-A pure, unit-testable function:
-```ts
-export function applyReview(grade: ReviewGrade, prev: SrsState, now: number): SrsState
-```
-where `SrsState = { ease_factor, interval_days, repetitions, due_at, last_reviewed }`.
+### 2. Captura al guardar — `StudySession.tsx`
+`handleSave` actualmente envía `{ word, session_date, session_topic }`. Cambia a:
+- Extraer `blockText` del `sel.range` (helper DOM local).
+- Llamar `buildCloze(blockText, sel.text)`.
+- Enviar `cloze_sentence` en el body del POST si `buildCloze` devuelve valor.
 
-Implements standard SM-2: `again` resets repetitions to 0 and sets a short same-day due (10 min); `hard`/`good`/`easy` advance the interval using `ease_factor` (clamped ≥ 1.3) and the standard multiplier table. Returns the next `due_at` as `now + interval_days * DAY_MS`.
+### 3. Migración BD — `src/lib/database.ts`
+- `SCHEMA_SQL`: añade `cloze_sentence TEXT` a la tabla (BDs nuevas).
+- Migración `user_version` v2: `ALTER TABLE vocabulary ADD COLUMN cloze_sentence TEXT` (con check de existencia, igual que v1).
 
-### 4. Vocabulary lib — `src/lib/vocabulary.ts`
+### 4. Tipos — `src/types/vocabulary.ts`
+- `Vocabulary`: añade `cloze_sentence: string | null`.
+- `NewVocabulary`: añade `cloze_sentence?: string`.
 
-Add two functions:
-- `getWordById(db, id): Vocabulary | null` — single-row fetch.
-- `getDueWords(db, now: number): Vocabulary[]` — `SELECT * WHERE due_at IS NULL OR due_at <= ? ORDER BY due_at ASC` (new + overdue first).
-- `reviewWord(db, id, grade, now): Vocabulary | null` — load current state, run `applyReview`, write back the 5 columns, return the updated row.
+### 5. Lib vocabulary — `src/lib/vocabulary.ts`
+- `insertWord`: persistir `input.cloze_sentence ?? null` y devolverlo en el objeto retornado.
 
-### 5. API routes
+### 6. API — `src/pages/api/vocabulary/index.ts`
+Sin cambios de código: ya pasa `body` entero a `insertWord`, así que `cloze_sentence` fluye solo al añadirlo a `NewVocabulary`.
 
-- **`src/pages/api/vocabulary/due.ts`** (new) — `GET` returns `{ words: Vocabulary[] }` via `getDueWords(getDb(), Date.now())`.
-- **`src/pages/api/vocabulary/[id].ts`** — add `POST` (or `PATCH`) handler that reads `{ grade }` from body, calls `reviewWord`, returns the updated word (200) or 404.
+### 7. UI — `PracticeDeck.tsx`
+Detecta `current.cloze_sentence`:
+- **Si existe → modo cloze:** front muestra la oración con `_____` en lugar de `{{word}}`; back revela la palabra + traducción + nota (igual que ahora).
+- **Si no → flashcard simple:** comportamiento actual (palabra → revelar).
+Renderiza el hueco reemplazando `{{...}}` por un `<span>` subrayado vacío (front) o la palabra (back).
 
-### 6. Practice UI
+### 8. Tests
+- **`tests/lib/cloze.test.ts`** (nuevo): casos puros — oración simple con la palabra → marca correcto; palabra no presente → null; múltiples oraciones → selecciona la correcta; abreviatura como "Dr." no parte la oración mal.
+- **`tests/lib/database.test.ts`**: `cloze_sentence` en `table_info`; migración v2 sobre BD legacy.
+- **`tests/lib/vocabulary.test.ts`**: `insertWord` con `cloze_sentence` lo persiste y devuelve.
+- **`tests/api/vocabulary.test.ts`**: POST con `cloze_sentence` → 201 y el campo vuelve.
 
-- **`src/pages/practice.astro`** (new) — renders `<Layout title="Practicar — German Learning Feed">` with `<PracticeDeck client:load />`.
-- **`src/components/PracticeDeck.tsx`** (new island) — the flashcard flow:
-  1. On mount, `GET /api/vocabulary/due` → fetch due cards.
-  2. Shows a progress indicator (`3 / 12`).
-  3. **Card front:** German word (`word`), source session.
-  4. **Flip** (click "Mostrar respuesta"): reveals `translation` + `ai_note` (rendered via existing `Markdown` component) + `context`.
-  5. **4 review buttons:** `De nuevo` / `Difícil` / `Bien` / `Fácil` (Again/Hard/Good/Easy) — each `POST /api/vocabulary/{id}` with `{ grade }`, then advances to the next card.
-  6. Empty state ("No hay palabras para repasar 🎉") + "Volver al inicio" link.
-- Dark-first styling with `light:` overrides (matching existing convention).
-- **`src/pages/index.astro`** — add a prominent "Practicar" button/link in the header next to the title that links to `/practice`.
-
-### 7. Tests (mirroring existing patterns)
-
-- **`tests/lib/srs.test.ts`** — pure unit tests of `applyReview`: fresh card (reps=0) Good → 1 day; reps=1 Good → ~6 days; Again resets reps to 0 and due to ~10 min; ease floor 1.3; intervals grow multiplicatively. No DB needed.
-- **`tests/lib/vocabulary.test.ts`** — extend with `getDueWords` (new words have `due_at` null → due now) and `reviewWord` (updates columns, advances due_at). Use existing `openDatabase(':memory:')` / `db.close()` pattern.
-- **`tests/lib/database.test.ts`** — extend `PRAGMA table_info` assertion to include the 5 new columns + assert `PRAGMA user_version` becomes `1` after open; test that opening an "old-shape" DB (created with the pre-migration schema) gets the columns added.
-- **`tests/api/vocabulary.test.ts`** — add cases for `GET /api/vocabulary/due` and the review `POST`.
-
-### 8. Verification & commit
+### 9. Verificación
 - `npx astro check` → 0 errors/warnings/hints.
-- `npm test` → all green (existing 46 + new tests).
-- Single commit: `feat: add SM-2 spaced-repetition practice mode`.
+- `npm test` → verde (67 existentes + nuevos).
+- Commit único: `feat: cloze-deletion cards from in-text context`.
 
-### Files touched
-- **New:** `src/lib/srs.ts`, `src/pages/api/vocabulary/due.ts`, `src/pages/practice.astro`, `src/components/PracticeDeck.tsx`, `tests/lib/srs.test.ts`
-- **Modified:** `src/lib/database.ts`, `src/lib/vocabulary.ts`, `src/types/vocabulary.ts`, `src/pages/api/vocabulary/[id].ts`, `src/pages/index.astro`, `tests/lib/database.test.ts`, `tests/lib/vocabulary.test.ts`, `tests/api/vocabulary.test.ts`
+### Archivos
+- **Nuevos:** `src/lib/cloze.ts`, `tests/lib/cloze.test.ts`
+- **Modificados:** `src/lib/database.ts`, `src/lib/vocabulary.ts`, `src/types/vocabulary.ts`, `src/components/StudySession.tsx`, `src/components/PracticeDeck.tsx`, `tests/lib/database.test.ts`, `tests/lib/vocabulary.test.ts`, `tests/api/vocabulary.test.ts`

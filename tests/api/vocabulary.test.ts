@@ -43,6 +43,25 @@ describe('POST /api/vocabulary', () => {
     expect(body.language).toBe('de');
   });
 
+  it('stores cloze_sentence when provided', async () => {
+    const response = await POST({
+      request: new Request('http://localhost/api/vocabulary', {
+        method: 'POST',
+        body: JSON.stringify({
+          word: 'Rechenleistung',
+          cloze_sentence: 'Die {{Rechenleistung}} ist wichtig.',
+          session_date: '2026-06-12',
+          session_topic: 'llm-hardware',
+        }),
+        headers: { 'Content-Type': 'application/json' },
+      }),
+    } as any);
+
+    expect(response.status).toBe(201);
+    const body = await response.json();
+    expect(body.cloze_sentence).toBe('Die {{Rechenleistung}} ist wichtig.');
+  });
+
   it('returns 400 when word is missing', async () => {
     const response = await POST({
       request: new Request('http://localhost/api/vocabulary', {

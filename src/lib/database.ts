@@ -19,7 +19,8 @@ CREATE TABLE IF NOT EXISTS vocabulary (
   interval_days INTEGER NOT NULL DEFAULT 0,
   repetitions INTEGER NOT NULL DEFAULT 0,
   due_at INTEGER,
-  last_reviewed INTEGER
+  last_reviewed INTEGER,
+  cloze_sentence TEXT
 );
 `;
 
@@ -51,11 +52,11 @@ const V1_COLUMNS: Array<{ name: string; def: string }> = [
 /** Apply additive migrations gated by PRAGMA user_version. */
 function runMigrations(db: DatabaseType): void {
   const version = (db.pragma('user_version', { simple: true }) as number) ?? 0;
+  const existing = new Set(
+    (db.prepare('PRAGMA table_info(vocabulary)').all() as { name: string }[]).map((c) => c.name),
+  );
 
   if (version < 1) {
-    const existing = new Set(
-      (db.prepare('PRAGMA table_info(vocabulary)').all() as { name: string }[]).map((c) => c.name),
-    );
     for (const col of V1_COLUMNS) {
       if (!existing.has(col.name)) {
         db.exec(`ALTER TABLE vocabulary ADD COLUMN ${col.name} ${col.def}`);
@@ -63,9 +64,13 @@ function runMigrations(db: DatabaseType): void {
     }
   }
 
-  if (version < 1) {
-    db.pragma('user_version = 1');
+  if (version < 2) {
+    if (!existing.has('cloze_sentence')) {
+      db.exec('ALTER TABLE vocabulary ADD COLUMN cloze_sentence TEXT');
+    }
   }
+
+  db.pragma(`user_version = ${Math.max(version, 2)}`);
 }
 
 let _db: DatabaseType | null = null;

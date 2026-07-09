@@ -42,6 +42,28 @@ describe('vocabulary CRUD', () => {
       expect(result.translation).toBe('casa');
       expect(result.ai_note).toBe('Sustantivo neutro.');
     });
+
+    it('stores cloze_sentence when provided', () => {
+      const result = insertWord(db, {
+        word: 'Rechenleistung',
+        cloze_sentence: 'Die {{Rechenleistung}} ist wichtig.',
+        session_date: '2026-06-12',
+        session_topic: 'llm-hardware',
+      });
+      expect(result.cloze_sentence).toBe('Die {{Rechenleistung}} ist wichtig.');
+      // persisted to the row
+      const row = getWordById(db, result.id);
+      expect(row!.cloze_sentence).toBe('Die {{Rechenleistung}} ist wichtig.');
+    });
+
+    it('defaults cloze_sentence to null when omitted', () => {
+      const result = insertWord(db, {
+        word: 'Haus',
+        session_date: '2026-06-12',
+        session_topic: 'llm-hardware',
+      });
+      expect(result.cloze_sentence).toBeNull();
+    });
   });
 
   describe('getWordsBySession', () => {

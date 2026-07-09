@@ -15,6 +15,7 @@ describe('openDatabase', () => {
         'id', 'word', 'translation', 'context', 'ai_note',
         'session_date', 'session_topic', 'language', 'created_at',
         'ease_factor', 'interval_days', 'repetitions', 'due_at', 'last_reviewed',
+        'cloze_sentence',
       ]),
     );
     db.close();
@@ -32,9 +33,9 @@ describe('openDatabase', () => {
     db.close();
   });
 
-  it('sets PRAGMA user_version to 1 after opening', () => {
+  it('sets PRAGMA user_version to 2 after opening', () => {
     const db = openDatabase(':memory:');
-    expect(db.pragma('user_version', { simple: true })).toBe(1);
+    expect(db.pragma('user_version', { simple: true })).toBe(2);
     db.close();
   });
 
@@ -74,9 +75,9 @@ describe('openDatabase', () => {
     const columns = migrated.prepare('PRAGMA table_info(vocabulary)').all() as { name: string }[];
     const columnNames = columns.map((c) => c.name);
     expect(columnNames).toEqual(
-      expect.arrayContaining(['ease_factor', 'interval_days', 'repetitions', 'due_at', 'last_reviewed']),
+      expect.arrayContaining(['ease_factor', 'interval_days', 'repetitions', 'due_at', 'last_reviewed', 'cloze_sentence']),
     );
-    expect(migrated.pragma('user_version', { simple: true })).toBe(1);
+    expect(migrated.pragma('user_version', { simple: true })).toBe(2);
 
     // The legacy row survives with default SRS values.
     const row = migrated.prepare('SELECT * FROM vocabulary WHERE id = ?').get('legacy-1') as {
