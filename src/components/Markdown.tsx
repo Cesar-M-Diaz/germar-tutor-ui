@@ -1,6 +1,7 @@
 import { useMemo } from 'react';
 import { remark } from 'remark';
 import html from 'remark-html';
+import remarkGfm from 'remark-gfm';
 
 interface Props {
   content: string;
@@ -9,7 +10,7 @@ interface Props {
 
 export function Markdown({ content, className }: Props) {
   const htmlContent = useMemo(() => {
-    const result = remark().use(html).processSync(content);
+    const result = remark().use(remarkGfm).use(html).processSync(content);
     return String(result);
   }, [content]);
 

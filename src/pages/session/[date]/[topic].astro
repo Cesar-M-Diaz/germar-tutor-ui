@@ -5,6 +5,7 @@ import { loadSession } from '../../../lib/sessions';
 import { getOutputDir } from '../../../lib/config';
 import { remark } from 'remark';
 import html from 'remark-html';
+import remarkGfm from 'remark-gfm';
 
 export function getStaticPaths() {
   return [];
@@ -22,7 +23,7 @@ if (!session) {
 
 async function mdToHtml(md: string | null): Promise<string | null> {
   if (!md) return null;
-  const result = await remark().use(html).process(md);
+  const result = await remark().use(remarkGfm).use(html).process(md);
   return String(result);
 }
 
