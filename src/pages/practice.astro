@@ -1,0 +1,18 @@
+---
+import Layout from '../layouts/Layout.astro';
+import { PracticeDeck } from '../components/PracticeDeck';
+import { getDb } from '../lib/database';
+import { getDueWords } from '../lib/vocabulary';
+
+const words = getDueWords(getDb(), Date.now());
+---
+
+<Layout title="Practicar — German Learning Feed">
+  <div class="mb-8">
+    <a href="/" class="text-sm text-zinc-400 hover:text-zinc-200">← Volver al inicio</a>
+    <h1 class="mt-2 text-3xl font-bold">Practicar</h1>
+    <p class="mt-1 text-zinc-400">Repaso espaciado de tus palabras guardadas.</p>
+  </div>
+
+  <PracticeDeck initialWords={words} client:load />
+</Layout>

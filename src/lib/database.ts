@@ -14,15 +14,59 @@ CREATE TABLE IF NOT EXISTS vocabulary (
   session_date TEXT NOT NULL,
   session_topic TEXT NOT NULL,
   language TEXT NOT NULL DEFAULT 'de',
-  created_at INTEGER NOT NULL
+  created_at INTEGER NOT NULL,
+  ease_factor REAL NOT NULL DEFAULT 2.5,
+  interval_days INTEGER NOT NULL DEFAULT 0,
+  repetitions INTEGER NOT NULL DEFAULT 0,
+  due_at INTEGER,
+  last_reviewed INTEGER
 );
+`;
 
+// Indexes are created separately so they run AFTER migrations have added any
+// missing columns to a pre-existing table (a legacy vocab.db without the SRS
+// columns would otherwise fail the due_at index creation).
+const INDEX_SQL = `
 CREATE INDEX IF NOT EXISTS idx_vocabulary_session
   ON vocabulary(session_date, session_topic);
 
 CREATE INDEX IF NOT EXISTS idx_vocabulary_created
   ON vocabulary(created_at DESC);
+
+CREATE INDEX IF NOT EXISTS idx_vocabulary_due
+  ON vocabulary(due_at);
 `;
+
+// Columns added by the v1 spaced-repetition migration. Each is added via
+// ALTER TABLE on DBs created before these columns existed. ALTER TABLE ADD
+// COLUMN has no IF NOT EXISTS, so we guard with a column-existence check.
+const V1_COLUMNS: Array<{ name: string; def: string }> = [
+  { name: 'ease_factor', def: 'REAL NOT NULL DEFAULT 2.5' },
+  { name: 'interval_days', def: 'INTEGER NOT NULL DEFAULT 0' },
+  { name: 'repetitions', def: 'INTEGER NOT NULL DEFAULT 0' },
+  { name: 'due_at', def: 'INTEGER' },
+  { name: 'last_reviewed', def: 'INTEGER' },
+];
+
+/** Apply additive migrations gated by PRAGMA user_version. */
+function runMigrations(db: DatabaseType): void {
+  const version = (db.pragma('user_version', { simple: true }) as number) ?? 0;
+
+  if (version < 1) {
+    const existing = new Set(
+      (db.prepare('PRAGMA table_info(vocabulary)').all() as { name: string }[]).map((c) => c.name),
+    );
+    for (const col of V1_COLUMNS) {
+      if (!existing.has(col.name)) {
+        db.exec(`ALTER TABLE vocabulary ADD COLUMN ${col.name} ${col.def}`);
+      }
+    }
+  }
+
+  if (version < 1) {
+    db.pragma('user_version = 1');
+  }
+}
 
 let _db: DatabaseType | null = null;
 
@@ -32,6 +76,8 @@ export function openDatabase(dbPath: string): DatabaseType {
   }
   const db = new Database(dbPath);
   db.exec(SCHEMA_SQL);
+  runMigrations(db);
+  db.exec(INDEX_SQL);
   return db;
 }
 

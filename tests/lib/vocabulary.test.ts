@@ -1,7 +1,7 @@
 import { describe, it, expect, beforeEach, afterEach } from 'vitest';
 import { openDatabase } from '../../src/lib/database';
 import type { Database as DatabaseType } from 'better-sqlite3';
-import { insertWord, getWordsBySession, getAllWords, deleteWord } from '../../src/lib/vocabulary';
+import { insertWord, getWordsBySession, getAllWords, deleteWord, getWordById, getDueWords, reviewWord } from '../../src/lib/vocabulary';
 
 describe('vocabulary CRUD', () => {
   let db: DatabaseType;
@@ -88,6 +88,54 @@ describe('vocabulary CRUD', () => {
     it('returns false for unknown id', () => {
       const result = deleteWord(db, 'nonexistent-id');
       expect(result).toBe(false);
+    });
+  });
+
+  describe('getDueWords', () => {
+    it('includes never-reviewed words (due_at IS NULL)', () => {
+      insertWord(db, { word: 'Haus', session_date: '2026-06-12', session_topic: 'llm-hardware' });
+      const due = getDueWords(db, 1000);
+      expect(due).toHaveLength(1);
+      expect(due[0].word).toBe('Haus');
+    });
+
+    it('excludes words scheduled for the future', () => {
+      const word = insertWord(db, { word: 'Haus', session_date: '2026-06-12', session_topic: 'llm-hardware' });
+      db.prepare('UPDATE vocabulary SET due_at = ? WHERE id = ?').run(99999, word.id);
+      expect(getDueWords(db, 1000)).toHaveLength(0);
+    });
+
+    it('includes overdue words (due_at <= now)', () => {
+      const word = insertWord(db, { word: 'Haus', session_date: '2026-06-12', session_topic: 'llm-hardware' });
+      db.prepare('UPDATE vocabulary SET due_at = ? WHERE id = ?').run(500, word.id);
+      const due = getDueWords(db, 1000);
+      expect(due).toHaveLength(1);
+    });
+  });
+
+  describe('reviewWord', () => {
+    it('applies a "good" review and updates SRS columns', () => {
+      const word = insertWord(db, { word: 'Haus', session_date: '2026-06-12', session_topic: 'llm-hardware' });
+      const now = 5000;
+      const updated = reviewWord(db, word.id, 'good', now);
+      expect(updated).not.toBeNull();
+      expect(updated!.repetitions).toBe(1);
+      expect(updated!.interval_days).toBe(1);
+      expect(updated!.due_at).toBeGreaterThan(now);
+      expect(updated!.last_reviewed).toBe(now);
+    });
+
+    it('persists the updated SRS state to the row', () => {
+      const word = insertWord(db, { word: 'Haus', session_date: '2026-06-12', session_topic: 'llm-hardware' });
+      reviewWord(db, word.id, 'again', 1000);
+      const row = getWordById(db, word.id);
+      expect(row!.repetitions).toBe(0);
+      expect(row!.ease_factor).toBeCloseTo(2.3, 5);
+      expect(row!.last_reviewed).toBe(1000);
+    });
+
+    it('returns null for an unknown id', () => {
+      expect(reviewWord(db, 'no-such-id', 'good', 1000)).toBeNull();
     });
   });
 });

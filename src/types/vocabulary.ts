@@ -8,6 +8,11 @@ export interface Vocabulary {
   session_topic: string;
   language: string;
   created_at: number;
+  ease_factor: number;
+  interval_days: number;
+  repetitions: number;
+  due_at: number | null;
+  last_reviewed: number | null;
 }
 
 export interface NewVocabulary {
@@ -19,3 +24,6 @@ export interface NewVocabulary {
   session_topic: string;
   language?: string;
 }
+
+/** SM-2 review grade (Again = forgot, Easy = trivial). */
+export type ReviewGrade = 'again' | 'hard' | 'good' | 'easy';

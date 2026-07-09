@@ -1,4 +1,8 @@
 import { describe, it, expect } from 'vitest';
+import Database from 'better-sqlite3';
+import fs from 'node:fs';
+import path from 'node:path';
+import os from 'node:os';
 import { openDatabase } from '../../src/lib/database';
 
 describe('openDatabase', () => {
@@ -10,20 +14,27 @@ describe('openDatabase', () => {
       expect.arrayContaining([
         'id', 'word', 'translation', 'context', 'ai_note',
         'session_date', 'session_topic', 'language', 'created_at',
+        'ease_factor', 'interval_days', 'repetitions', 'due_at', 'last_reviewed',
       ]),
     );
     db.close();
   });
 
-  it('creates indexes on session and created_at', () => {
+  it('creates indexes on session, created_at, and due_at', () => {
     const db = openDatabase(':memory:');
     const indexes = db
       .prepare("SELECT name FROM sqlite_master WHERE type='index' AND tbl_name='vocabulary'")
       .all() as { name: string }[];
     const indexNames = indexes.map((i) => i.name);
     expect(indexNames).toEqual(
-      expect.arrayContaining(['idx_vocabulary_session', 'idx_vocabulary_created']),
+      expect.arrayContaining(['idx_vocabulary_session', 'idx_vocabulary_created', 'idx_vocabulary_due']),
     );
+    db.close();
+  });
+
+  it('sets PRAGMA user_version to 1 after opening', () => {
+    const db = openDatabase(':memory:');
+    expect(db.pragma('user_version', { simple: true })).toBe(1);
     db.close();
   });
 
@@ -31,5 +42,52 @@ describe('openDatabase', () => {
     const db = openDatabase(':memory:');
     expect(() => openDatabase(db.name)).not.toThrow();
     db.close();
+  });
+
+  it('migrates a pre-SRS database by adding the new columns', () => {
+    // A temp file (not :memory:) so two connections share the same database.
+    const tempDir = fs.mkdtempSync(path.join(os.tmpdir(), 'srs-migrate-'));
+    const dbPath = path.join(tempDir, 'legacy.db');
+
+    // Build a DB with the *old* schema (no SRS columns) + a row, like a legacy vocab.db.
+    const db = new Database(dbPath);
+    db.exec(`
+      CREATE TABLE vocabulary (
+        id TEXT PRIMARY KEY,
+        word TEXT NOT NULL,
+        translation TEXT,
+        context TEXT,
+        ai_note TEXT,
+        session_date TEXT NOT NULL,
+        session_topic TEXT NOT NULL,
+        language TEXT NOT NULL DEFAULT 'de',
+        created_at INTEGER NOT NULL
+      );
+    `);
+    db.prepare(
+      'INSERT INTO vocabulary (id, word, session_date, session_topic, created_at) VALUES (?, ?, ?, ?, ?)',
+    ).run('legacy-1', 'Haus', '2026-01-01', 'politik', 1000);
+    db.close();
+
+    // Reopen through openDatabase — this should run the migration.
+    const migrated = openDatabase(dbPath);
+    const columns = migrated.prepare('PRAGMA table_info(vocabulary)').all() as { name: string }[];
+    const columnNames = columns.map((c) => c.name);
+    expect(columnNames).toEqual(
+      expect.arrayContaining(['ease_factor', 'interval_days', 'repetitions', 'due_at', 'last_reviewed']),
+    );
+    expect(migrated.pragma('user_version', { simple: true })).toBe(1);
+
+    // The legacy row survives with default SRS values.
+    const row = migrated.prepare('SELECT * FROM vocabulary WHERE id = ?').get('legacy-1') as {
+      ease_factor: number;
+      repetitions: number;
+      due_at: number | null;
+    };
+    expect(row.ease_factor).toBe(2.5);
+    expect(row.repetitions).toBe(0);
+    expect(row.due_at).toBeNull();
+    migrated.close();
+    fs.rmSync(tempDir, { recursive: true, force: true });
   });
 });

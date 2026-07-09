@@ -8,6 +8,14 @@ const sessions = scanSessions(getOutputDir());
 ---
 
 <Layout>
-  <h1 class="mb-6 text-3xl font-bold">Feeds de aprendizaje</h1>
+  <div class="mb-6 flex items-center justify-between">
+    <h1 class="text-3xl font-bold">Feeds de aprendizaje</h1>
+    <a
+      href="/practice"
+      class="rounded-md bg-indigo-500 px-4 py-2 text-sm font-semibold text-white transition hover:bg-indigo-600"
+    >
+      Practicar →
+    </a>
+  </div>
   <SessionList sessions={sessions} client:load />
 </Layout>
