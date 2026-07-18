@@ -162,9 +162,11 @@ export function ComprehensionView({ sessions }: Props) {
           </div>
         </div>
 
-        <div className="mt-3 border-t border-zinc-800 pt-3 light:border-zinc-200">
-          <MiniPlayer key={audioUrl} url={audioUrl} />
-        </div>
+        {mode !== 'dictation' && (
+          <div className="mt-3 border-t border-zinc-800 pt-3 light:border-zinc-200">
+            <MiniPlayer key={audioUrl} url={audioUrl} />
+          </div>
+        )}
       </div>
 
       <div>
@@ -519,15 +521,16 @@ function MCMode({
 
 function DictationMode({ cues, audioUrl }: { cues: Cue[]; audioUrl: string }) {
   const audioRef = useRef<HTMLAudioElement>(null);
-  // Límite de la frase en reproducción: al llegar a `end`, pausamos para que
-  // no siga con el resto del audio. Guardado en ref porque el listener de
-  // timeupdate se registra una sola vez.
-  const phraseEndRef = useRef<number | null>(null);
+  // [a, b) window que delimita la frase en reproducción. Guardado en ref
+  // porque el listener de timeupdate se registra una sola vez y necesita el
+  // valor más reciente sin re-suscribirse.
+  const phraseWindowRef = useRef<{ a: number; b: number } | null>(null);
   const [order, setOrder] = useState<number[]>([]);
   const [pos, setPos] = useState(0);
   const [input, setInput] = useState('');
   const [result, setResult] = useState<DictationResult | null>(null);
   const [score, setScore] = useState({ correct: 0, total: 0 });
+  const [playing, setPlaying] = useState(false);
 
   // Re-baraja al cambiar de parte.
   useEffect(() => {
@@ -538,20 +541,35 @@ function DictationMode({ cues, audioUrl }: { cues: Cue[]; audioUrl: string }) {
     setScore({ correct: 0, total: 0 });
   }, [cues]);
 
-  // Listener único: pausa al llegar al final de la frase en curso.
+  // Listener de fin de frase + sincronizo el estado playing con el <audio>.
+  // Se re-registra al cambiar de URL (el <audio> recarga src).
   useEffect(() => {
     const a = audioRef.current;
     if (!a) return;
     const onTime = () => {
-      const end = phraseEndRef.current;
-      if (end !== null && a.currentTime >= end) {
+      const w = phraseWindowRef.current;
+      if (w && a.currentTime >= w.b) {
+        // Volvemos al inicio de la frase y pausamos: efecto "sonó una vez".
         a.pause();
-        phraseEndRef.current = null;
+        a.currentTime = w.a;
+        phraseWindowRef.current = null;
+        setPlaying(false);
       }
     };
+    const onPlay = () => setPlaying(true);
+    const onPause = () => setPlaying(false);
+    const onEnded = () => setPlaying(false);
     a.addEventListener('timeupdate', onTime);
-    return () => a.removeEventListener('timeupdate', onTime);
-  }, []);
+    a.addEventListener('play', onPlay);
+    a.addEventListener('pause', onPause);
+    a.addEventListener('ended', onEnded);
+    return () => {
+      a.removeEventListener('timeupdate', onTime);
+      a.removeEventListener('play', onPlay);
+      a.removeEventListener('pause', onPause);
+      a.removeEventListener('ended', onEnded);
+    };
+  }, [audioUrl]);
 
   if (cues.length === 0) {
     return <p className="text-sm text-zinc-400 light:text-zinc-500">Esta parte no tiene frases para dictar (sin cues de alineación).</p>;
@@ -559,13 +577,22 @@ function DictationMode({ cues, audioUrl }: { cues: Cue[]; audioUrl: string }) {
 
   const currentCue = cues[order[pos]];
 
-  const playCurrent = () => {
+  // Reproduce solo la frase actual (offset..offset+duration) y se detiene al
+  // final. Si ya está sonando, pausa (toggle).
+  const togglePlay = () => {
     const a = audioRef.current;
     if (!a || !currentCue) return;
-    a.currentTime = currentCue.offset + 0.01;
-    // La frase dura `duration` desde `offset`; paramos ahí para no arrastrar
-    // el resto del audio.
-    phraseEndRef.current = currentCue.offset + currentCue.duration;
+    if (playing) {
+      a.pause();
+      return;
+    }
+    // Si el cursor está fuera de la frase, lo reposicionamos al inicio.
+    const a0 = currentCue.offset + 0.01;
+    const b0 = currentCue.offset + currentCue.duration;
+    if (a.currentTime < currentCue.offset || a.currentTime >= b0) {
+      a.currentTime = a0;
+    }
+    phraseWindowRef.current = { a: currentCue.offset, b: b0 };
     a.play().catch(() => {});
   };
 
@@ -580,17 +607,22 @@ function DictationMode({ cues, audioUrl }: { cues: Cue[]; audioUrl: string }) {
     setPos((p) => (p + 1) % order.length);
     setInput('');
     setResult(null);
+    // Detener cualquier reproducción al cambiar de frase.
+    const a = audioRef.current;
+    if (a) { a.pause(); }
+    phraseWindowRef.current = null;
+    setPlaying(false);
   };
 
   return (
     <div>
       <audio ref={audioRef} src={audioUrl} preload="metadata" />
-      <div className="mb-4 flex items-center gap-3">
+      <div className="mb-4 flex flex-wrap items-center gap-3">
         <button
-          onClick={playCurrent}
+          onClick={togglePlay}
           className="rounded-md bg-indigo-500 px-4 py-2 text-sm font-semibold text-white hover:bg-indigo-600"
         >
-          ▶ Reproducir oración {pos + 1}
+          {playing ? '⏸ Pausar' : '▶ Reproducir oración'} {pos + 1}
         </button>
         <span className="text-sm text-zinc-400 light:text-zinc-500">
           Puntaje: {score.correct} / {score.total}
