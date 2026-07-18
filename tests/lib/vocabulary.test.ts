@@ -1,7 +1,7 @@
 import { describe, it, expect, beforeEach, afterEach } from 'vitest';
 import { openDatabase } from '../../src/lib/database';
 import type { Database as DatabaseType } from 'better-sqlite3';
-import { insertWord, getWordsBySession, getAllWords, deleteWord, getWordById, getDueWords, reviewWord } from '../../src/lib/vocabulary';
+import { insertWord, getWordsBySession, getAllWords, deleteWord, getWordById, getDueWords, reviewWord, isLearned, LEARNED_INTERVAL_DAYS } from '../../src/lib/vocabulary';
 
 describe('vocabulary CRUD', () => {
   let db: DatabaseType;
@@ -158,6 +158,48 @@ describe('vocabulary CRUD', () => {
 
     it('returns null for an unknown id', () => {
       expect(reviewWord(db, 'no-such-id', 'good', 1000)).toBeNull();
+    });
+  });
+
+  describe('isLearned', () => {
+    function withInterval(interval_days: number) {
+      const w = insertWord(db, { word: 'x', session_date: '2026-06-12', session_topic: 't' });
+      db.prepare('UPDATE vocabulary SET interval_days = ? WHERE id = ?').run(interval_days, w.id);
+      return getWordById(db, w.id)!;
+    }
+
+    it('threshold is 21 days (Anki mature convention)', () => {
+      expect(LEARNED_INTERVAL_DAYS).toBe(21);
+    });
+
+    it('a fresh word (interval 0) is not learned', () => {
+      const w = insertWord(db, { word: 'x', session_date: '2026-06-12', session_topic: 't' });
+      expect(isLearned(w)).toBe(false);
+    });
+
+    it('just below the threshold is not learned', () => {
+      expect(isLearned(withInterval(20))).toBe(false);
+    });
+
+    it('at the threshold is learned', () => {
+      expect(isLearned(withInterval(21))).toBe(true);
+    });
+
+    it('well past the threshold is learned', () => {
+      expect(isLearned(withInterval(38))).toBe(true);
+    });
+
+    it('reflects review progression: good×4 → learned', () => {
+      const w = insertWord(db, { word: 'x', session_date: '2026-06-12', session_topic: 't' });
+      let now = 10_000;
+      // Escala good/ease2.5: 1d → 6d → 15d → 38d
+      for (let i = 0; i < 3; i++) {
+        reviewWord(db, w.id, 'good', now);
+        now += 100_000;
+        expect(isLearned(getWordById(db, w.id)!)).toBe(false);
+      }
+      reviewWord(db, w.id, 'good', now);
+      expect(isLearned(getWordById(db, w.id)!)).toBe(true);
     });
   });
 });

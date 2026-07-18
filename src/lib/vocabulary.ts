@@ -117,3 +117,16 @@ export function reviewWord(
 
   return { ...word, ...next };
 }
+
+/**
+ * Umbral de "tarjeta madura" (convención Anki): una palabra que ya se repasa
+ * con intervalos largos. Con `good` y ease 2.5 se alcanza al 4º repaso
+ * (escala 1d→6d→15d→38d), así que interval_days >= 21 marca las que han
+ * demostrar retención a medio plazo. No hay campo persistente: se deriva.
+ */
+export const LEARNED_INTERVAL_DAYS = 21;
+
+/** ¿La palabra ya se considera aprendida (intervalo SM-2 maduro)? */
+export function isLearned(v: Vocabulary): boolean {
+  return v.interval_days >= LEARNED_INTERVAL_DAYS;
+}
