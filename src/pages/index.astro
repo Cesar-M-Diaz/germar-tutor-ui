@@ -11,9 +11,9 @@ const dueCount = getDueWords(getDb(), Date.now()).length;
 ---
 
 <Layout>
-  <div class="mb-6 flex items-center justify-between">
-    <h1 class="text-3xl font-bold">Feeds de aprendizaje</h1>
-    <div class="flex items-center gap-2">
+  <div class="mb-6 flex flex-col gap-4 sm:flex-row sm:items-center sm:justify-between">
+    <h1 class="text-2xl font-bold sm:text-3xl">Feeds de aprendizaje</h1>
+    <div class="flex flex-wrap items-center gap-2">
       <a
         href="/comprehension"
         class="rounded-md border border-zinc-700 px-4 py-2 text-sm font-semibold text-zinc-200 transition hover:bg-zinc-800 light:border-zinc-300 light:text-zinc-800 light:hover:bg-zinc-100"

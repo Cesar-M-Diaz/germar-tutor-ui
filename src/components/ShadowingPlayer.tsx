@@ -202,11 +202,11 @@ export function ShadowingPlayer({ urls, onHeightChange }: Props) {
   return (
     <div
       ref={rootRef}
-      className="fixed bottom-0 left-0 right-0 top-[72px] z-40 flex flex-col border-t border-zinc-800 bg-zinc-950 shadow-lg light:border-zinc-200 light:bg-white"
+      className="fixed bottom-0 left-0 right-0 top-[64px] z-40 flex flex-col border-t border-zinc-800 bg-zinc-950 shadow-lg sm:top-[72px] light:border-zinc-200 light:bg-white"
       data-testid="shadowing-player"
     >
       {/* Transcripción con highlight */}
-      <div className="flex-1 overflow-y-auto px-8 py-4">
+      <div className="flex-1 overflow-y-auto px-4 py-4 sm:px-8">
         <div className="mx-auto max-w-3xl">
           <div className="mb-2 text-xs font-semibold uppercase tracking-wide text-indigo-400">
             Shadowing · parte {currentIndex + 1} / {urls.length}
@@ -247,7 +247,7 @@ export function ShadowingPlayer({ urls, onHeightChange }: Props) {
       </div>
 
       {/* Controles */}
-      <div className="border-t border-zinc-800 px-8 py-3 light:border-zinc-200">
+      <div className="border-t border-zinc-800 px-4 py-3 sm:px-8 light:border-zinc-200">
         <div className="mx-auto flex max-w-3xl flex-wrap items-center gap-3">
           <button
             onClick={() => setCurrentIndex((i) => Math.max(0, i - 1))}

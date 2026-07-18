@@ -36,7 +36,7 @@ export function SessionController({ htmlEs, htmlDe, sessionDate, sessionTopic, a
       />
       {drawerOpen && (
         <div
-          className="fixed right-0 top-[72px] z-50 w-[420px] max-w-full overflow-hidden border-l border-zinc-800 bg-zinc-950 shadow-2xl light:border-zinc-200 light:bg-white"
+          className="fixed right-0 top-[64px] z-50 w-full overflow-hidden border-l border-zinc-800 bg-zinc-950 shadow-2xl sm:top-[72px] sm:w-[420px] light:border-zinc-200 light:bg-white"
           style={{ bottom: shadowing ? 0 : `${audioBarHeight}px` }}
         >
           <StudyDrawer

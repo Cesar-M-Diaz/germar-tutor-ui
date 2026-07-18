@@ -106,7 +106,7 @@ export function ModelSelector({ activeProvider, activeModel, onSelect }: Props) 
   };
 
   return (
-    <div ref={ref} className="relative w-64">
+    <div ref={ref} className="relative w-40 sm:w-64">
       <button
         onClick={() => setOpen(!open)}
         className="w-full truncate rounded-md border border-zinc-700 bg-zinc-800 px-3 py-2 text-left text-sm text-zinc-200 hover:border-zinc-600 light:border-zinc-300 light:bg-white light:text-zinc-800"

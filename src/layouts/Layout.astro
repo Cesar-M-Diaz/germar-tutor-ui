@@ -20,15 +20,15 @@ const { title = 'German Learning Feed', hideHeader = false, fullBleed = false } 
   </head>
   <body class="min-h-screen">
     {!hideHeader && (
-      <header class="sticky top-0 z-10 border-b border-zinc-800 bg-zinc-950/90 px-6 py-4 backdrop-blur light:border-zinc-200 light:bg-white/90">
-        <div class="mx-auto flex max-w-6xl items-center justify-between">
-          <a href="/" class="text-xl font-bold">German Learning Feed</a>
+      <header class="sticky top-0 z-10 border-b border-zinc-800 bg-zinc-950/90 px-4 py-4 backdrop-blur sm:px-6 light:border-zinc-200 light:bg-white/90">
+        <div class="mx-auto flex max-w-6xl items-center justify-between gap-2">
+          <a href="/" class="text-lg font-bold sm:text-xl">German Learning Feed</a>
           <ThemeToggle client:load />
         </div>
       </header>
     )}
     {fullBleed ? <slot /> : (
-      <main class="mx-auto max-w-6xl px-6 py-8 pb-32">
+      <main class="mx-auto max-w-6xl px-4 py-8 pb-32 sm:px-6">
         <slot />
       </main>
     )}

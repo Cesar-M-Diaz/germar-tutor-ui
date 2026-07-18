@@ -94,7 +94,7 @@ export const BilingualReader = memo(function BilingualReader({ htmlEs, htmlDe, g
 
   const renderHtml = (html: string) => (
     <div
-      className="prose prose-invert max-w-none light:prose"
+      className="prose prose-invert max-w-none break-words light:prose"
       dangerouslySetInnerHTML={{ __html: html }}
     />
   );
@@ -127,7 +127,7 @@ export const BilingualReader = memo(function BilingualReader({ htmlEs, htmlDe, g
         {(effectiveMode === 'bilingual' || effectiveMode === 'de') && htmlDe && (
           <article
             ref={deRef}
-            className="rounded-lg border border-zinc-800 bg-zinc-900 p-6 light:border-zinc-200 light:bg-white"
+            className="rounded-lg border border-zinc-800 bg-zinc-900 p-4 sm:p-6 light:border-zinc-200 light:bg-white"
           >
             <h3 className="mb-4 text-sm font-semibold uppercase tracking-wide text-zinc-500 light:text-zinc-400">
               Aleman
@@ -138,7 +138,7 @@ export const BilingualReader = memo(function BilingualReader({ htmlEs, htmlDe, g
         {(effectiveMode === 'bilingual' || effectiveMode === 'es') && htmlEs && (
           <article
             ref={esRef}
-            className="rounded-lg border border-zinc-800 bg-zinc-900 p-6 light:border-zinc-200 light:bg-white"
+            className="rounded-lg border border-zinc-800 bg-zinc-900 p-4 sm:p-6 light:border-zinc-200 light:bg-white"
           >
             <h3 className="mb-4 text-sm font-semibold uppercase tracking-wide text-zinc-500 light:text-zinc-400">
               Espanol

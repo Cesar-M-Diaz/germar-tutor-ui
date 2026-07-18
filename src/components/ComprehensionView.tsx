@@ -107,8 +107,8 @@ export function ComprehensionView({ sessions }: Props) {
 
   return (
     <div className="mx-auto max-w-3xl">
-      <div className="mb-6 flex flex-wrap items-end gap-4">
-        <label className="flex flex-col gap-1 text-sm">
+      <div className="mb-6 flex flex-col gap-3 sm:flex-row sm:flex-wrap sm:items-end sm:gap-4">
+        <label className="flex flex-1 flex-col gap-1 text-sm">
           <span className="text-zinc-400 light:text-zinc-500">Sesión</span>
           <select
             value={sessionKey}
@@ -116,7 +116,7 @@ export function ComprehensionView({ sessions }: Props) {
               setSessionKey(e.target.value);
               setPartIndex(0);
             }}
-            className="rounded-md border border-zinc-700 bg-zinc-900 px-3 py-2 text-zinc-100 light:border-zinc-300 light:bg-white light:text-zinc-900"
+            className="w-full rounded-md border border-zinc-700 bg-zinc-900 px-3 py-2 text-zinc-100 light:border-zinc-300 light:bg-white light:text-zinc-900"
           >
             {withAudio.map((s) => (
               <option key={`${s.date}-${s.topic}`} value={`${s.date}|${s.topic}`}>
@@ -139,7 +139,7 @@ export function ComprehensionView({ sessions }: Props) {
           </select>
         </label>
 
-        <div className="flex gap-1 rounded-lg border border-zinc-800 p-1 light:border-zinc-200">
+        <div className="flex gap-1 self-start rounded-lg border border-zinc-800 p-1 light:border-zinc-200">
           {MODES.map(({ key, label }) => (
             <button
               key={key}

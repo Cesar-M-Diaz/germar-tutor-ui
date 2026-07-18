@@ -130,40 +130,45 @@ export function AudioPlayer({ urls, onHeightChange }: Props) {
   };
 
   return (
-    <div ref={rootRef} className="fixed bottom-0 left-0 right-0 z-40 border-t border-zinc-800 bg-zinc-900 px-4 py-4 shadow-lg light:border-zinc-200 light:bg-white">
-      <div className="flex flex-col gap-3 px-8">
+    <div ref={rootRef} className="fixed bottom-0 left-0 right-0 z-40 border-t border-zinc-800 bg-zinc-900 px-4 py-3 shadow-lg sm:py-4 light:border-zinc-200 light:bg-white">
+      <div className="flex flex-col gap-3">
         <div className="flex items-center justify-between text-sm">
           <span className="truncate font-medium text-zinc-200 light:text-zinc-700">Reproductor de audio</span>
           <span className="text-zinc-400 light:text-zinc-500">Parte {currentIndex + 1} de {urls.length}</span>
         </div>
 
-        <div className="flex items-center gap-3">
-          <button
-            onClick={() => setCurrentIndex((i) => Math.max(0, i - 1))}
-            disabled={currentIndex === 0}
-            className="rounded-md bg-zinc-800 px-3 py-2 text-zinc-200 disabled:opacity-40 light:bg-zinc-100 light:text-zinc-700"
-          >
-            Anterior
-          </button>
+        {/* Fila 1: transporte + seek. Seek a su propia línea en móvil. */}
+        <div className="flex flex-wrap items-center gap-2 sm:gap-3">
+          <div className="flex items-center gap-2">
+            <button
+              onClick={() => setCurrentIndex((i) => Math.max(0, i - 1))}
+              disabled={currentIndex === 0}
+              aria-label="Parte anterior"
+              className="rounded-md bg-zinc-800 px-2.5 py-2 text-zinc-200 disabled:opacity-40 light:bg-zinc-100 light:text-zinc-700"
+            >
+              ◀
+            </button>
 
-          <button
-            onClick={() => setIsPlaying((p) => !p)}
-            className="rounded-md bg-zinc-100 px-5 py-2 font-semibold text-zinc-900 light:bg-zinc-900 light:text-white"
-          >
-            {isPlaying ? 'Pausa' : 'Reproducir'}
-          </button>
+            <button
+              onClick={() => setIsPlaying((p) => !p)}
+              className="rounded-md bg-zinc-100 px-4 py-2 font-semibold text-zinc-900 light:bg-zinc-900 light:text-white"
+            >
+              {isPlaying ? 'Pausa' : 'Reproducir'}
+            </button>
 
-          <button
-            onClick={() =>
-              setCurrentIndex((i) => Math.min(urls.length - 1, i + 1))
-            }
-            disabled={currentIndex === urls.length - 1}
-            className="rounded-md bg-zinc-800 px-3 py-2 text-zinc-200 disabled:opacity-40 light:bg-zinc-100 light:text-zinc-700"
-          >
-            Siguiente
-          </button>
+            <button
+              onClick={() =>
+                setCurrentIndex((i) => Math.min(urls.length - 1, i + 1))
+              }
+              disabled={currentIndex === urls.length - 1}
+              aria-label="Parte siguiente"
+              className="rounded-md bg-zinc-800 px-2.5 py-2 text-zinc-200 disabled:opacity-40 light:bg-zinc-100 light:text-zinc-700"
+            >
+              ▶
+            </button>
+          </div>
 
-          <div className="mx-2 flex-1">
+          <div className="flex min-w-0 flex-1 items-center gap-2">
             <input
               type="range"
               min={0}
@@ -177,11 +182,10 @@ export function AudioPlayer({ urls, onHeightChange }: Props) {
               }}
               className="w-full accent-zinc-100"
             />
+            <span className="shrink-0 text-right text-xs text-zinc-400 light:text-zinc-500">
+              {formatTime(currentTime)} / {formatTime(duration)}
+            </span>
           </div>
-
-          <span className="w-20 text-right text-sm text-zinc-400 light:text-zinc-500">
-            {formatTime(currentTime)} / {formatTime(duration)}
-          </span>
 
           <select
             value={playbackRate}

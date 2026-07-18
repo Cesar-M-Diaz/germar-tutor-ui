@@ -22,10 +22,11 @@ export function ThemeToggle() {
   return (
     <button
       onClick={toggle}
-      className="rounded-md border border-zinc-700 px-3 py-2 text-sm hover:bg-zinc-800 light:border-zinc-300 light:hover:bg-zinc-100"
+      className="shrink-0 rounded-md border border-zinc-700 px-2.5 py-2 text-sm hover:bg-zinc-800 sm:px-3 light:border-zinc-300 light:hover:bg-zinc-100"
       aria-label="Toggle theme"
     >
-      {theme === 'dark' ? 'Oscuro' : 'Claro'}
+      <span className="sm:hidden">{theme === 'dark' ? '🌙' : '☀️'}</span>
+      <span className="hidden sm:inline">{theme === 'dark' ? 'Oscuro' : 'Claro'}</span>
     </button>
   );
 }

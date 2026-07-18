@@ -60,7 +60,7 @@ export function SessionList({ sessions }: Props) {
         <div className="flex flex-wrap gap-2">
           <button
             onClick={() => setSelectedTopic(null)}
-            className={`rounded-full px-3 py-1 text-sm ${selectedTopic === null ? activeBtn : inactiveBtn}`}
+            className={`rounded-full px-3 py-1.5 text-sm ${selectedTopic === null ? activeBtn : inactiveBtn}`}
           >
             Todos
           </button>
@@ -68,7 +68,7 @@ export function SessionList({ sessions }: Props) {
             <button
               key={topic}
               onClick={() => setSelectedTopic(topic)}
-              className={`rounded-full px-3 py-1 text-sm ${selectedTopic === topic ? activeBtn : inactiveBtn}`}
+              className={`rounded-full px-3 py-1.5 text-sm ${selectedTopic === topic ? activeBtn : inactiveBtn}`}
             >
               {topic}
             </button>

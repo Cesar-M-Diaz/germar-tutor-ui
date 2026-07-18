@@ -245,7 +245,7 @@ export function PracticeDeck({ initialWords }: Props) {
       </div>
 
       {revealed && (
-        <div className="mt-4 grid grid-cols-4 gap-2">
+        <div className="mt-4 grid grid-cols-2 gap-2 sm:grid-cols-4">
           {GRADES.map(({ grade, label, className }) => (
             <button
               key={grade}
