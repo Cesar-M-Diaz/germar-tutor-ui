@@ -22,6 +22,14 @@ CREATE TABLE IF NOT EXISTS vocabulary (
   last_reviewed INTEGER,
   cloze_sentence TEXT
 );
+
+CREATE TABLE IF NOT EXISTS practice_log (
+  day TEXT PRIMARY KEY,
+  words_added INTEGER NOT NULL DEFAULT 0,
+  reviews INTEGER NOT NULL DEFAULT 0,
+  first_at INTEGER NOT NULL,
+  last_at INTEGER NOT NULL
+);
 `;
 
 // Indexes are created separately so they run AFTER migrations have added any
@@ -36,6 +44,9 @@ CREATE INDEX IF NOT EXISTS idx_vocabulary_created
 
 CREATE INDEX IF NOT EXISTS idx_vocabulary_due
   ON vocabulary(due_at);
+
+CREATE INDEX IF NOT EXISTS idx_practice_log_last
+  ON practice_log(last_at DESC);
 `;
 
 // Columns added by the v1 spaced-repetition migration. Each is added via
@@ -70,7 +81,22 @@ function runMigrations(db: DatabaseType): void {
     }
   }
 
-  db.pragma(`user_version = ${Math.max(version, 2)}`);
+  // v3: practice_log table (created via SCHEMA_SQL on fresh DBs; the IF NOT
+  // EXISTS re-run in SCHEMA_SQL makes it safe on existing DBs too). No ALTER
+  // needed — kept as a version marker for future migrations.
+  if (version < 3) {
+    db.exec(`
+      CREATE TABLE IF NOT EXISTS practice_log (
+        day TEXT PRIMARY KEY,
+        words_added INTEGER NOT NULL DEFAULT 0,
+        reviews INTEGER NOT NULL DEFAULT 0,
+        first_at INTEGER NOT NULL,
+        last_at INTEGER NOT NULL
+      );
+    `);
+  }
+
+  db.pragma(`user_version = ${Math.max(version, 3)}`);
 }
 
 let _db: DatabaseType | null = null;

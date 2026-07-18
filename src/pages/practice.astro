@@ -1,10 +1,13 @@
 ---
 import Layout from '../layouts/Layout.astro';
 import { PracticeDeck } from '../components/PracticeDeck';
+import { StatsPanel } from '../components/StatsPanel';
 import { getDb } from '../lib/database';
 import { getDueWords } from '../lib/vocabulary';
+import { getStats } from '../lib/stats';
 
 const words = getDueWords(getDb(), Date.now());
+const stats = getStats(getDb(), Date.now());
 ---
 
 <Layout title="Practicar — German Learning Feed">
@@ -13,6 +16,8 @@ const words = getDueWords(getDb(), Date.now());
     <h1 class="mt-2 text-3xl font-bold">Practicar</h1>
     <p class="mt-1 text-zinc-400">Repaso espaciado de tus palabras guardadas.</p>
   </div>
+
+  <StatsPanel initialStats={stats} client:load />
 
   <PracticeDeck initialWords={words} client:load />
 </Layout>

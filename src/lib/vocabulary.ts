@@ -2,6 +2,7 @@ import type { Database as DatabaseType } from 'better-sqlite3';
 import { v4 as uuidv4 } from 'uuid';
 import type { Vocabulary, NewVocabulary, ReviewGrade } from '../types/vocabulary';
 import { applyReview, FRESH_STATE } from './srs';
+import { recordActivity } from './stats';
 
 export function insertWord(db: DatabaseType, input: NewVocabulary): Vocabulary {
   const id = uuidv4();
@@ -23,6 +24,8 @@ export function insertWord(db: DatabaseType, input: NewVocabulary): Vocabulary {
     language,
     created_at,
   });
+
+  recordActivity(db, { kind: 'word', at: created_at });
 
   return {
     id,
@@ -109,6 +112,8 @@ export function reviewWord(
      SET ease_factor = ?, interval_days = ?, repetitions = ?, due_at = ?, last_reviewed = ?
      WHERE id = ?`,
   ).run(next.ease_factor, next.interval_days, next.repetitions, next.due_at, next.last_reviewed, id);
+
+  recordActivity(db, { kind: 'review', at: now });
 
   return { ...word, ...next };
 }

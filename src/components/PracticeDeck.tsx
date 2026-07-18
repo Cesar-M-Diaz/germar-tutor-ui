@@ -95,6 +95,7 @@ export function PracticeDeck({ initialWords }: Props) {
         headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify({ grade }),
       });
+      window.dispatchEvent(new CustomEvent('practice:activity'));
       setCursor((c) => c + 1);
       setRevealed(false);
       setSubmitting(false);
