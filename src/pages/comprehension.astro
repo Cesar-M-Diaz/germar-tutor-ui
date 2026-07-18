@@ -1,0 +1,18 @@
+---
+import Layout from '../layouts/Layout.astro';
+import { ComprehensionView } from '../components/ComprehensionView';
+import { scanSessions } from '../lib/sessions';
+import { getOutputDir } from '../lib/config';
+
+const sessions = scanSessions(getOutputDir());
+---
+
+<Layout title="Comprensión auditiva — German Learning Feed">
+  <div class="mb-8">
+    <a href="/" class="text-sm text-zinc-400 hover:text-zinc-200">← Volver al inicio</a>
+    <h1 class="mt-2 text-3xl font-bold">Comprensión auditiva</h1>
+    <p class="mt-1 text-zinc-400">Escucha el audio y practica con preguntas, verdadero/falso o dictado.</p>
+  </div>
+
+  <ComprehensionView sessions={sessions} client:load />
+</Layout>

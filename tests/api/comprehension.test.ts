@@ -1,0 +1,175 @@
+import { describe, it, expect, beforeEach, afterEach, vi } from 'vitest';
+import path from 'node:path';
+import { fileURLToPath } from 'node:url';
+
+const FIXTURE_DIR = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '../fixtures/output');
+
+// Mockeamos generateText para no llamar a un modelo real.
+vi.mock('ai', () => ({
+  generateText: vi.fn(),
+}));
+
+// Y el provider config para que siempre haya uno disponible sin API key.
+vi.mock('../../src/lib/providers', () => ({
+  getModel: vi.fn(() => ({})),
+  getProviderConfig: vi.fn(() => ({ id: 'test', name: 'Test', baseURL: 'http://x', apiKeyEnv: 'X' })),
+}));
+
+import { generateText } from 'ai';
+import { POST as generatePost } from '../../src/pages/api/comprehension/generate-questions';
+import { POST as evaluatePost } from '../../src/pages/api/comprehension/evaluate-answer';
+
+const mockedGenerateText = generateText as unknown as ReturnType<typeof vi.fn>;
+
+beforeEach(() => {
+  process.env.FEED_OUTPUT_DIR = FIXTURE_DIR;
+  mockedGenerateText.mockReset();
+});
+
+afterEach(() => {
+  delete process.env.FEED_OUTPUT_DIR;
+});
+
+function req(url: string, body: unknown) {
+  return {
+    request: new Request(url, {
+      method: 'POST',
+      body: JSON.stringify(body),
+      headers: { 'Content-Type': 'application/json' },
+    }),
+  } as any;
+}
+
+describe('POST /api/comprehension/generate-questions', () => {
+  it('returns open-mode questions parsed from the model JSON', async () => {
+    mockedGenerateText.mockResolvedValueOnce({
+      text: '{"questions": ["¿Qué dijo Petro?", "¿Cuándo fue?"]}',
+    });
+
+    const res = await generatePost(
+      req('http://localhost/api/comprehension/generate-questions', {
+        date: '2026-06-12',
+        topic: 'llm-hardware',
+        part: 'part1',
+        mode: 'open',
+        providerId: 'test',
+        modelId: 'm',
+      }),
+    );
+
+    expect(res.status).toBe(200);
+    const body = await res.json();
+    expect(body.mode).toBe('open');
+    expect(body.questions).toHaveLength(2);
+    expect(body.questions[0]).toContain('Petro');
+  });
+
+  it('tolerates JSON wrapped in code fences', async () => {
+    mockedGenerateText.mockResolvedValueOnce({
+      text: '```json\n{"questions": ["Pregunta 1"]}\n```',
+    });
+
+    const res = await generatePost(
+      req('http://localhost/api/comprehension/generate-questions', {
+        date: '2026-06-12',
+        topic: 'llm-hardware',
+        part: 'part1',
+        mode: 'open',
+        providerId: 'test',
+        modelId: 'm',
+      }),
+    );
+
+    expect(res.status).toBe(200);
+    const body = await res.json();
+    expect(body.questions).toEqual(['Pregunta 1']);
+  });
+
+  it('returns mc-mode items parsed from the model JSON', async () => {
+    mockedGenerateText.mockResolvedValueOnce({
+      text: '{"items":[{"statement":"A","answer":true,"explanation":"porque"}]}',
+    });
+
+    const res = await generatePost(
+      req('http://localhost/api/comprehension/generate-questions', {
+        date: '2026-06-12',
+        topic: 'llm-hardware',
+        part: 'part1',
+        mode: 'mc',
+        providerId: 'test',
+        modelId: 'm',
+      }),
+    );
+
+    expect(res.status).toBe(200);
+    const body = await res.json();
+    expect(body.mode).toBe('mc');
+    expect(body.items).toHaveLength(1);
+    expect(body.items[0]).toMatchObject({ statement: 'A', answer: true });
+  });
+
+  it('returns 400 when required fields are missing', async () => {
+    const res = await generatePost(
+      req('http://localhost/api/comprehension/generate-questions', { mode: 'open' }),
+    );
+    expect(res.status).toBe(400);
+  });
+
+  it('returns 404 when the part has no cues sidecar', async () => {
+    const res = await generatePost(
+      req('http://localhost/api/comprehension/generate-questions', {
+        date: '2026-06-12',
+        topic: 'llm-hardware',
+        part: 'part99',
+        mode: 'open',
+        providerId: 'test',
+        modelId: 'm',
+      }),
+    );
+    expect(res.status).toBe(404);
+  });
+
+  it('returns 502 when the model fails', async () => {
+    mockedGenerateText.mockRejectedValueOnce(new Error('upstream down'));
+    const res = await generatePost(
+      req('http://localhost/api/comprehension/generate-questions', {
+        date: '2026-06-12',
+        topic: 'llm-hardware',
+        part: 'part1',
+        mode: 'open',
+        providerId: 'test',
+        modelId: 'm',
+      }),
+    );
+    expect(res.status).toBe(502);
+  });
+});
+
+describe('POST /api/comprehension/evaluate-answer', () => {
+  it('returns the evaluation parsed from the model JSON', async () => {
+    mockedGenerateText.mockResolvedValueOnce({
+      text: '{"correct": true, "feedback": "Bien."}',
+    });
+
+    const res = await evaluatePost(
+      req('http://localhost/api/comprehension/evaluate-answer', {
+        question: '¿Qué pasó?',
+        userAnswer: 'Algo correcto',
+        germanText: 'Ein deutscher Text.',
+        providerId: 'test',
+        modelId: 'm',
+      }),
+    );
+
+    expect(res.status).toBe(200);
+    const body = await res.json();
+    expect(body).toMatchObject({ correct: true, feedback: 'Bien.' });
+  });
+
+  it('returns 400 when required fields are missing', async () => {
+    const res = await evaluatePost(
+      req('http://localhost/api/comprehension/evaluate-answer', { question: 'x' }),
+    );
+    expect(res.status).toBe(400);
+  });
+});

@@ -1,0 +1,106 @@
+import type { APIRoute } from 'astro';
+import { generateText } from 'ai';
+import { loadAudioCues } from '../../../lib/sessions';
+import { getOutputDir } from '../../../lib/config';
+import { getModel, getProviderConfig } from '../../../lib/providers';
+import type { GenerateResponse } from '../../../types/comprehension';
+
+const SYSTEM_PROMPT = `Eres un generador de ejercicios de comprensión auditiva de alemán para hispanohablantes.
+Devuelves SIEMPRE JSON válido, sin texto fuera del JSON, sin markdown, sin explicaciones.
+Las preguntas y afirmaciones van en español.`;
+
+function buildOpenPrompt(germanText: string): string {
+  return `A partir del siguiente texto en alemán, genera 3 preguntas de comprensión que se puedan responder escuchándolo.
+Las preguntas deben cubrir distintos puntos del texto y requerir comprensión (no traducción literal).
+Devuelve EXACTAMENTE este formato JSON:
+{"questions": ["pregunta 1", "pregunta 2", "pregunta 3"]}
+
+TEXTO:
+${germanText}`;
+}
+
+function buildMcPrompt(germanText: string): string {
+  return `A partir del siguiente texto en alemán, genera 4 afirmaciones de verdadero o falso.
+Mezcla verdaderas y falsas (al menos una de cada). Las afirmaciones van en español y deben poder verificarse con el texto.
+Devuelve EXACTAMENTE este formato JSON:
+{"items": [{"statement": "afirmación en español", "answer": true, "explanation": "por qué"}, ...]}
+
+TEXTO:
+${germanText}`;
+}
+
+/** Extrae el primer objeto JSON válido de un texto (tolera fences/explicaciones). */
+function extractJson(text: string): unknown {
+  const fenced = text.match(/```(?:json)?\s*([\s\S]*?)```/i);
+  const candidate = fenced ? fenced[1] : text;
+  const start = candidate.indexOf('{');
+  const end = candidate.lastIndexOf('}');
+  if (start === -1 || end === -1) throw new Error('No se halló JSON en la respuesta');
+  return JSON.parse(candidate.slice(start, end + 1));
+}
+
+export const POST: APIRoute = async ({ request }) => {
+  let body;
+  try {
+    body = await request.json();
+  } catch {
+    return jsonError(400, 'Invalid JSON');
+  }
+
+  const { date, topic, part, mode, providerId, modelId } = body;
+  if (!date || !topic || !part || !mode || !providerId || !modelId) {
+    return jsonError(400, 'Missing required fields: date, topic, part, mode, providerId, modelId');
+  }
+  if (mode !== 'open' && mode !== 'mc') {
+    return jsonError(400, "mode must be 'open' or 'mc'");
+  }
+
+  const cues = loadAudioCues(getOutputDir(), date, topic, part);
+  if (!cues) {
+    return jsonError(404, 'No hay cues de alineación para esta parte (requiere audio regenerado).');
+  }
+  const germanText = cues.text;
+
+  const providerConfig = getProviderConfig(providerId);
+  if (!providerConfig) return jsonError(400, `Unknown provider: ${providerId}`);
+
+  let model;
+  try {
+    model = getModel(providerId, modelId);
+  } catch (err) {
+    const message = err instanceof Error ? err.message : 'Unknown error';
+    return jsonError(400, message);
+  }
+
+  try {
+    const result = await generateText({
+      model,
+      system: SYSTEM_PROMPT,
+      prompt: mode === 'open' ? buildOpenPrompt(germanText) : buildMcPrompt(germanText),
+    });
+    const raw = extractJson(result.text) as Record<string, unknown>;
+    const payload: GenerateResponse =
+      mode === 'open'
+        ? { mode: 'open', questions: Array.isArray(raw.questions) ? (raw.questions as string[]) : [] }
+        : {
+            mode: 'mc',
+            items: Array.isArray(raw.items)
+              ? (raw.items as Array<{ statement: string; answer: boolean; explanation: string }>)
+              : [],
+          };
+    return new Response(JSON.stringify(payload), {
+      headers: { 'Content-Type': 'application/json' },
+    });
+  } catch (err) {
+    const message = err instanceof Error ? err.message : 'Unknown error';
+    console.error('[comprehension/generate] error:', message);
+    return jsonError(502, `La IA no pudo generar el ejercicio: ${message}`);
+  }
+};
+
+function jsonError(status: number, error: string): Response {
+  return new Response(JSON.stringify({ error }), {
+    status,
+    headers: { 'Content-Type': 'application/json' },
+  });
+}

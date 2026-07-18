@@ -13,18 +13,26 @@ const dueCount = getDueWords(getDb(), Date.now()).length;
 <Layout>
   <div class="mb-6 flex items-center justify-between">
     <h1 class="text-3xl font-bold">Feeds de aprendizaje</h1>
-    <a
-      href="/practice"
-      class="inline-flex items-center gap-2 rounded-md bg-indigo-500 px-4 py-2 text-sm font-semibold text-white transition hover:bg-indigo-600"
-    >
-      Practicar
-      {dueCount > 0 && (
-        <span class="inline-flex h-5 min-w-5 items-center justify-center rounded-full bg-white/25 px-1.5 text-xs font-bold">
-          {dueCount}
-        </span>
-      )}
-      <span aria-hidden="true">→</span>
-    </a>
+    <div class="flex items-center gap-2">
+      <a
+        href="/comprehension"
+        class="rounded-md border border-zinc-700 px-4 py-2 text-sm font-semibold text-zinc-200 transition hover:bg-zinc-800 light:border-zinc-300 light:text-zinc-800 light:hover:bg-zinc-100"
+      >
+        Comprensión
+      </a>
+      <a
+        href="/practice"
+        class="inline-flex items-center gap-2 rounded-md bg-indigo-500 px-4 py-2 text-sm font-semibold text-white transition hover:bg-indigo-600"
+      >
+        Practicar
+        {dueCount > 0 && (
+          <span class="inline-flex h-5 min-w-5 items-center justify-center rounded-full bg-white/25 px-1.5 text-xs font-bold">
+            {dueCount}
+          </span>
+        )}
+        <span aria-hidden="true">→</span>
+      </a>
+    </div>
   </div>
   <SessionList sessions={sessions} client:load />
 </Layout>
