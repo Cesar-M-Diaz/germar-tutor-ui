@@ -6,13 +6,20 @@ interface Props {
   sessions: Session[];
 }
 
-const TOPICS = ['ia', 'politik', 'china', 'colombia', 'llm-hardware'];
 const PAGE_SIZE = 10;
 
 export function SessionList({ sessions }: Props) {
   const [query, setQuery] = useState('');
   const [selectedTopic, setSelectedTopic] = useState<string | null>(null);
   const [page, setPage] = useState(1);
+
+  // Topics derivados de los datos (estables mientras no cambie la lista),
+  // ordenados alfabéticamente. Sustituye a una lista hardcoded que se quedaba
+  // stale conforme el feed añadía temas nuevos.
+  const topics = useMemo(
+    () => Array.from(new Set(sessions.map((s) => s.topic))).sort(),
+    [sessions],
+  );
 
   const filtered = useMemo(() => {
     return sessions.filter((s) => {
@@ -57,7 +64,7 @@ export function SessionList({ sessions }: Props) {
           >
             Todos
           </button>
-          {TOPICS.map((topic) => (
+          {topics.map((topic) => (
             <button
               key={topic}
               onClick={() => setSelectedTopic(topic)}

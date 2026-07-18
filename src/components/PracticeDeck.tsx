@@ -41,6 +41,9 @@ export function PracticeDeck({ initialWords }: Props) {
   // rather than mutating the array so the per-card random direction in "mixed"
   // stays stable for a given card across reveal/grade.
   const [cursor, setCursor] = useState(0);
+  // Evita un hydration mismatch: el server renderiza sin barajar; el cliente
+  // baraja solo tras montar (para interleaving) o tras un fetch.
+  const [mounted, setMounted] = useState(false);
 
   const loadDue = useCallback(async () => {
     const res = await fetch('/api/vocabulary/due');
@@ -51,18 +54,20 @@ export function PracticeDeck({ initialWords }: Props) {
   }, []);
 
   useEffect(() => {
+    setMounted(true);
     if (initialWords.length === 0) loadDue();
   }, [initialWords.length, loadDue]);
 
   // The usable queue depends on direction: ES→DE needs a translation. We also
   // shuffle so sessions interleave topics (interleaving) rather than arriving
-  // grouped as the server returns them.
+  // grouped as the server returns them. The shuffle runs only after mount so
+  // the first client render matches the server HTML.
   const queue = useMemo(() => {
     const eligible = direction === 'es2de'
       ? pool.filter((w) => w.translation && w.translation.trim().length > 0)
       : pool;
-    return shuffle(eligible);
-  }, [pool, direction]);
+    return mounted ? shuffle(eligible) : eligible;
+  }, [pool, direction, mounted]);
 
   const current = queue[cursor] ?? null;
   const remaining = Math.max(0, queue.length - cursor);
