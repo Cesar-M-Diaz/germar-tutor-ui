@@ -1,7 +1,7 @@
 import { useState, useEffect, useCallback, useRef, useMemo } from 'react';
-import type { Session, Cue } from '../types/session';
-import type { ComprehensionMode, OpenQuestion, MCItem, DictationResult } from '../types/comprehension';
-import { generateQuestions, evaluateAnswer, compareTokens } from '../lib/comprehension';
+import type { Session } from '../types/session';
+import type { ComprehensionMode, OpenQuestion, MCItem } from '../types/comprehension';
+import { generateQuestions, evaluateAnswer } from '../lib/comprehension';
 
 interface Props {
   sessions: Session[];
@@ -10,7 +10,6 @@ interface Props {
 const MODES: { key: ComprehensionMode; label: string }[] = [
   { key: 'open', label: 'Preguntas' },
   { key: 'mc', label: 'V / F' },
-  { key: 'dictation', label: 'Dictado' },
 ];
 
 const SPEEDS = [0.5, 0.75, 1];
@@ -35,7 +34,7 @@ export function ComprehensionView({ sessions }: Props) {
     withAudio.length > 0 ? `${withAudio[0].date}|${withAudio[0].topic}` : '',
   );
   const [partIndex, setPartIndex] = useState(0);
-  const [mode, setMode] = useState<ComprehensionMode>('dictation');
+  const [mode, setMode] = useState<ComprehensionMode>('open');
 
   // Modelo activo (leído del localStorage, escrito por SessionContext).
   const [providerId, setProviderId] = useState('');
@@ -73,23 +72,20 @@ export function ComprehensionView({ sessions }: Props) {
       ? `/api/audio/${session.date}/${session.topic}/part${currentPart}`
       : '';
 
-  // Cues de la parte actual (para dictado y como texto fuente para IA).
-  const [cues, setCues] = useState<Cue[]>([]);
+  // Texto fuente de la parte actual (leído del sidecar de cues, alimenta los
+  // modos de IA: preguntas y V/F).
   const [partText, setPartText] = useState<string>('');
   const loadCues = useCallback(async () => {
     if (!audioUrl) {
-      setCues([]);
       setPartText('');
       return;
     }
     const res = await fetch(`${audioUrl}/cues`);
     if (!res.ok) {
-      setCues([]);
       setPartText('');
       return;
     }
     const data = await res.json();
-    setCues(Array.isArray(data.cues) ? data.cues : []);
     setPartText(typeof data.text === 'string' ? data.text : '');
   }, [audioUrl]);
 
@@ -162,11 +158,9 @@ export function ComprehensionView({ sessions }: Props) {
           </div>
         </div>
 
-        {mode !== 'dictation' && (
-          <div className="mt-3 border-t border-zinc-800 pt-3 light:border-zinc-200">
-            <MiniPlayer key={audioUrl} url={audioUrl} />
-          </div>
-        )}
+        <div className="mt-3 border-t border-zinc-800 pt-3 light:border-zinc-200">
+          <MiniPlayer key={audioUrl} url={audioUrl} />
+        </div>
       </div>
 
       <div>
@@ -190,7 +184,6 @@ export function ComprehensionView({ sessions }: Props) {
             modelId={modelId}
           />
         )}
-        {mode === 'dictation' && <DictationMode cues={cues} audioUrl={audioUrl} />}
       </div>
     </div>
   );
@@ -517,175 +510,3 @@ function MCMode({
   );
 }
 
-// --- Modo: dictado por frases (sin IA) ---
-
-function DictationMode({ cues, audioUrl }: { cues: Cue[]; audioUrl: string }) {
-  const audioRef = useRef<HTMLAudioElement>(null);
-  // [a, b) window que delimita la frase en reproducción. Guardado en ref
-  // porque el listener de timeupdate se registra una sola vez y necesita el
-  // valor más reciente sin re-suscribirse.
-  const phraseWindowRef = useRef<{ a: number; b: number } | null>(null);
-  const [order, setOrder] = useState<number[]>([]);
-  const [pos, setPos] = useState(0);
-  const [input, setInput] = useState('');
-  const [result, setResult] = useState<DictationResult | null>(null);
-  const [score, setScore] = useState({ correct: 0, total: 0 });
-  const [playing, setPlaying] = useState(false);
-
-  // Re-baraja al cambiar de parte.
-  useEffect(() => {
-    setOrder(cues.length > 0 ? shuffleIndices(cues.length) : []);
-    setPos(0);
-    setInput('');
-    setResult(null);
-    setScore({ correct: 0, total: 0 });
-  }, [cues]);
-
-  // Listener de fin de frase + sincronizo el estado playing con el <audio>.
-  // Se re-registra al cambiar de URL (el <audio> recarga src).
-  useEffect(() => {
-    const a = audioRef.current;
-    if (!a) return;
-    const onTime = () => {
-      const w = phraseWindowRef.current;
-      if (w && a.currentTime >= w.b) {
-        // Volvemos al inicio de la frase y pausamos: efecto "sonó una vez".
-        a.pause();
-        a.currentTime = w.a;
-        phraseWindowRef.current = null;
-        setPlaying(false);
-      }
-    };
-    const onPlay = () => setPlaying(true);
-    const onPause = () => setPlaying(false);
-    const onEnded = () => setPlaying(false);
-    a.addEventListener('timeupdate', onTime);
-    a.addEventListener('play', onPlay);
-    a.addEventListener('pause', onPause);
-    a.addEventListener('ended', onEnded);
-    return () => {
-      a.removeEventListener('timeupdate', onTime);
-      a.removeEventListener('play', onPlay);
-      a.removeEventListener('pause', onPause);
-      a.removeEventListener('ended', onEnded);
-    };
-  }, [audioUrl]);
-
-  if (cues.length === 0) {
-    return <p className="text-sm text-zinc-400 light:text-zinc-500">Esta parte no tiene frases para dictar (sin cues de alineación).</p>;
-  }
-
-  const currentCue = cues[order[pos]];
-
-  // Reproduce solo la frase actual (offset..offset+duration) y se detiene al
-  // final. Si ya está sonando, pausa (toggle).
-  const togglePlay = () => {
-    const a = audioRef.current;
-    if (!a || !currentCue) return;
-    if (playing) {
-      a.pause();
-      return;
-    }
-    // Si el cursor está fuera de la frase, lo reposicionamos al inicio.
-    const a0 = currentCue.offset + 0.01;
-    const b0 = currentCue.offset + currentCue.duration;
-    if (a.currentTime < currentCue.offset || a.currentTime >= b0) {
-      a.currentTime = a0;
-    }
-    phraseWindowRef.current = { a: currentCue.offset, b: b0 };
-    a.play().catch(() => {});
-  };
-
-  const handleCheck = () => {
-    if (!currentCue || !input.trim()) return;
-    const r = compareTokens(input, currentCue.text);
-    setResult(r);
-    setScore((s) => ({ correct: s.correct + (r.accuracy >= 0.8 ? 1 : 0), total: s.total + 1 }));
-  };
-
-  const handleNext = () => {
-    setPos((p) => (p + 1) % order.length);
-    setInput('');
-    setResult(null);
-    // Detener cualquier reproducción al cambiar de frase.
-    const a = audioRef.current;
-    if (a) { a.pause(); }
-    phraseWindowRef.current = null;
-    setPlaying(false);
-  };
-
-  return (
-    <div>
-      <audio ref={audioRef} src={audioUrl} preload="metadata" />
-      <div className="mb-4 flex flex-wrap items-center gap-3">
-        <button
-          onClick={togglePlay}
-          className="rounded-md bg-indigo-500 px-4 py-2 text-sm font-semibold text-white hover:bg-indigo-600"
-        >
-          {playing ? '⏸ Pausar' : '▶ Reproducir oración'} {pos + 1}
-        </button>
-        <span className="text-sm text-zinc-400 light:text-zinc-500">
-          Puntaje: {score.correct} / {score.total}
-        </span>
-      </div>
-      <input
-        type="text"
-        value={input}
-        onChange={(e) => setInput(e.target.value)}
-        onKeyDown={(e) => e.key === 'Enter' && handleCheck()}
-        placeholder="Escribe lo que oíste…"
-        className="w-full rounded-md border border-zinc-700 bg-zinc-900 px-4 py-2 text-zinc-100 light:border-zinc-300 light:bg-white light:text-zinc-900"
-      />
-      <div className="mt-3 flex gap-2">
-        {!result ? (
-          <button
-            onClick={handleCheck}
-            disabled={!input.trim()}
-            className="rounded-md bg-emerald-600 px-4 py-2 text-sm font-semibold text-white hover:bg-emerald-700 disabled:opacity-50"
-          >
-            Comprobar
-          </button>
-        ) : (
-          <button
-            onClick={handleNext}
-            className="rounded-md bg-indigo-500 px-4 py-2 text-sm font-semibold text-white hover:bg-indigo-600"
-          >
-            Siguiente oración →
-          </button>
-        )}
-      </div>
-      {result && (
-        <div className="mt-4 rounded-lg border border-zinc-800 bg-zinc-900 p-4 light:border-zinc-200 light:bg-white">
-          <p className="mb-1 text-xs text-zinc-500 light:text-zinc-400">
-            Precisión: {Math.round(result.accuracy * 100)}%
-          </p>
-          <p className="flex flex-wrap gap-1 text-lg leading-relaxed">
-            {result.tokens.map((t, i) => (
-              <span
-                key={i}
-                className={
-                  t.word === ''
-                    ? 'text-zinc-600'
-                    : t.correct
-                      ? 'text-emerald-400'
-                      : 'text-red-400 underline decoration-red-600'
-                }
-              >
-                {t.word === '' ? '…' : t.word}
-              </span>
-            ))}
-          </p>
-        </div>
-      )}
-    </div>
-  );
-}
-
-function shuffleIndices(n: number): number[] {
-  const out = Array.from({ length: n }, (_, i) => i);
-  for (let i = out.length - 1; i > 0; i--) {
-    const j = Math.floor(Math.random() * (i + 1));
-    [out[i], out[j]] = [out[j], out[i]];
-  }
-  return out;
-}

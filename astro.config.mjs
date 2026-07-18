@@ -12,5 +12,10 @@ export default defineConfig({
   integrations: [react()],
   vite: {
     plugins: [tailwindcss()],
+    server: {
+      // Permite tunnels efímeros (ngrok, cloudflared) en desarrollo. Astro
+      // solo aplica esto con `astro dev`, nunca en el build de producción.
+      allowedHosts: true,
+    },
   },
 });

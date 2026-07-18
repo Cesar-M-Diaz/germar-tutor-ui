@@ -1,5 +1,5 @@
 /** Modo de ejercicio de comprensión auditiva. */
-export type ComprehensionMode = 'open' | 'mc' | 'dictation';
+export type ComprehensionMode = 'open' | 'mc';
 
 /** Pregunta abierta generada por la IA (modo 'open'). */
 export interface OpenQuestion {
@@ -26,16 +26,4 @@ export type GenerateResponse =
 export interface EvaluateResponse {
   correct: boolean;
   feedback: string;
-}
-
-/** Resultado de comparar el dictado del usuario con la frase esperada. */
-export interface DictationToken {
-  word: string;
-  correct: boolean;
-}
-
-export interface DictationResult {
-  tokens: DictationToken[];
-  /** Fracción de palabras correctas (0–1). */
-  accuracy: number;
 }
