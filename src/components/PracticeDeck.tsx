@@ -1,4 +1,4 @@
-import { useState, useEffect, useCallback } from 'react';
+import { useState, useEffect, useCallback, useMemo } from 'react';
 import type { Vocabulary, ReviewGrade } from '../types/vocabulary';
 import { Markdown } from './Markdown';
 import { renderClozeBlank, extractClozeWord } from '../lib/cloze';
@@ -7,6 +7,8 @@ interface Props {
   initialWords: Vocabulary[];
 }
 
+type Direction = 'de2es' | 'es2de' | 'mixed';
+
 const GRADES: { grade: ReviewGrade; label: string; className: string }[] = [
   { grade: 'again', label: 'De nuevo', className: 'bg-red-600 hover:bg-red-700' },
   { grade: 'hard', label: 'Difícil', className: 'bg-amber-600 hover:bg-amber-700' },
@@ -14,23 +16,75 @@ const GRADES: { grade: ReviewGrade; label: string; className: string }[] = [
   { grade: 'easy', label: 'Fácil', className: 'bg-indigo-500 hover:bg-indigo-600' },
 ];
 
+const DIRECTIONS: { key: Direction; label: string }[] = [
+  { key: 'de2es', label: 'DE → ES' },
+  { key: 'es2de', label: 'ES → DE' },
+  { key: 'mixed', label: 'Mezclado' },
+];
+
+/** Fisher–Yates shuffle (non-mutating). */
+function shuffle<T>(arr: T[]): T[] {
+  const out = [...arr];
+  for (let i = out.length - 1; i > 0; i--) {
+    const j = Math.floor(Math.random() * (i + 1));
+    [out[i], out[j]] = [out[j], out[i]];
+  }
+  return out;
+}
+
 export function PracticeDeck({ initialWords }: Props) {
-  const [queue, setQueue] = useState<Vocabulary[]>(initialWords);
+  const [pool, setPool] = useState<Vocabulary[]>(initialWords);
+  const [direction, setDirection] = useState<Direction>('mixed');
   const [revealed, setRevealed] = useState(false);
   const [submitting, setSubmitting] = useState(false);
+  // Index into the (filtered + shuffled) working queue. We advance through it
+  // rather than mutating the array so the per-card random direction in "mixed"
+  // stays stable for a given card across reveal/grade.
+  const [cursor, setCursor] = useState(0);
 
   const loadDue = useCallback(async () => {
     const res = await fetch('/api/vocabulary/due');
     const data = await res.json();
-    setQueue(data.words ?? []);
+    setPool(data.words ?? []);
+    setCursor(0);
+    setRevealed(false);
   }, []);
 
   useEffect(() => {
     if (initialWords.length === 0) loadDue();
   }, [initialWords.length, loadDue]);
 
-  const current = queue[0] ?? null;
-  const remaining = queue.length;
+  // The usable queue depends on direction: ES→DE needs a translation. We also
+  // shuffle so sessions interleave topics (interleaving) rather than arriving
+  // grouped as the server returns them.
+  const queue = useMemo(() => {
+    const eligible = direction === 'es2de'
+      ? pool.filter((w) => w.translation && w.translation.trim().length > 0)
+      : pool;
+    return shuffle(eligible);
+  }, [pool, direction]);
+
+  const current = queue[cursor] ?? null;
+  const remaining = Math.max(0, queue.length - cursor);
+
+  // Pre-decide the effective direction for the current card so the front/back
+  // don't flip between renders. Mixed cards only invert when a translation exists.
+  const effectiveDirection = useMemo<Direction>(() => {
+    if (!current) return direction;
+    if (direction !== 'mixed') return direction;
+    const canInvert = !!current.translation && current.translation.trim().length > 0;
+    // Stable per-card pseudo-random based on the card id, so the same card
+    // always renders the same way within a session pass.
+    if (!canInvert) return 'de2es';
+    const hash = hashString(current.id);
+    return hash % 2 === 0 ? 'de2es' : 'es2de';
+  }, [current, direction]);
+
+  // Reset cursor/reveal when the queue identity changes (new pool or direction).
+  useEffect(() => {
+    setCursor(0);
+    setRevealed(false);
+  }, [pool, direction]);
 
   const handleGrade = useCallback(
     async (grade: ReviewGrade) => {
@@ -41,20 +95,27 @@ export function PracticeDeck({ initialWords }: Props) {
         headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify({ grade }),
       });
-      setQueue((prev) => prev.slice(1));
+      setCursor((c) => c + 1);
       setRevealed(false);
       setSubmitting(false);
     },
     [current, submitting],
   );
 
-  // Empty state — nothing due.
+  const handleDirectionChange = useCallback((d: Direction) => {
+    setDirection(d);
+  }, []);
+
+  // Empty state — nothing due (or nothing eligible for the chosen direction).
   if (!current) {
+    const nothingEligible = pool.length > 0 && direction === 'es2de';
     return (
       <div className="flex flex-col items-center justify-center py-20 text-center">
         <div className="mb-4 text-5xl">🎉</div>
         <p className="mb-6 text-xl text-zinc-300 light:text-zinc-700">
-          No hay palabras para repasar ahora mismo.
+          {nothingEligible
+            ? 'No hay palabras con traducción para el modo ES → DE.'
+            : 'No hay palabras para repasar ahora mismo.'}
         </p>
         <a
           href="/"
@@ -66,42 +127,69 @@ export function PracticeDeck({ initialWords }: Props) {
     );
   }
 
+  // Resolve what shows on each face for this card/direction.
+  const clozeWord = current.cloze_sentence ? extractClozeWord(current.cloze_sentence) : null;
+  const isCloze = clozeWord !== null && effectiveDirection === 'de2es';
+  const inverted = effectiveDirection === 'es2de';
+
   return (
     <div className="mx-auto max-w-2xl">
-      <div className="mb-6 flex items-center justify-between text-sm text-zinc-400 light:text-zinc-500">
-        <span>{remaining} palabra{remaining === 1 ? '' : 's'} restante{remaining === 1 ? '' : 's'}</span>
-        <a href="/" className="hover:text-zinc-200 light:hover:text-zinc-700">Salir</a>
+      <div className="mb-4 flex flex-wrap items-center justify-between gap-3">
+        <div className="flex gap-1 rounded-lg border border-zinc-800 p-1 light:border-zinc-200">
+          {DIRECTIONS.map(({ key, label }) => (
+            <button
+              key={key}
+              onClick={() => handleDirectionChange(key)}
+              aria-pressed={direction === key}
+              className={`rounded-md px-3 py-1 text-xs font-medium transition ${
+                direction === key
+                  ? 'bg-indigo-500 text-white'
+                  : 'text-zinc-400 hover:text-zinc-200 light:text-zinc-500 light:hover:text-zinc-700'
+              }`}
+            >
+              {label}
+            </button>
+          ))}
+        </div>
+        <span className="text-sm text-zinc-400 light:text-zinc-500">
+          {remaining} palabra{remaining === 1 ? '' : 's'} restante{remaining === 1 ? '' : 's'}
+        </span>
       </div>
 
       <div className="mb-3 h-1.5 w-full overflow-hidden rounded-full bg-zinc-800 light:bg-zinc-200">
         <div
           className="h-full rounded-full bg-indigo-500 transition-all"
-          style={{ width: `${Math.round((1 - remaining / (remaining + (revealed ? 0 : 1))) * 100)}%` }}
+          style={{ width: `${Math.round((cursor / queue.length) * 100)}%` }}
         />
       </div>
 
       <div className="rounded-xl border border-zinc-800 bg-zinc-900 p-8 light:border-zinc-200 light:bg-white">
-        <div className="mb-2 text-xs font-semibold uppercase tracking-wide text-zinc-500 light:text-zinc-400">
-          {current.session_topic} · {current.session_date}
+        <div className="mb-2 flex items-center gap-2">
+          <span className="text-xs font-semibold uppercase tracking-wide text-zinc-500 light:text-zinc-400">
+            {current.session_topic} · {current.session_date}
+          </span>
+          {isCloze && (
+            <span className="rounded-full bg-zinc-800 px-2 py-0.5 text-xs font-medium text-indigo-300 light:bg-zinc-100 light:text-indigo-600">
+              Cloze
+            </span>
+          )}
+          {inverted && (
+            <span className="rounded-full bg-zinc-800 px-2 py-0.5 text-xs font-medium text-emerald-300 light:bg-zinc-100 light:text-emerald-600">
+              ES → DE
+            </span>
+          )}
         </div>
-        {(() => {
-          const clozeWord = current.cloze_sentence ? extractClozeWord(current.cloze_sentence) : null;
-          const isCloze = clozeWord !== null;
-          return (
-            <div className="mb-2">
-              {isCloze && (
-                <span className="inline-block rounded-full bg-zinc-800 px-2 py-0.5 text-xs font-medium text-indigo-300 light:bg-zinc-100 light:text-indigo-600">
-                  Cloze
-                </span>
-              )}
-            </div>
-          );
-        })()}
-        {current.cloze_sentence ? (
+
+        {inverted ? (
+          // Inverse: front shows the Spanish translation, back reveals the German word.
+          <h2 className="mb-6 text-3xl font-bold">
+            {!revealed ? current.translation : current.word}
+          </h2>
+        ) : isCloze ? (
           <p className="mb-6 text-2xl leading-relaxed">
             {!revealed
-              ? renderClozeBlank(current.cloze_sentence)
-              : current.cloze_sentence.replace(/\{\{([^}]+)\}\}/g, (_, w) => w)}
+              ? renderClozeBlank(current.cloze_sentence!)
+              : current.cloze_sentence!.replace(/\{\{([^}]+)\}\}/g, (_, w) => w)}
           </p>
         ) : (
           <h2 className="mb-6 text-3xl font-bold">{current.word}</h2>
@@ -116,7 +204,7 @@ export function PracticeDeck({ initialWords }: Props) {
           </button>
         ) : (
           <div className="space-y-4">
-            {current.translation && (
+            {current.translation && !inverted && (
               <div>
                 <div className="mb-1 text-xs font-semibold uppercase tracking-wide text-zinc-500 light:text-zinc-400">
                   Traducción
@@ -143,7 +231,7 @@ export function PracticeDeck({ initialWords }: Props) {
                 />
               </div>
             )}
-            {!current.translation && !current.context && !current.ai_note && (
+            {!current.translation && !current.context && !current.ai_note && !inverted && (
               <p className="text-sm text-zinc-500">(Sin información adicional guardada.)</p>
             )}
           </div>
@@ -167,4 +255,12 @@ export function PracticeDeck({ initialWords }: Props) {
       )}
     </div>
   );
+}
+
+function hashString(s: string): number {
+  let h = 0;
+  for (let i = 0; i < s.length; i++) {
+    h = (h * 31 + s.charCodeAt(i)) | 0;
+  }
+  return Math.abs(h);
 }
