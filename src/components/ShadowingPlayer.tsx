@@ -202,7 +202,7 @@ export function ShadowingPlayer({ urls, onHeightChange }: Props) {
   return (
     <div
       ref={rootRef}
-      className="fixed bottom-0 left-0 right-0 z-40 flex max-h-[70vh] flex-col border-t border-zinc-800 bg-zinc-950 shadow-lg light:border-zinc-200 light:bg-white"
+      className="fixed bottom-0 left-0 right-0 top-[72px] z-40 flex flex-col border-t border-zinc-800 bg-zinc-950 shadow-lg light:border-zinc-200 light:bg-white"
       data-testid="shadowing-player"
     >
       {/* Transcripción con highlight */}
