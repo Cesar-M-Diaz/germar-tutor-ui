@@ -107,59 +107,67 @@ export function ComprehensionView({ sessions }: Props) {
 
   return (
     <div className="mx-auto max-w-3xl">
-      <div className="mb-6 flex flex-col gap-3 sm:flex-row sm:flex-wrap sm:items-end sm:gap-4">
-        <label className="flex flex-1 flex-col gap-1 text-sm">
-          <span className="text-zinc-400 light:text-zinc-500">Sesión</span>
-          <select
-            value={sessionKey}
-            onChange={(e) => {
-              setSessionKey(e.target.value);
-              setPartIndex(0);
-            }}
-            className="w-full rounded-md border border-zinc-700 bg-zinc-900 px-3 py-2 text-zinc-100 light:border-zinc-300 light:bg-white light:text-zinc-900"
-          >
-            {withAudio.map((s) => (
-              <option key={`${s.date}-${s.topic}`} value={`${s.date}|${s.topic}`}>
-                {s.date} · {s.topic}
-              </option>
-            ))}
-          </select>
-        </label>
-
-        <label className="flex flex-col gap-1 text-sm">
-          <span className="text-zinc-400 light:text-zinc-500">Parte</span>
-          <select
-            value={partIndex}
-            onChange={(e) => setPartIndex(Number(e.target.value))}
-            className="rounded-md border border-zinc-700 bg-zinc-900 px-3 py-2 text-zinc-100 light:border-zinc-300 light:bg-white light:text-zinc-900"
-          >
-            {parts.map((n, i) => (
-              <option key={n} value={i}>Parte {n}</option>
-            ))}
-          </select>
-        </label>
-
-        <div className="flex gap-1 self-start rounded-lg border border-zinc-800 p-1 light:border-zinc-200">
-          {MODES.map(({ key, label }) => (
-            <button
-              key={key}
-              onClick={() => setMode(key)}
-              aria-pressed={mode === key}
-              className={`rounded-md px-3 py-1.5 text-xs font-medium transition ${
-                mode === key
-                  ? 'bg-indigo-500 text-white'
-                  : 'text-zinc-400 hover:text-zinc-200 light:text-zinc-500 light:hover:text-zinc-700'
-              }`}
+      {/* Panel de controles: selectores + modo + reproductor, todo alineado. */}
+      <div className="mb-6 rounded-xl border border-zinc-800 bg-zinc-900 p-4 light:border-zinc-200 light:bg-white">
+        <div className="grid grid-cols-2 gap-3 sm:grid-cols-3">
+          <label className="col-span-2 flex flex-col gap-1 text-sm sm:col-span-1">
+            <span className="font-medium text-zinc-400 light:text-zinc-500">Sesión</span>
+            <select
+              value={sessionKey}
+              onChange={(e) => {
+                setSessionKey(e.target.value);
+                setPartIndex(0);
+              }}
+              className="w-full rounded-md border border-zinc-700 bg-zinc-900 px-3 py-2 text-zinc-100 light:border-zinc-300 light:bg-white light:text-zinc-900"
             >
-              {label}
-            </button>
-          ))}
+              {withAudio.map((s) => (
+                <option key={`${s.date}-${s.topic}`} value={`${s.date}|${s.topic}`}>
+                  {s.date} · {s.titleEs || s.topic}
+                </option>
+              ))}
+            </select>
+          </label>
+
+          <label className="flex flex-col gap-1 text-sm">
+            <span className="font-medium text-zinc-400 light:text-zinc-500">Parte</span>
+            <select
+              value={partIndex}
+              onChange={(e) => setPartIndex(Number(e.target.value))}
+              className="w-full rounded-md border border-zinc-700 bg-zinc-900 px-3 py-2 text-zinc-100 light:border-zinc-300 light:bg-white light:text-zinc-900"
+            >
+              {parts.map((n, i) => (
+                <option key={n} value={i}>Parte {n}</option>
+              ))}
+            </select>
+          </label>
+
+          <div className="flex flex-col gap-1 text-sm">
+            <span className="font-medium text-zinc-400 light:text-zinc-500">Modo</span>
+            <div className="flex gap-1 rounded-md border border-zinc-700 p-1 light:border-zinc-300">
+              {MODES.map(({ key, label }) => (
+                <button
+                  key={key}
+                  onClick={() => setMode(key)}
+                  aria-pressed={mode === key}
+                  className={`flex-1 rounded px-2.5 py-1.5 text-xs font-medium transition ${
+                    mode === key
+                      ? 'bg-indigo-500 text-white'
+                      : 'text-zinc-400 hover:text-zinc-200 light:text-zinc-500 light:hover:text-zinc-700'
+                  }`}
+                >
+                  {label}
+                </button>
+              ))}
+            </div>
+          </div>
+        </div>
+
+        <div className="mt-3 border-t border-zinc-800 pt-3 light:border-zinc-200">
+          <MiniPlayer key={audioUrl} url={audioUrl} />
         </div>
       </div>
 
-      <MiniPlayer key={audioUrl} url={audioUrl} />
-
-      <div className="mt-6">
+      <div>
         {mode === 'open' && (
           <OpenMode
             date={session?.date ?? ''}
@@ -220,7 +228,7 @@ function MiniPlayer({ url }: { url: string }) {
   };
 
   return (
-    <div className="flex flex-wrap items-center gap-3 rounded-xl border border-zinc-800 bg-zinc-900 px-4 py-3 light:border-zinc-200 light:bg-white">
+    <div className="flex flex-wrap items-center gap-3">
       <button
         onClick={() => {
           const a = audioRef.current;
@@ -247,15 +255,15 @@ function MiniPlayer({ url }: { url: string }) {
           if (audioRef.current) audioRef.current.currentTime = t;
           setTime(t);
         }}
-        className="flex-1 accent-indigo-500"
+        className="min-w-24 flex-1 accent-indigo-500"
       />
-      <span className="w-24 text-right text-xs text-zinc-400 light:text-zinc-500">
+      <span className="shrink-0 font-mono text-xs text-zinc-400 tabular-nums light:text-zinc-500">
         {fmt(time)} / {fmt(duration)}
       </span>
       <select
         value={rate}
         onChange={(e) => setRate(Number(e.target.value))}
-        className="rounded-md border border-zinc-700 bg-zinc-900 px-2 py-1.5 text-xs text-zinc-200 light:border-zinc-300 light:bg-white light:text-zinc-700"
+        className="shrink-0 rounded-md border border-zinc-700 bg-zinc-900 px-2 py-2 text-xs text-zinc-200 light:border-zinc-300 light:bg-white light:text-zinc-700"
       >
         {SPEEDS.map((s) => (
           <option key={s} value={s}>{s}×</option>
@@ -511,6 +519,10 @@ function MCMode({
 
 function DictationMode({ cues, audioUrl }: { cues: Cue[]; audioUrl: string }) {
   const audioRef = useRef<HTMLAudioElement>(null);
+  // Límite de la frase en reproducción: al llegar a `end`, pausamos para que
+  // no siga con el resto del audio. Guardado en ref porque el listener de
+  // timeupdate se registra una sola vez.
+  const phraseEndRef = useRef<number | null>(null);
   const [order, setOrder] = useState<number[]>([]);
   const [pos, setPos] = useState(0);
   const [input, setInput] = useState('');
@@ -526,6 +538,21 @@ function DictationMode({ cues, audioUrl }: { cues: Cue[]; audioUrl: string }) {
     setScore({ correct: 0, total: 0 });
   }, [cues]);
 
+  // Listener único: pausa al llegar al final de la frase en curso.
+  useEffect(() => {
+    const a = audioRef.current;
+    if (!a) return;
+    const onTime = () => {
+      const end = phraseEndRef.current;
+      if (end !== null && a.currentTime >= end) {
+        a.pause();
+        phraseEndRef.current = null;
+      }
+    };
+    a.addEventListener('timeupdate', onTime);
+    return () => a.removeEventListener('timeupdate', onTime);
+  }, []);
+
   if (cues.length === 0) {
     return <p className="text-sm text-zinc-400 light:text-zinc-500">Esta parte no tiene frases para dictar (sin cues de alineación).</p>;
   }
@@ -536,6 +563,9 @@ function DictationMode({ cues, audioUrl }: { cues: Cue[]; audioUrl: string }) {
     const a = audioRef.current;
     if (!a || !currentCue) return;
     a.currentTime = currentCue.offset + 0.01;
+    // La frase dura `duration` desde `offset`; paramos ahí para no arrastrar
+    // el resto del audio.
+    phraseEndRef.current = currentCue.offset + currentCue.duration;
     a.play().catch(() => {});
   };
 

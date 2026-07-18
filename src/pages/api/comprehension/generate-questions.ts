@@ -7,23 +7,24 @@ import type { GenerateResponse } from '../../../types/comprehension';
 
 const SYSTEM_PROMPT = `Eres un generador de ejercicios de comprensión auditiva de alemán para hispanohablantes.
 Devuelves SIEMPRE JSON válido, sin texto fuera del JSON, sin markdown, sin explicaciones.
-Las preguntas y afirmaciones van en español.`;
+Las PREGUNTAS, AFIRMACIONES y EXPLICACIONES van en ALEMÁN: el objetivo es que el alumno practique entender el alemán hablado.`;
 
 function buildOpenPrompt(germanText: string): string {
-  return `A partir del siguiente texto en alemán, genera 3 preguntas de comprensión que se puedan responder escuchándolo.
+  return `A partir del siguiente texto en alemán, genera 3 preguntas de comprensión en ALEMÁN que se puedan responder escuchándolo.
 Las preguntas deben cubrir distintos puntos del texto y requerir comprensión (no traducción literal).
 Devuelve EXACTAMENTE este formato JSON:
-{"questions": ["pregunta 1", "pregunta 2", "pregunta 3"]}
+{"questions": ["Frage 1 auf Deutsch", "Frage 2 auf Deutsch", "Frage 3 auf Deutsch"]}
 
 TEXTO:
 ${germanText}`;
 }
 
 function buildMcPrompt(germanText: string): string {
-  return `A partir del siguiente texto en alemán, genera 4 afirmaciones de verdadero o falso.
-Mezcla verdaderas y falsas (al menos una de cada). Las afirmaciones van en español y deben poder verificarse con el texto.
+  return `A partir del siguiente texto en alemán, genera 4 afirmaciones de verdadero o falso en ALEMÁN.
+Mezcla verdaderas y falsas (al menos una de cada). Las afirmaciones deben poder verificarse con el texto.
+Las explicaciones también van en alemán.
 Devuelve EXACTAMENTE este formato JSON:
-{"items": [{"statement": "afirmación en español", "answer": true, "explanation": "por qué"}, ...]}
+{"items": [{"statement": "Aussage auf Deutsch", "answer": true, "explanation": "Erklärung auf Deutsch"}, ...]}
 
 TEXTO:
 ${germanText}`;

@@ -143,6 +143,29 @@ describe('POST /api/comprehension/generate-questions', () => {
     );
     expect(res.status).toBe(502);
   });
+
+  it('asks the model to generate questions/statements in German', async () => {
+    mockedGenerateText.mockResolvedValueOnce({
+      text: '{"questions": ["Frage?"]}',
+    });
+
+    await generatePost(
+      req('http://localhost/api/comprehension/generate-questions', {
+        date: '2026-06-12',
+        topic: 'llm-hardware',
+        part: 'part1',
+        mode: 'open',
+        providerId: 'test',
+        modelId: 'm',
+      }),
+    );
+
+    const call = mockedGenerateText.mock.calls[0][0];
+    const prompt = `${call.system} ${call.prompt}`;
+    // El ejercicio es comprensión auditiva de alemán: preguntas en alemán.
+    expect(prompt.toLowerCase()).toContain('alem');
+    expect(prompt.toLowerCase()).toMatch(/auf deutsch|en alemán|in alemán/);
+  });
 });
 
 describe('POST /api/comprehension/evaluate-answer', () => {
