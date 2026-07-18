@@ -1,0 +1,8 @@
+{
+  "voice": "de-DE-KatjaNeural",
+  "text": "Die beschleunigte Rechenleistung ist wichtig. Das ist ein Beispiel.",
+  "cues": [
+    { "offset": 0.1, "duration": 3.4, "text": "Die beschleunigte Rechenleistung ist wichtig." },
+    { "offset": 3.45, "duration": 2.06, "text": "Das ist ein Beispiel." }
+  ]
+}

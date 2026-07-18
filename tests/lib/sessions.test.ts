@@ -1,7 +1,7 @@
 import { describe, it, expect } from 'vitest';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
-import { scanSessions, loadSession } from '../../src/lib/sessions';
+import { scanSessions, loadSession, loadAudioCues } from '../../src/lib/sessions';
 
 const FIXTURE_DIR = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '../fixtures/output');
 
@@ -51,5 +51,21 @@ describe('loadSession', () => {
     expect(session?.contentEs).toContain('La Revolucion del Hardware Local para LLM');
     expect(session?.contentDe).toContain('Die Revolution der lokalen Hardware fuer KI-Modelle');
     expect(session?.contentResearch).toContain('Research Log');
+  });
+});
+
+describe('loadAudioCues', () => {
+  it('returns cues when the sidecar exists', () => {
+    const cues = loadAudioCues(FIXTURE_DIR, '2026-06-12', 'llm-hardware', 'part1');
+    expect(cues).not.toBeNull();
+    expect(cues!.voice).toBe('de-DE-KatjaNeural');
+    expect(cues!.cues).toHaveLength(2);
+    expect(cues!.cues[0]).toMatchObject({ offset: 0.1, duration: 3.4 });
+    expect(cues!.cues[0].text).toContain('Rechenleistung');
+  });
+
+  it('returns null when the sidecar is absent', () => {
+    const cues = loadAudioCues(FIXTURE_DIR, '2026-06-12', 'llm-hardware', 'part2');
+    expect(cues).toBeNull();
   });
 });

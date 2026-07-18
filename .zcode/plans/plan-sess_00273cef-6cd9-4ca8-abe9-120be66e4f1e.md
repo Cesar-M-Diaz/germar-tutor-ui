@@ -1,62 +1,74 @@
-## Cloze Deletion — frases con hueco desde el texto que lees
+## Shadowing con sincronización automática — fase Hermes
 
-Añade un modo de tarjeta cloze a `/practice`: cuando guardas una palabra que tiene una oración completa alrededor, la práctica te muestra la oración con la palabra huequeada y debes recordarla desde el contexto (no desde el aislamiento). Las palabras sin oración siguen siendo flashcards simples.
+Hermes produce audio con `edge-tts` (`de-DE-KatjaNeural`). Esa librería emite eventos `SentenceBoundary` con timestamps precisos (unidades de 100ns). Aprovechando eso, generamos un sidecar `.cues.json` por cada parte de audio con la alineación oración→tiempo. Esto habilita la UI de shadowing tipo karaoke en germar-tutor-ui (fase posterior).
 
-### Decisiones (de tus respuestas)
-- **Origen del cloze:** extraer del texto al guardar (del `Range` DOM). Sin IA.
-- **Modelo:** columna `cloze_sentence` opcional. Con oración → cloze; sin oración → flashcard simple.
+Granularidad: **por oración** (no por palabra — la versión 7.2.7 de edge-tts recortó los WordBoundary). Es la granularidad correcta para shadowing clásico.
+
+### Validación ya hecha
+- `edge_tts.Communicate(text, voice).stream()` emite `SentenceBoundary` con `offset`/`duration`/`text`.
+- Divisor correcto: **10,000,000** (ticks de 100ns → segundos). Verificado contra `ffprobe`.
+- Venv de hermes: `~/.hermes/hermes-agent/venv/bin/python`.
 
 ---
 
-### 1. Extracción de la oración — `src/lib/cloze.ts` (nuevo)
-Función **pura y testeable** que toma el texto completo del bloque contenedor + la palabra seleccionada y devuelve `{ sentence, marked }` o `null`:
-```ts
-export function buildCloze(blockText: string, word: string): { cloze_sentence: string } | null
+### 1. Script nuevo — `~/.hermes/scripts/generate_german_audio_cued.py`
+
+Reemplaza funcionalmente a `generate_german_audio.py` (que queda intacto por compatibilidad). Recibe:
 ```
-- Trocea `blockText` por terminadores de oración (`. ! ?` seguidos de espacio/salto, respetando abreviaturas comunes alemanas mínimas).
-- Selecciona la oración que contiene la **primera ocurrencia** (case-insensitive) de `word`.
-- Devuelve la oración con la palabra marcada en formato Anki: `Die beschleunigte {{Rechenleistung}} ist wichtig.`
-- Si no encuentra la palabra en ninguna oración válida (longitud mínima), devuelve `null` → el caller no guarda cloze_sentence.
+python generate_german_audio_cued.py "<texto alemán>" /ruta/salida.ogg [/ruta/salida.cues.json]
+```
+- Hace streaming de `edge-tts`, captura chunks de audio + eventos `SentenceBoundary`.
+- Escribe el `.ogg` (igual que antes).
+- Escribe el `.cues.json` (si se pasó path, o lo infiere cambiando `.ogg`→`.cues.json`).
 
-El helper de DOM que obtiene el `blockText` desde el `Range` vive en el componente (no es testeable sin DOM): subir desde `range.startContainer` hasta el elemento de bloque (`<p>`, `<li>`, `<td>`, o `display:block`), leer `textContent`.
+**Formato del `.cues.json`:**
+```json
+{
+  "voice": "de-DE-KatjaNeural",
+  "text": "Texto alemán completo que se sintetizó...",
+  "cues": [
+    { "offset": 0.10, "duration": 3.40, "text": "Die beschleunigte Rechenleistung ist wichtig." },
+    { "offset": 3.45, "duration": 2.06, "text": "Das ist ein Beispiel." }
+  ]
+}
+```
+- `offset`/`duration` en **segundos** (ya convertidos).
+- `text` = el texto fuente completo que se pasó (para que la UI lo renderice sin re-leer el `.md` y sepa exactamente qué se sintetizó).
 
-### 2. Captura al guardar — `StudySession.tsx`
-`handleSave` actualmente envía `{ word, session_date, session_topic }`. Cambia a:
-- Extraer `blockText` del `sel.range` (helper DOM local).
-- Llamar `buildCloze(blockText, sel.text)`.
-- Enviar `cloze_sentence` en el body del POST si `buildCloze` devuelve valor.
+### 2. Script de regeneración — `~/.hermes/scripts/regenerate_audio_cues.py`
 
-### 3. Migración BD — `src/lib/database.ts`
-- `SCHEMA_SQL`: añade `cloze_sentence TEXT` a la tabla (BDs nuevas).
-- Migración `user_version` v2: `ALTER TABLE vocabulary ADD COLUMN cloze_sentence TEXT` (con check de existencia, igual que v1).
+Regenera los audios antiguos a partir de los `.md` existentes. Uso:
+```
+python regenerate_audio_cues.py [--feed-dir DIR] [--session YYYY-MM-DD-tema] [--dry-run]
+```
+- Por defecto procesa todo `$FEED_OUTPUT_DIR` (o `~/.hermes/cron/output/german-news-feed`).
+- `--session` limita a una sesión concreta.
+- Para cada sesión:
+  1. Lee `<date>-<topic>-de.md`, le quita la cabecera markdown (`#`), deja texto plano.
+  2. Trocea en **N partes balanceadas** (~2000-2500 chars cada una, cortando en límite de oración — reutiliza la misma heurística que mi `splitSentences` de germar-tutor-ui, reimplementada en Python porque es otro repo).
+  3. Para cada parte `i`: genera `part{i}.ogg` + `part{i}.cues.json` llamando a la lógica del script #1.
+  4. **Backup de los `.ogg` viejos** a `.ogg.bak` antes de sobreescribir (reversible).
+  5. Si ya existe `part{i}.cues.json`, lo salta (idempotente) salvo `--force`.
+- `--dry-run` lista qué haría sin tocar nada.
 
-### 4. Tipos — `src/types/vocabulary.ts`
-- `Vocabulary`: añade `cloze_sentence: string | null`.
-- `NewVocabulary`: añade `cloze_sentence?: string`.
+### 3. Actualización del prompt del cron — `~/.hermes/scripts/german-news-feed-prompt.md`
 
-### 5. Lib vocabulary — `src/lib/vocabulary.ts`
-- `insertWord`: persistir `input.cloze_sentence ?? null` y devolverlo en el objeto retornado.
+Modificar el **Paso 5** para que el agente use el script cued en vez del CLI `edge-tts` directo, y genere los `.cues.json` junto a cada parte. Como el agente ya trocea el texto en partes multipart, el cambio es: por cada parte, llamar a `generate_german_audio_cued.py "<texto de la parte>" "<...partN.ogg>" "<...partN.cues.json>"`.
 
-### 6. API — `src/pages/api/vocabulary/index.ts`
-Sin cambios de código: ya pasa `body` entero a `insertWord`, así que `cloze_sentence` fluye solo al añadirlo a `NewVocabulary`.
+(Edición pequeña y clara del prompt — lo presento en la implementación.)
 
-### 7. UI — `PracticeDeck.tsx`
-Detecta `current.cloze_sentence`:
-- **Si existe → modo cloze:** front muestra la oración con `_____` en lugar de `{{word}}`; back revela la palabra + traducción + nota (igual que ahora).
-- **Si no → flashcard simple:** comportamiento actual (palabra → revelar).
-Renderiza el hueco reemplazando `{{...}}` por un `<span>` subrayado vacío (front) o la palabra (back).
+### 4. Validación real antes de considerar hecho
+- Regenerar **una sesión real** (la más reciente, `2026-07-17-llm-hardware`) con `--session`.
+- Verificar con `ffprobe` que la duración de cada `.ogg` cuadra con el último `offset+duration` de su `.cues.json`.
+- Spot-check: reproducir y confirmar que la oración marcada en X segundos coincide.
+- Confirmar que `germar-tutor-ui` podría leer el `.cues.json` (lo consumirá en la fase UI posterior — no en este plan).
 
-### 8. Tests
-- **`tests/lib/cloze.test.ts`** (nuevo): casos puros — oración simple con la palabra → marca correcto; palabra no presente → null; múltiples oraciones → selecciona la correcta; abreviatura como "Dr." no parte la oración mal.
-- **`tests/lib/database.test.ts`**: `cloze_sentence` en `table_info`; migración v2 sobre BD legacy.
-- **`tests/lib/vocabulary.test.ts`**: `insertWord` con `cloze_sentence` lo persiste y devuelve.
-- **`tests/api/vocabulary.test.ts`**: POST con `cloze_sentence` → 201 y el campo vuelve.
-
-### 9. Verificación
-- `npx astro check` → 0 errors/warnings/hints.
-- `npm test` → verde (67 existentes + nuevos).
-- Commit único: `feat: cloze-deletion cards from in-text context`.
+### 5. Qué NO incluye este plan
+- **No toca germar-tutor-ui.** La UI de shadowing es la fase siguiente, después de validar que los cues son precisos.
+- No borra `generate_german_audio.py` (compatibilidad).
+- No cambia el formato de los `.md` ni del `.last-session.json`.
 
 ### Archivos
-- **Nuevos:** `src/lib/cloze.ts`, `tests/lib/cloze.test.ts`
-- **Modificados:** `src/lib/database.ts`, `src/lib/vocabulary.ts`, `src/types/vocabulary.ts`, `src/components/StudySession.tsx`, `src/components/PracticeDeck.tsx`, `tests/lib/database.test.ts`, `tests/lib/vocabulary.test.ts`, `tests/api/vocabulary.test.ts`
+- **Nuevos:** `~/.hermes/scripts/generate_german_audio_cued.py`, `~/.hermes/scripts/regenerate_audio_cues.py`
+- **Modificados:** `~/.hermes/scripts/german-news-feed-prompt.md` (Paso 5)
+- **Generados (datos):** `<feed>/YYYY-MM-DD-tema-partN.cues.json` + `.ogg` regenerados (con `.bak` de los viejos)

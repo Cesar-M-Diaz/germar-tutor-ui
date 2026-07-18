@@ -14,6 +14,20 @@ export interface Session {
   outputDir: string;
 }
 
+/** Una pista de alineación oración↔tiempo dentro de un audio. */
+export interface Cue {
+  offset: number;
+  duration: number;
+  text: string;
+}
+
+/** Sidecar de cues para una parte de audio (formato del .cues.json de hermes). */
+export interface AudioCues {
+  voice: string;
+  text: string;
+  cues: Cue[];
+}
+
 export interface LastSessionJson {
   date: string;
   day_of_week: string;

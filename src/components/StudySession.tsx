@@ -6,13 +6,14 @@ import { buildCloze } from '../lib/cloze';
 interface Props {
   htmlEs: string | null;
   htmlDe: string | null;
+  germanOnly?: boolean;
   sessionDate: string;
   sessionTopic: string;
   onTranslate: (text: string, rect: DOMRect) => void;
   onGrammar: (text: string, rect: DOMRect) => void;
 }
 
-export function StudySession({ htmlEs, htmlDe, sessionDate, sessionTopic, onTranslate, onGrammar }: Props) {
+export function StudySession({ htmlEs, htmlDe, germanOnly, sessionDate, sessionTopic, onTranslate, onGrammar }: Props) {
   const [selection, setSelection] = useState<SelectionData | null>(null);
 
   const handleSelect = useCallback((sel: SelectionData | null) => {
@@ -54,6 +55,7 @@ export function StudySession({ htmlEs, htmlDe, sessionDate, sessionTopic, onTran
       <BilingualReader
         htmlEs={htmlEs}
         htmlDe={htmlDe}
+        germanOnly={germanOnly}
         onSelect={handleSelect}
       />
       {selection && (

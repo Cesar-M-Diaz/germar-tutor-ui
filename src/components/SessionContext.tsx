@@ -6,11 +6,13 @@ interface SessionContextValue {
   activeProvider: string;
   activeModel: string;
   seed: DrawerSeed | null;
+  shadowing: boolean;
   toggleDrawer: () => void;
   closeDrawer: () => void;
   setProviderModel: (providerId: string, modelId: string) => void;
   triggerTranslate: (text: string, rect: DOMRect) => void;
   triggerGrammar: (text: string, rect: DOMRect) => void;
+  setShadowing: (v: boolean) => void;
 }
 
 const SessionContext = createContext<SessionContextValue | null>(null);
@@ -28,6 +30,7 @@ export function SessionProvider({ children }: { children: ReactNode }) {
   const [activeProvider, setActiveProvider] = useState('opencode-go');
   const [activeModel, setActiveModel] = useState('glm-5.1');
   const [seed, setSeed] = useState<DrawerSeed | null>(null);
+  const [shadowing, setShadowing] = useState(false);
 
   useEffect(() => {
     const saved = localStorage.getItem('germar-active-model');
@@ -72,11 +75,13 @@ export function SessionProvider({ children }: { children: ReactNode }) {
         activeProvider,
         activeModel,
         seed,
+        shadowing,
         toggleDrawer,
         closeDrawer,
         setProviderModel,
         triggerTranslate,
         triggerGrammar,
+        setShadowing,
       }}
     >
       {children}

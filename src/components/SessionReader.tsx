@@ -4,6 +4,7 @@ import { StudyHeaderControls } from './StudyHeaderControls';
 import { ThemeToggle } from './ThemeToggle';
 import { SessionController } from './SessionController';
 import { AudioPlayer } from './AudioPlayer';
+import { ShadowingPlayer } from './ShadowingPlayer';
 
 interface Props {
   title: string;
@@ -24,7 +25,7 @@ function SessionReaderInner({
   sessionTopic,
   audioUrls,
 }: Props) {
-  const { drawerOpen } = useSession();
+  const { drawerOpen, shadowing, setShadowing } = useSession();
   const [audioBarHeight, setAudioBarHeight] = useState(0);
 
   return (
@@ -34,6 +35,18 @@ function SessionReaderInner({
           <a href="/" className="text-xl font-bold">German Learning Feed</a>
           <div className="flex items-center gap-2">
             <StudyHeaderControls />
+            <button
+              data-testid="shadowing-toggle"
+              onClick={() => setShadowing(!shadowing)}
+              aria-pressed={shadowing}
+              className={`shrink-0 rounded-md px-3 py-2 text-sm font-medium transition-colors ${
+                shadowing
+                  ? 'bg-emerald-600 text-white'
+                  : 'bg-zinc-800 text-zinc-200 hover:bg-zinc-700 light:bg-zinc-100 light:text-zinc-800 light:hover:bg-zinc-200'
+              }`}
+            >
+              Shadowing
+            </button>
             <ThemeToggle />
           </div>
         </div>
@@ -70,7 +83,11 @@ function SessionReaderInner({
         )}
       </main>
 
-      <AudioPlayer urls={audioUrls} onHeightChange={setAudioBarHeight} />
+      {shadowing ? (
+        <ShadowingPlayer urls={audioUrls} onHeightChange={setAudioBarHeight} />
+      ) : (
+        <AudioPlayer urls={audioUrls} onHeightChange={setAudioBarHeight} />
+      )}
     </div>
   );
 }

@@ -16,6 +16,7 @@ export function SessionController({ htmlEs, htmlDe, sessionDate, sessionTopic, a
     activeProvider,
     activeModel,
     seed,
+    shadowing,
     closeDrawer,
     setProviderModel,
     triggerTranslate,
@@ -27,6 +28,7 @@ export function SessionController({ htmlEs, htmlDe, sessionDate, sessionTopic, a
       <StudySession
         htmlEs={htmlEs}
         htmlDe={htmlDe}
+        germanOnly={shadowing}
         sessionDate={sessionDate}
         sessionTopic={sessionTopic}
         onTranslate={triggerTranslate}

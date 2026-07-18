@@ -3,6 +3,7 @@ import { useState, useRef, useEffect, useCallback, memo } from 'react';
 interface Props {
   htmlEs: string | null;
   htmlDe: string | null;
+  germanOnly?: boolean;
   onSelect?: (selection: { text: string; rect: DOMRect; language: 'de' | 'es'; range: Range } | null) => void;
 }
 
@@ -29,8 +30,14 @@ export function clearReaderSelection(): void {
   if (sel) sel.removeAllRanges();
 }
 
-export const BilingualReader = memo(function BilingualReader({ htmlEs, htmlDe, onSelect }: Props) {
+export const BilingualReader = memo(function BilingualReader({ htmlEs, htmlDe, germanOnly, onSelect }: Props) {
   const [mode, setMode] = useState<Mode>('bilingual');
+
+  // Modo shadowing: fuerza vista solo-alemán para focalizar la escucha.
+  useEffect(() => {
+    if (germanOnly) setMode('de');
+  }, [germanOnly]);
+  const effectiveMode = germanOnly ? 'de' : mode;
   const deRef = useRef<HTMLDivElement>(null);
   const esRef = useRef<HTMLDivElement>(null);
 
@@ -94,28 +101,30 @@ export const BilingualReader = memo(function BilingualReader({ htmlEs, htmlDe, o
 
   return (
     <div>
-      <div className="mb-4 flex gap-2">
-        {MODES.map(({ key, label }) => (
-          <button
-            key={key}
-            onClick={() => setMode(key)}
-            className={`rounded-md px-3 py-1 text-sm ${
-              mode === key
-                ? 'bg-zinc-100 text-zinc-900 light:bg-zinc-900 light:text-white'
-                : 'bg-zinc-800 text-zinc-300 light:bg-zinc-100 light:text-zinc-600'
-            }`}
-          >
-            {label}
-          </button>
-        ))}
-      </div>
+      {!germanOnly && (
+        <div className="mb-4 flex gap-2">
+          {MODES.map(({ key, label }) => (
+            <button
+              key={key}
+              onClick={() => setMode(key)}
+              className={`rounded-md px-3 py-1 text-sm ${
+                effectiveMode === key
+                  ? 'bg-zinc-100 text-zinc-900 light:bg-zinc-900 light:text-white'
+                  : 'bg-zinc-800 text-zinc-300 light:bg-zinc-100 light:text-zinc-600'
+              }`}
+            >
+              {label}
+            </button>
+          ))}
+        </div>
+      )}
 
       <div
         className={`grid gap-6 ${
-          mode === 'bilingual' ? 'lg:grid-cols-2' : 'grid-cols-1'
+          effectiveMode === 'bilingual' ? 'lg:grid-cols-2' : 'grid-cols-1'
         }`}
       >
-        {(mode === 'bilingual' || mode === 'de') && htmlDe && (
+        {(effectiveMode === 'bilingual' || effectiveMode === 'de') && htmlDe && (
           <article
             ref={deRef}
             className="rounded-lg border border-zinc-800 bg-zinc-900 p-6 light:border-zinc-200 light:bg-white"
@@ -126,7 +135,7 @@ export const BilingualReader = memo(function BilingualReader({ htmlEs, htmlDe, o
             {renderHtml(htmlDe)}
           </article>
         )}
-        {(mode === 'bilingual' || mode === 'es') && htmlEs && (
+        {(effectiveMode === 'bilingual' || effectiveMode === 'es') && htmlEs && (
           <article
             ref={esRef}
             className="rounded-lg border border-zinc-800 bg-zinc-900 p-6 light:border-zinc-200 light:bg-white"

@@ -1,6 +1,6 @@
 import fs from 'node:fs';
 import path from 'node:path';
-import type { LastSessionJson, Session } from '../types/session';
+import type { LastSessionJson, Session, AudioCues } from '../types/session';
 
 const SESSION_REGEX = /^(\d{4}-\d{2}-\d{2})-(.+?)(?:-(es|de|research|part\d+))?(?:\.ogg|\.md)$/;
 const LEGACY_AUDIO_REGEX = /-a\d+\.ogg$/;
@@ -130,4 +130,26 @@ export function loadSession(outputDir: string, date: string, topic: string): Ses
     contentDe: read(session.textFiles.de),
     contentResearch: read(session.researchFile),
   };
+}
+
+/**
+ * Carga el sidecar de cues (.cues.json) para una parte de audio.
+ * Devuelve null si el sidecar no existe (audio sin alineación).
+ */
+export function loadAudioCues(
+  outputDir: string,
+  date: string,
+  topic: string,
+  part: string,
+): AudioCues | null {
+  // `part` llega como "part1", "part2"...; el sidecar sigue el mismo prefijo.
+  const sidecar = path.join(outputDir, `${date}-${topic}-${part}.cues.json`);
+  if (!fs.existsSync(sidecar)) return null;
+  try {
+    const data = JSON.parse(fs.readFileSync(sidecar, 'utf-8')) as AudioCues;
+    if (!Array.isArray(data.cues)) return null;
+    return data;
+  } catch {
+    return null;
+  }
 }
