@@ -10,6 +10,9 @@ export default defineConfig({
     mode: 'standalone',
   }),
   integrations: [react()],
+  // Desactiva la barra/overlay de Astro en el navegador. Sólo afecta a
+  // `astro dev` (no al build de producción) y mantiene HMR intacto.
+  devToolbar: { enabled: false },
   vite: {
     plugins: [tailwindcss()],
     server: {
