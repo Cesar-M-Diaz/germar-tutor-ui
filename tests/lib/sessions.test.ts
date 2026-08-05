@@ -1,9 +1,26 @@
-import { describe, it, expect } from 'vitest';
+import { describe, it, expect, afterEach, vi } from 'vitest';
+import fs from 'node:fs';
+import os from 'node:os';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { scanSessions, loadSession, loadAudioCues } from '../../src/lib/sessions';
 
 const FIXTURE_DIR = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '../fixtures/output');
+
+const tempDirs: string[] = [];
+
+afterEach(() => {
+  vi.restoreAllMocks();
+  for (const dir of tempDirs) fs.rmSync(dir, { recursive: true, force: true });
+  tempDirs.length = 0;
+});
+
+/** Crea un feed temporal aislado para tests de caché (no toca los fixtures). */
+function makeTempFeed(): string {
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'germar-feed-'));
+  tempDirs.push(dir);
+  return dir;
+}
 
 describe('scanSessions', () => {
   it('returns sessions sorted by date descending', () => {
@@ -36,6 +53,58 @@ describe('scanSessions', () => {
     const sessions = scanSessions(FIXTURE_DIR);
     const jun9 = sessions.filter((s) => s.date === '2026-06-09');
     expect(jun9).toHaveLength(2);
+  });
+});
+
+describe('scanSessions cache', () => {
+  it('serves the cached result without re-reading files when unchanged', () => {
+    const dir = makeTempFeed();
+    fs.writeFileSync(path.join(dir, '2026-06-12-test-de.md'), '# Titel\n\nInhalt.');
+    fs.writeFileSync(path.join(dir, '2026-06-12-test-es.md'), '# Titulo\n\nContenido.');
+
+    const spy = vi.spyOn(fs, 'readFileSync');
+    const first = scanSessions(dir);
+    expect(first).toHaveLength(1);
+    const firstReads = spy.mock.calls.length;
+    expect(firstReads).toBeGreaterThan(0);
+
+    const second = scanSessions(dir);
+    expect(second).toHaveLength(1);
+    // Cache hit: cero lecturas de archivo nuevas, solo stat del directorio.
+    expect(spy.mock.calls.length).toBe(firstReads);
+  });
+
+  it('invalidates when a file is rewritten with a different size', () => {
+    const dir = makeTempFeed();
+    const deFile = path.join(dir, '2026-06-12-test-de.md');
+    fs.writeFileSync(deFile, '# Old title\n\nBody.');
+    fs.writeFileSync(path.join(dir, '2026-06-12-test-es.md'), '# Titulo\n\nContenido.');
+
+    expect(scanSessions(dir)[0].titleDe).toBe('Old title');
+
+    fs.writeFileSync(deFile, '# New title\n\nBody much longer than before.');
+    expect(scanSessions(dir)[0].titleDe).toBe('New title');
+  });
+
+  it('picks up newly added files', () => {
+    const dir = makeTempFeed();
+    fs.writeFileSync(path.join(dir, '2026-06-12-test-de.md'), '# Titel\n\nInhalt.');
+    expect(scanSessions(dir)).toHaveLength(1);
+
+    fs.writeFileSync(path.join(dir, '2026-06-13-test2-de.md'), '# Titel 2\n\nInhalt 2.');
+    expect(scanSessions(dir)).toHaveLength(2);
+  });
+
+  it('keeps separate cache entries per directory', () => {
+    const dirA = makeTempFeed();
+    const dirB = makeTempFeed();
+    fs.writeFileSync(path.join(dirA, '2026-06-12-x-de.md'), '# A\n\nx');
+    fs.writeFileSync(path.join(dirB, '2026-06-12-y-de.md'), '# B\n\nx');
+
+    expect(scanSessions(dirA)[0].topic).toBe('x');
+    expect(scanSessions(dirB)[0].topic).toBe('y');
+    // Un escaneo de A no contamina B.
+    expect(scanSessions(dirB)[0].topic).toBe('y');
   });
 });
 

@@ -14,10 +14,48 @@ interface FileGroup {
   audio: string[];
 }
 
+interface ScanCacheEntry {
+  fingerprint: string;
+  sessions: Session[];
+}
+
+// El feed se escanea en cada request SSR. La huella son solo metadatos (mtime +
+// size) de cada archivo del directorio: detecta cualquier cambio (añadir,
+// renombrar, editar) sin releer el contenido de los .md, que es la parte cara.
+// Un test que reescriba un archivo preservando size y mtime podría ver un
+// resultado stale — aceptable para un feed que solo cambia vía hermes.
+const scanCache = new Map<string, ScanCacheEntry>();
+
+function buildFingerprint(outputDir: string, files: string[]): string {
+  return files
+    .map((file) => {
+      try {
+        const stat = fs.statSync(path.join(outputDir, file));
+        return `${file}:${stat.mtimeMs}:${stat.size}`;
+      } catch {
+        return `${file}:missing`;
+      }
+    })
+    .sort()
+    .join('|');
+}
+
 export function scanSessions(outputDir: string): Session[] {
   if (!fs.existsSync(outputDir)) return [];
 
   const files = fs.readdirSync(outputDir);
+  const fingerprint = buildFingerprint(outputDir, files);
+
+  const cached = scanCache.get(outputDir);
+  if (cached && cached.fingerprint === fingerprint) return cached.sessions;
+
+  const sessions = buildSessions(outputDir, files);
+  scanCache.set(outputDir, { fingerprint, sessions });
+  return sessions;
+}
+
+/** Agrupa y ordena los archivos del feed en sesiones (sin caché). */
+function buildSessions(outputDir: string, files: string[]): Session[] {
   const groups = new Map<string, FileGroup>();
   const lastSession = loadLastSession(outputDir);
 
