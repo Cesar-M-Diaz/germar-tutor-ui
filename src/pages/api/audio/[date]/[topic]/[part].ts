@@ -1,9 +1,64 @@
 import type { APIRoute } from 'astro';
 import fs from 'node:fs';
 import path from 'node:path';
+import { Readable } from 'node:stream';
 import { getOutputDir, getAllowedAudioDir } from '../../../../../lib/config';
 
-export const GET: APIRoute = async ({ params }) => {
+const CONTENT_TYPE = 'audio/ogg';
+// Los .ogg están content-addressed por sesión; si hermes los regenera, el
+// ETag cambia y el navegador revalida.
+const CACHE_CONTROL = 'public, max-age=86400';
+
+type RangeResult =
+  | { kind: 'ok'; start: number; end: number }
+  | { kind: 'unsatisfiable' }
+  | { kind: 'ignore' };
+
+/**
+ * Parsea un header `Range` de un único rango `bytes=start-end`.
+ * - `ok` → rango servible (end clampado al tamaño).
+ * - `unsatisfiable` → 416 (start >= tamaño, start > end, o suffix 0).
+ * - `ignore` → malformado o multi-rango: RFC 7233 §4.1 permite ignorarlo y
+ *   responder 200 con el recurso completo (los reproductores solo envían un rango).
+ */
+function parseRange(header: string, size: number): RangeResult {
+  const match = /^bytes=(\d*)-(\d*)$/.exec(header.trim());
+  if (!match) return { kind: 'ignore' };
+
+  const [, startRaw, endRaw] = match;
+  if (startRaw === '' && endRaw === '') return { kind: 'ignore' };
+
+  if (startRaw === '') {
+    // Suffix range: los últimos N bytes.
+    const suffix = Number(endRaw);
+    if (!Number.isSafeInteger(suffix) || suffix <= 0) return { kind: 'ignore' };
+    if (suffix >= size) return { kind: 'ok', start: 0, end: size - 1 };
+    return { kind: 'ok', start: size - suffix, end: size - 1 };
+  }
+
+  const start = Number(startRaw);
+  const end = endRaw === '' ? size - 1 : Math.min(Number(endRaw), size - 1);
+  if (!Number.isSafeInteger(start) || start < 0 || start >= size || start > end) {
+    return { kind: 'unsatisfiable' };
+  }
+  return { kind: 'ok', start, end };
+}
+
+function etagFor(size: number, mtimeMs: number): string {
+  return `"${size.toString(16)}-${Math.floor(mtimeMs).toString(16)}"`;
+}
+
+function baseHeaders(size: number, mtimeMs: number): Headers {
+  const headers = new Headers();
+  headers.set('Content-Type', CONTENT_TYPE);
+  headers.set('Accept-Ranges', 'bytes');
+  headers.set('Cache-Control', CACHE_CONTROL);
+  headers.set('ETag', etagFor(size, mtimeMs));
+  headers.set('Last-Modified', new Date(mtimeMs).toUTCString());
+  return headers;
+}
+
+export const GET: APIRoute = async ({ request, params }) => {
   const { date, topic, part } = params;
   if (!date || !topic || !part) {
     return new Response('Missing params', { status: 400 });
@@ -17,15 +72,47 @@ export const GET: APIRoute = async ({ params }) => {
     return new Response('Forbidden', { status: 403 });
   }
 
-  if (!fs.existsSync(filePath)) {
+  let stat: fs.Stats;
+  try {
+    stat = fs.statSync(filePath);
+  } catch {
+    return new Response('Not found', { status: 404 });
+  }
+  if (!stat.isFile()) {
     return new Response('Not found', { status: 404 });
   }
 
-  const fileBuffer = fs.readFileSync(filePath);
-  return new Response(fileBuffer, {
-    headers: {
-      'Content-Type': 'audio/ogg',
-      'Content-Length': String(fileBuffer.length),
-    },
-  });
+  const headers = baseHeaders(stat.size, stat.mtimeMs);
+
+  // Revalidación condicional: 304 si el cliente ya tiene esta versión.
+  const ifNoneMatch = request.headers.get('if-none-match');
+  if (ifNoneMatch) {
+    const etags = ifNoneMatch.split(',').map((v) => v.trim());
+    if (etags.includes(headers.get('ETag')!)) {
+      return new Response(null, { status: 304, headers });
+    }
+  }
+
+  const rangeHeader = request.headers.get('range');
+  if (rangeHeader) {
+    const range = parseRange(rangeHeader, stat.size);
+    if (range.kind === 'unsatisfiable') {
+      const h = new Headers(headers);
+      h.set('Content-Range', `bytes */${stat.size}`);
+      return new Response(null, { status: 416, headers: h });
+    }
+    if (range.kind === 'ok') {
+      const { start, end } = range;
+      const h = new Headers(headers);
+      h.set('Content-Range', `bytes ${start}-${end}/${stat.size}`);
+      h.set('Content-Length', String(end - start + 1));
+      const stream = Readable.toWeb(fs.createReadStream(filePath, { start, end })) as ReadableStream;
+      return new Response(stream, { status: 206, headers: h });
+    }
+    // kind === 'ignore': servir el recurso completo (200).
+  }
+
+  headers.set('Content-Length', String(stat.size));
+  const stream = Readable.toWeb(fs.createReadStream(filePath)) as ReadableStream;
+  return new Response(stream, { status: 200, headers });
 };
