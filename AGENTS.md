@@ -30,7 +30,8 @@ node dist/server/entry.mjs
 npm test             # vitest run (single run)
 npm run test:watch
 npm run e2e          # playwright (boots dev server itself)
-npx astro check      # TYPECHECK — no npm script; run before considering work done
+- `npx astro check`      # TYPECHECK — no npm script; run before considering work done
+- Building while `astro dev` is running is safe: the build uses its own Vite dep cache (`node_modules/.vite-build`), so it can't clobber the dev cache with production React builds.
 ```
 
 There is **no lint or format script**. Verify with `npx astro check` + `npm test`.
