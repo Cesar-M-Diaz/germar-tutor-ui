@@ -41,7 +41,7 @@ Run a single test file: `npx vitest run tests/lib/srs.test.ts`.
 
 ### Feed (read-only)
 - `src/lib/config.ts` — `getOutputDir` (feed dir), `getAllowedAudioDir` (audio sandbox root), `getDataDir` (SQLite dir).
-- `src/lib/sessions.ts` — scans the feed dir and groups files into sessions (`<date>-<topic>[-{es|de|research|partN}].(md|ogg|cues.json)`). Legacy `-aN.ogg` ignored. `.last-session.json` supplies titles/word-count/difficulty for the most recent session. `loadAudioCues` reads a `.cues.json` sidecar.
+- `src/lib/sessions.ts` — scans the feed dir and groups files into sessions (`<date>-<topic>[-{es|de|research|partN}].(md|ogg|cues.json)`). Legacy `-aN.ogg` ignored. `.last-session.json` supplies titles/word-count/difficulty for the most recent session. `loadAudioCues` reads a `.cues.json` sidecar. The scan is cached per directory keyed by an mtime+size fingerprint of its files — metadata-only, a cache hit reads no content.
 - `src/types/session.ts` — `Session`, plus `Cue`/`AudioCues` for shadowing alignment.
 
 ### Data layer (SQLite)
@@ -50,31 +50,36 @@ Run a single test file: `npx vitest run tests/lib/srs.test.ts`.
 - `src/lib/srs.ts` — pure SM-2 `applyReview` (1→6→15→38 day intervals at ease 2.5; "again" resets to ~10 min).
 - `src/lib/cloze.ts` — pure `buildCloze`/`splitSentences`/`renderClozeBlank` for cloze-deletion cards.
 - `src/lib/stats.ts` — daily activity log + `getStats` (streak, totals, last 7 days).
-- `src/lib/chat.ts` — system prompt builder. `src/lib/providers.ts` — multi-provider config from `providers.config.json` + model caching.
+- `src/lib/chat.ts` — system prompt builder. `src/lib/providers.ts` — multi-provider config from `providers.config.json` + model caching; `reasoningSerialization` per provider (generic `openaiCompatible` vs OpenRouter nested `reasoning: { effort }`) and `buildReasoningProviderOptions` map a reasoning effort to `providerOptions`.
 
 ### API (`src/pages/api/**`, plain `.ts` GET/POST/DELETE returning `Response`)
-- `sessions.ts`, `session/[date]/[topic].ts` — feed listings/content.
-- `audio/[date]/[topic]/[part].ts` — serves `.ogg` bytes; `.../[part]/cues.ts` serves the alignment sidecar. Both enforce path-traversal protection against `getAllowedAudioDir()`.
-- `chat.ts` — streaming chat via `streamText` (Vercel AI SDK `toUIMessageStreamResponse`).
+- `audio/[date]/[topic]/[part].ts` — serves `.ogg` as a byte-range stream (206 + `Content-Range`, 304 via ETag, `Accept-Ranges`) so the browser can seek and cache; `.../[part]/cues.ts` serves the alignment sidecar. Both enforce path-traversal protection against `getAllowedAudioDir()`.
+- `chat.ts` — streaming chat via `streamText` (Vercel AI SDK `toUIMessageStreamResponse`); accepts `reasoningEffort` (`low|medium|high|null`) and maps it to `providerOptions`.
+- `comprehension/generate-questions.ts`, `comprehension/evaluate-answer.ts` — LLM-generated listening exercises (open questions + true/false with correction).
 - `providers/` — available providers + models.
 - `vocabulary/index.ts`, `vocabulary/[id].ts` (incl. review POST), `vocabulary/due.ts`.
 - `stats.ts`.
 
 ### UI (`src/components/**`)
 - `.astro` = server-rendered; `.tsx` = React islands (interactive state). Keep interactive state in islands.
-- `SessionReader.tsx` — top-level session island; wraps everything in `SessionContext` (drawer, provider/model, **shadowing** toggle). Header carries the Shadowing button; when on, the reader is forced to German-only and `ShadowingPlayer` replaces `AudioPlayer`.
-- `SessionContext.tsx` — global session state via context + `useCallback` + localStorage.
+- `SessionReader.tsx` — top-level session island; wraps children in `SessionProvider` and renders header (`StudyHeaderControls` + `ThemeToggle`), `SessionController` and the audio bar. When **shadowing** is on, the reader is forced to German-only and `ShadowingPlayer` replaces `AudioPlayer`.
+- `SessionContext.tsx` — global session state via context + `useCallback` + localStorage (provider/model, `reasoningEffort` low|medium|high|null, drawer seed, shadowing toggle).
+- `SessionController.tsx` — renders `StudySession` + the chat drawer, positioned above the audio bar.
 - `BilingualReader.tsx` — DE/ES columns, text selection → persistent CSS Custom Highlight (`::highlight(reader-selection)`); **memoized** so selection state changes don't re-render/destroy the DOM.
-- `SelectionPopover.tsx`, `StudySession.tsx`, `StudyDrawer.tsx` (chat + vocab tabs), `ModelSelector.tsx`, `AudioPlayer.tsx`.
+- `SelectionPopover.tsx`, `StudySession.tsx`, `StudyDrawer.tsx` (chat + vocab tabs), `ModelSelector.tsx`, `AudioPlayer.tsx`, `Markdown.tsx` (remark + GFM rendering client-side).
 - `ShadowingPlayer.tsx` — sentence-synced transcript highlight, AB-loop, 0.5/0.75/1× speed; consumes `.cues.json`.
 - `PracticeDeck.tsx` — SM-2 review with cloze mode, direction switch (DE→ES / ES→DE / Mezclado), interleaved shuffle.
 - `StatsPanel.tsx` — streak + 7-day mini-calendar; refreshes on a `practice:activity` custom event.
 - `SessionList.tsx` / `SessionCard.tsx` — feed index with pagination (10/page) and **data-derived** topic filters.
+- `VocabManager.tsx` — `/vocab`: search, aprendiendo/aprendidas filter, delete with confirm.
+- `ComprehensionView.tsx` — `/comprehension`: open questions + true/false over each session part, with a mini player per part; uses `src/lib/comprehension.ts` (client-only fetch helpers).
 
 ### Pages
 - `/` (index.astro) — feed list, with a due-count badge on the Practicar link.
 - `/session/[date]/[topic]` — bilingual reader + study environment.
 - `/practice` — SM-2 review + stats dashboard.
+- `/vocab` — vocabulary manager.
+- `/comprehension` — listening comprehension (3 modes).
 - `/404`.
 
 ## Testing conventions
