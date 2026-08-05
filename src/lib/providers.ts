@@ -2,7 +2,8 @@ import fs from 'node:fs';
 import path from 'node:path';
 import { createOpenAICompatible } from '@ai-sdk/openai-compatible';
 import type { LanguageModel } from 'ai';
-import type { ProvidersConfigFile, ProviderConfig, AvailableProvider, ModelInfo } from '../types/provider';
+import { REASONING_EFFORTS } from '../types/provider';
+import type { ProvidersConfigFile, ProviderConfig, AvailableProvider, ModelInfo, ReasoningEffort } from '../types/provider';
 
 const CONFIG_PATH = path.resolve(process.cwd(), 'providers.config.json');
 
@@ -30,6 +31,40 @@ export function getAvailableProviders(): AvailableProvider[] {
 export function getProviderConfig(providerId: string): ProviderConfig | null {
   const config = loadProvidersConfig();
   return config.providers.find((p) => p.id === providerId) ?? null;
+}
+
+export function isReasoningEffort(value: unknown): value is ReasoningEffort {
+  return typeof value === 'string' && (REASONING_EFFORTS as readonly string[]).includes(value);
+}
+
+/**
+ * The `providerOptions` payloads this helper can produce. Both shapes are
+ * JSON objects (namespace -> object), matching the SDK's
+ * `SharedV3ProviderOptions` (`Record<string, JSONObject>`) contract for
+ * `streamText`, without importing a transitive-package type.
+ */
+type ReasoningProviderOptions =
+  | { openaiCompatible: { reasoningEffort: ReasoningEffort } }
+  | { [namespace: string]: { reasoning: { effort: ReasoningEffort } } };
+
+/**
+ * Builds the `providerOptions` payload for a reasoning effort.
+ *
+ * Defaults to the adapter-generic `openaiCompatible.reasoningEffort`. Providers
+ * declaring `reasoningSerialization: 'openrouter'` instead get OpenRouter's
+ * nested `reasoning: { effort }` shape: the openai-compatible adapter passes
+ * unknown keys under its provider options namespace (the provider `name` used
+ * in `createOpenAICompatible`) straight through into the request body.
+ */
+export function buildReasoningProviderOptions(
+  providerId: string,
+  effort: ReasoningEffort,
+): ReasoningProviderOptions {
+  const providerConfig = getProviderConfig(providerId);
+  if (providerConfig?.reasoningSerialization === 'openrouter') {
+    return { [providerConfig.name]: { reasoning: { effort } } };
+  }
+  return { openaiCompatible: { reasoningEffort: effort } };
 }
 
 export function getModel(providerId: string, modelId: string): LanguageModel {

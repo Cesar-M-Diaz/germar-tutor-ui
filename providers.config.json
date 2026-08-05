@@ -16,7 +16,8 @@
       "id": "openrouter",
       "name": "OpenRouter",
       "baseURL": "https://openrouter.ai/api/v1",
-      "apiKeyEnv": "OPENROUTER_API_KEY"
+      "apiKeyEnv": "OPENROUTER_API_KEY",
+      "reasoningSerialization": "openrouter"
     },
     {
       "id": "deepseek",

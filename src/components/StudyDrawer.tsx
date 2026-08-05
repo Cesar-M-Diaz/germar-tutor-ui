@@ -3,6 +3,7 @@ import type React from 'react';
 import { useChat } from '@ai-sdk/react';
 import { DefaultChatTransport } from 'ai';
 import { ModelSelector } from './ModelSelector';
+import { REASONING_EFFORTS, type ReasoningEffort } from '../types/provider';
 import { Markdown } from './Markdown';
 
 export interface DrawerSeed {
@@ -27,7 +28,9 @@ interface Props {
   seed: DrawerSeed | null;
   activeProvider: string;
   activeModel: string;
+  reasoningEffort: ReasoningEffort | null;
   onProviderModelChange: (providerId: string, modelId: string) => void;
+  onReasoningEffortChange: (v: ReasoningEffort | null) => void;
 }
 
 function stripThinking(text: string): string {
@@ -53,7 +56,9 @@ export function StudyDrawer({
   seed,
   activeProvider,
   activeModel,
+  reasoningEffort,
   onProviderModelChange,
+  onReasoningEffortChange,
 }: Props) {
   const [tab, setTab] = useState<'chat' | 'vocab'>('chat');
   const [vocab, setVocab] = useState<VocabWord[]>([]);
@@ -62,11 +67,13 @@ export function StudyDrawer({
 
   const providerRef = useRef(activeProvider);
   const modelRef = useRef(activeModel);
+  const reasoningRef = useRef(reasoningEffort);
   const dateRef = useRef(sessionDate);
   const topicRef = useRef(sessionTopic);
 
   useEffect(() => { providerRef.current = activeProvider; }, [activeProvider]);
   useEffect(() => { modelRef.current = activeModel; }, [activeModel]);
+  useEffect(() => { reasoningRef.current = reasoningEffort; }, [reasoningEffort]);
   useEffect(() => { dateRef.current = sessionDate; }, [sessionDate]);
   useEffect(() => { topicRef.current = sessionTopic; }, [sessionTopic]);
 
@@ -82,6 +89,7 @@ export function StudyDrawer({
             messageId,
             providerId: providerRef.current,
             modelId: modelRef.current,
+            ...(reasoningRef.current !== null ? { reasoningEffort: reasoningRef.current } : {}),
             sessionDate: dateRef.current,
             sessionTopic: topicRef.current,
           },
@@ -189,11 +197,46 @@ export function StudyDrawer({
       {tab === 'chat' && (
         <>
           <div className="border-b border-zinc-800 px-4 py-2 light:border-zinc-200">
-            <ModelSelector
-              activeProvider={activeProvider}
-              activeModel={activeModel}
-              onSelect={onProviderModelChange}
-            />
+            <div className="flex items-center gap-2">
+              <ModelSelector
+                activeProvider={activeProvider}
+                activeModel={activeModel}
+                onSelect={onProviderModelChange}
+              />
+              <div
+                role="group"
+                aria-label="Nivel de razonamiento"
+                className="flex shrink-0 overflow-hidden rounded-md border border-zinc-700 light:border-zinc-300"
+              >
+                <button
+                  onClick={() => onReasoningEffortChange(null)}
+                  aria-pressed={reasoningEffort === null}
+                  className={`px-2 py-2 text-xs ${
+                    reasoningEffort === null
+                      ? 'bg-indigo-500 text-white'
+                      : 'bg-zinc-800 text-zinc-400 hover:text-zinc-200 light:bg-white light:text-zinc-600 light:hover:text-zinc-800'
+                  }`}
+                  title="Dejar que el proveedor decida si razonar"
+                >
+                  Auto
+                </button>
+                {REASONING_EFFORTS.map((effort) => (
+                  <button
+                    key={effort}
+                    onClick={() => onReasoningEffortChange(effort)}
+                    aria-pressed={reasoningEffort === effort}
+                    className={`border-l border-zinc-700 px-2 py-2 text-xs light:border-zinc-300 ${
+                      reasoningEffort === effort
+                        ? 'bg-indigo-500 text-white'
+                        : 'bg-zinc-800 text-zinc-400 hover:text-zinc-200 light:bg-white light:text-zinc-600 light:hover:text-zinc-800'
+                    }`}
+                    title={`Razonamiento ${effort === 'low' ? 'bajo' : effort === 'medium' ? 'medio' : 'alto'}`}
+                  >
+                    {effort === 'low' ? 'Bajo' : effort === 'medium' ? 'Medio' : 'Alto'}
+                  </button>
+                ))}
+              </div>
+            </div>
           </div>
 
           <div className="flex-1 min-h-0 overflow-y-auto px-5 py-4">

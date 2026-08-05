@@ -15,10 +15,12 @@ export function SessionController({ htmlEs, htmlDe, sessionDate, sessionTopic, a
     drawerOpen,
     activeProvider,
     activeModel,
+    reasoningEffort,
     seed,
     shadowing,
     closeDrawer,
     setProviderModel,
+    setReasoningEffort,
     triggerTranslate,
     triggerGrammar,
   } = useSession();
@@ -47,7 +49,9 @@ export function SessionController({ htmlEs, htmlDe, sessionDate, sessionTopic, a
             seed={seed}
             activeProvider={activeProvider}
             activeModel={activeModel}
+            reasoningEffort={reasoningEffort}
             onProviderModelChange={setProviderModel}
+            onReasoningEffortChange={setReasoningEffort}
           />
         </div>
       )}

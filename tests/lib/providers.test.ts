@@ -1,5 +1,12 @@
-import { describe, it, expect, afterEach } from 'vitest';
-import { loadProvidersConfig, getAvailableProviders, getProviderConfig } from '../../src/lib/providers';
+import { describe, it, expect, vi, afterEach } from 'vitest';
+import { generateText } from 'ai';
+import {
+  loadProvidersConfig,
+  getAvailableProviders,
+  getProviderConfig,
+  getModel,
+  buildReasoningProviderOptions,
+} from '../../src/lib/providers';
 
 describe('loadProvidersConfig', () => {
   it('loads the config file with providers array', () => {
@@ -66,5 +73,50 @@ describe('getProviderConfig', () => {
 
   it('returns null for unknown provider', () => {
     expect(getProviderConfig('nonexistent')).toBeNull();
+  });
+});
+
+describe('OpenRouter reasoning serialization (integration)', () => {
+  const savedEnv = { ...process.env };
+  const originalFetch = global.fetch;
+
+  afterEach(() => {
+    process.env = { ...savedEnv };
+    global.fetch = originalFetch;
+  });
+
+  it('sends `reasoning: { effort }` in the outgoing request body and no top-level reasoning_effort', async () => {
+    process.env.OPENROUTER_API_KEY = 'test-key';
+
+    let capturedUrl = '';
+    let capturedBody: Record<string, unknown> | null = null;
+    global.fetch = vi.fn(async (url: unknown, init: unknown) => {
+      capturedUrl = String(url);
+      capturedBody = JSON.parse((init as { body: string }).body) as Record<string, unknown>;
+      return new Response(
+        JSON.stringify({
+          id: 'chatcmpl-1',
+          created: 0,
+          model: 'test-model',
+          choices: [
+            { index: 0, message: { role: 'assistant', content: 'ok' }, finish_reason: 'stop' },
+          ],
+          usage: { prompt_tokens: 1, completion_tokens: 1, total_tokens: 2 },
+        }),
+        { status: 200, headers: { 'Content-Type': 'application/json' } },
+      );
+    }) as unknown as typeof fetch;
+
+    const model = getModel('openrouter', 'test-model');
+    await generateText({
+      model,
+      prompt: 'Hallo',
+      providerOptions: buildReasoningProviderOptions('openrouter', 'medium'),
+    });
+
+    expect(capturedUrl).toBe('https://openrouter.ai/api/v1/chat/completions');
+    expect(capturedBody).not.toBeNull();
+    expect(capturedBody!.reasoning).toEqual({ effort: 'medium' });
+    expect(capturedBody!).not.toHaveProperty('reasoning_effort');
   });
 });

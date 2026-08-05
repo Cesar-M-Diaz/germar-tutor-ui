@@ -2,7 +2,7 @@ import type { APIRoute } from 'astro';
 import { streamText, convertToModelMessages } from 'ai';
 import { loadSession } from '../../lib/sessions';
 import { getOutputDir } from '../../lib/config';
-import { getModel, getProviderConfig } from '../../lib/providers';
+import { buildReasoningProviderOptions, getModel, getProviderConfig, isReasoningEffort } from '../../lib/providers';
 import { buildSystemPrompt } from '../../lib/chat';
 
 export const POST: APIRoute = async ({ request }) => {
@@ -16,13 +16,22 @@ export const POST: APIRoute = async ({ request }) => {
     });
   }
 
-  const { messages, providerId, modelId, sessionDate, sessionTopic } = body;
+  const { messages, providerId, modelId, sessionDate, sessionTopic, reasoningEffort } = body;
 
   if (!messages || !providerId || !modelId || !sessionDate || !sessionTopic) {
     return new Response(
       JSON.stringify({ error: 'Missing required fields: messages, providerId, modelId, sessionDate, sessionTopic' }),
       { status: 400, headers: { 'Content-Type': 'application/json' } },
     );
+  }
+
+  // undefined and null both mean Auto (no reasoning option); anything else
+  // must be a valid low | medium | high.
+  if (reasoningEffort != null && !isReasoningEffort(reasoningEffort)) {
+    return new Response(JSON.stringify({ error: 'Invalid reasoningEffort: expected low, medium, or high' }), {
+      status: 400,
+      headers: { 'Content-Type': 'application/json' },
+    });
   }
 
   const providerConfig = getProviderConfig(providerId);
@@ -57,6 +66,9 @@ export const POST: APIRoute = async ({ request }) => {
       model,
       system: systemPrompt,
       messages: modelMessages,
+      ...(reasoningEffort != null
+        ? { providerOptions: buildReasoningProviderOptions(providerId, reasoningEffort) }
+        : {}),
     });
 
     return result.toUIMessageStreamResponse({
