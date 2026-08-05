@@ -31,6 +31,22 @@ export function ShadowingPlayer({ urls, onHeightChange }: Props) {
   const [error, setError] = useState<string | null>(null);
   const [cuesByPart, setCuesByPart] = useState<Record<number, PartCues>>({});
 
+  // Los listeners del <audio> se registran una vez por parte (deps cortas:
+  // re-ejecutarlos haría audio.load() y resetearía la reproducción), pero
+  // onTime necesita los cues y el loop MÁS RECIENTES: los cues llegan por
+  // fetch asíncrono y el loop lo cambia el usuario. Refes espejo que siempre
+  // apuntan al último render; sin ellos el highlight y el AB-loop usan
+  // closures obsoletos (vacíos) y nunca funcionan.
+  const cuesByPartRef = useRef(cuesByPart);
+  useEffect(() => {
+    cuesByPartRef.current = cuesByPart;
+  }, [cuesByPart]);
+
+  const loopRef = useRef(loop);
+  useEffect(() => {
+    loopRef.current = loop;
+  }, [loop]);
+
   const currentUrl = urls[currentIndex];
 
   // Reportar altura al layout (igual que AudioPlayer).
@@ -88,13 +104,13 @@ export function ShadowingPlayer({ urls, onHeightChange }: Props) {
       setCurrentTime(t);
 
       // AB-loop: al llegar a B, volver a A.
-      if (loop && t >= loop.b) {
-        audio.currentTime = loop.a;
+      if (loopRef.current && t >= loopRef.current.b) {
+        audio.currentTime = loopRef.current.a;
         return;
       }
 
       // Resolver la oración activa.
-      const cues = cuesByPart[currentIndex]?.cues ?? [];
+      const cues = cuesByPartRef.current[currentIndex]?.cues ?? [];
       if (cues.length === 0) return;
       let idx = -1;
       for (let i = 0; i < cues.length; i++) {
