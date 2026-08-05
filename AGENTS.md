@@ -104,5 +104,5 @@ Run a single test file: `npx vitest run tests/lib/srs.test.ts`.
 
 Audio + alignment are produced by hermes (separate system), not here:
 - `~/.hermes/scripts/generate_german_audio_cued.py` — edge-tts streaming that emits a `.cues.json` sidecar with `SentenceBoundary` alignment (granularity: per sentence; edge-tts 7.2.7 dropped per-word events). Offsets in seconds (ticks ÷ 10,000,000).
-- `~/.hermes/scripts/regenerate_audio_cues.py` — backfills `.cues.json` for historical sessions from the `.md` text (multipart, ~2200 chars/part, backups as `.ogg.bak`).
-- The cron prompt (`~/.hermes/scripts/german-news-feed-prompt.md`, Paso 5) instructs the agent to use the cued script for new sessions.
+- `~/.hermes/scripts/regenerate_audio_cues.py` — backfills `.cues.json` for historical sessions from the `.md` text (multipart, ~2200 chars/part, backups as `.ogg.bak`). Idempotent (skips parts that already have cues). Runs automatically every day at 12:30 via the user's crontab (log: `~/.hermes/logs/cues-backfill.log`) — it is the safety net when the cron agent omits cues.
+- The cron prompt (`~/.hermes/scripts/german-news-feed-prompt.md`, Paso 5) instructs the agent to use the cued script for new sessions and now includes a mandatory check that every `partN.ogg` has its `partN.cues.json` before finishing.
