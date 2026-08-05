@@ -27,8 +27,6 @@ export function AudioPlayer({ urls, onHeightChange }: Props) {
     return () => ro.disconnect();
   }, [onHeightChange]);
 
-  if (urls.length === 0) return null;
-
   const currentUrl = urls[currentIndex];
 
   useEffect(() => {
@@ -121,6 +119,10 @@ export function AudioPlayer({ urls, onHeightChange }: Props) {
       audio.pause();
     }
   }, [isPlaying]);
+
+  // Todos los hooks van arriba: un early return antes de ellos violaría las
+  // reglas de React si `urls` cambiara de tamaño entre renders.
+  if (urls.length === 0) return null;
 
   const formatTime = (t: number) => {
     if (!isFinite(t) || isNaN(t)) return '0:00';
