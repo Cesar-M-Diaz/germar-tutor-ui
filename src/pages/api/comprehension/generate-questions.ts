@@ -84,7 +84,11 @@ function extractJson(text: string): unknown {
   const start = candidate.indexOf('{');
   const end = candidate.lastIndexOf('}');
   if (start === -1 || end === -1) throw new Error('No se halló JSON en la respuesta');
-  return JSON.parse(candidate.slice(start, end + 1));
+  try {
+    return JSON.parse(candidate.slice(start, end + 1));
+  } catch {
+    throw new Error('JSON inválido en la respuesta del modelo');
+  }
 }
 
 export const POST: APIRoute = async ({ request }) => {
@@ -116,8 +120,8 @@ export const POST: APIRoute = async ({ request }) => {
   try {
     model = getModel(providerId, modelId);
   } catch (err) {
-    const message = err instanceof Error ? err.message : 'Unknown error';
-    return jsonError(400, message);
+    console.error('[comprehension/generate] getModel error:', err);
+    return jsonError(400, 'Proveedor no disponible o no configurado.');
   }
 
   try {
@@ -149,9 +153,8 @@ export const POST: APIRoute = async ({ request }) => {
       headers: { 'Content-Type': 'application/json' },
     });
   } catch (err) {
-    const message = err instanceof Error ? err.message : 'Unknown error';
-    console.error('[comprehension/generate] error:', message);
-    return jsonError(502, `La IA no pudo generar el ejercicio: ${message}`);
+    console.error('[comprehension/generate] error:', err);
+    return jsonError(502, 'La IA no pudo generar el ejercicio.');
   }
 };
 

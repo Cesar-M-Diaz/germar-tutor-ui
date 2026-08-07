@@ -2,6 +2,7 @@ import type { APIRoute } from 'astro';
 import { getDb } from '../../../lib/database';
 import { deleteWord, reviewWord } from '../../../lib/vocabulary';
 import type { ReviewGrade } from '../../../types/vocabulary';
+import { methodNotAllowed } from '../../../lib/api';
 
 const VALID_GRADES: ReviewGrade[] = ['again', 'hard', 'good', 'easy'];
 
@@ -67,3 +68,5 @@ export const POST: APIRoute = async ({ params, request }) => {
     headers: { 'Content-Type': 'application/json' },
   });
 };
+
+export const ALL: APIRoute = () => methodNotAllowed(['DELETE', 'POST']);

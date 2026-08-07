@@ -6,6 +6,12 @@ import { loadAudioCues } from '../../../../../../lib/sessions';
 
 const CACHE_CONTROL = 'public, max-age=300';
 
+/** Comparación débil de entity-tags (RFC 7232 §2.3.2): ignora el prefijo W/. */
+function weakEtagEqual(a: string, b: string): boolean {
+  const strip = (v: string) => v.trim().replace(/^W\//, '');
+  return strip(a) === strip(b);
+}
+
 export const GET: APIRoute = async ({ request, params }) => {
   const { date, topic, part } = params;
   if (!date || !topic || !part) {
@@ -45,7 +51,7 @@ export const GET: APIRoute = async ({ request, params }) => {
   const ifNoneMatch = request.headers.get('if-none-match');
   if (ifNoneMatch) {
     const etags = ifNoneMatch.split(',').map((v) => v.trim());
-    if (etags.includes('*') || etags.includes(etag)) {
+    if (etags.includes('*') || etags.some((v) => weakEtagEqual(v, etag))) {
       return new Response(null, { status: 304, headers });
     }
   }

@@ -170,4 +170,28 @@ describe('loadAudioCues', () => {
     const cues = loadAudioCues(FIXTURE_DIR, '2026-06-12', 'llm-hardware', 'part1');
     expect(cues).not.toBeNull();
   });
+
+  it('accepts topics with uppercase, underscore and umlauts (aligned with scanSessions)', () => {
+    const tmp = fs.mkdtempSync(path.join(os.tmpdir(), 'cues-charset-'));
+    try {
+      const sidecar = path.join(tmp, '2026-06-12-LLM_Hardware-part1.cues.json');
+      fs.writeFileSync(sidecar, JSON.stringify({ voice: 'x', text: 't', cues: [] }));
+      const cues = loadAudioCues(tmp, '2026-06-12', 'LLM_Hardware', 'part1');
+      expect(cues).not.toBeNull();
+      expect(cues!.voice).toBe('x');
+    } finally {
+      fs.rmSync(tmp, { recursive: true, force: true });
+    }
+  });
+
+  it('still rejects characters outside the safe charset', () => {
+    const cases: Array<[string, string, string]> = [
+      ['2026-06-12', 'LLM_Hardware!', 'part1'],
+      ['2026-06-12', 'llm%hardware', 'part1'],
+      ['2026-06-12', 'llm hardware', 'part1'],
+    ];
+    for (const [date, topic, part] of cases) {
+      expect(loadAudioCues(FIXTURE_DIR, date, topic, part)).toBeNull();
+    }
+  });
 });

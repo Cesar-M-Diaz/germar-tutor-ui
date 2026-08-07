@@ -29,8 +29,8 @@ export const POST: APIRoute = async ({ request }) => {
   try {
     model = getModel(providerId, modelId);
   } catch (err) {
-    const message = err instanceof Error ? err.message : 'Unknown error';
-    return jsonError(400, message);
+    console.error('[comprehension/evaluate] getModel error:', err);
+    return jsonError(400, 'Proveedor no disponible o no configurado.');
   }
 
   try {
@@ -60,9 +60,8 @@ TEXTO EN ALEMÁN (fuente de verdad): ${germanText}`,
       headers: { 'Content-Type': 'application/json' },
     });
   } catch (err) {
-    const message = err instanceof Error ? err.message : 'Unknown error';
-    console.error('[comprehension/evaluate] error:', message);
-    return jsonError(502, `La IA no pudo evaluar: ${message}`);
+    console.error('[comprehension/evaluate] error:', err);
+    return jsonError(502, 'La IA no pudo evaluar la respuesta.');
   }
 };
 

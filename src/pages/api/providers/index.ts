@@ -1,5 +1,6 @@
 import type { APIRoute } from 'astro';
 import { getAvailableProviders } from '../../../lib/providers';
+import { methodNotAllowed } from '../../../lib/api';
 
 export const GET: APIRoute = async () => {
   try {
@@ -15,3 +16,6 @@ export const GET: APIRoute = async () => {
     });
   }
 };
+
+export const ALL: APIRoute = () => methodNotAllowed(['GET']);
+

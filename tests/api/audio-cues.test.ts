@@ -56,6 +56,37 @@ describe('GET /api/audio/[date]/[topic]/[part]/cues', () => {
     }
   });
 
+  it('returns 304 for a weak If-None-Match ETag (RFC 7232 weak comparison)', async () => {
+    try {
+      const first = await getCues();
+      const etag = first.headers.get('ETag')!;
+      const second = await getCues({ 'If-None-Match': `W/${etag}` });
+      expect(second.status).toBe(304);
+    } finally {
+      delete process.env.FEED_OUTPUT_DIR;
+    }
+  });
+
+  it('returns 304 when a weak tag appears in a multi-value If-None-Match list', async () => {
+    try {
+      const first = await getCues();
+      const etag = first.headers.get('ETag')!;
+      const second = await getCues({ 'If-None-Match': `"stale", W/${etag}` });
+      expect(second.status).toBe(304);
+    } finally {
+      delete process.env.FEED_OUTPUT_DIR;
+    }
+  });
+
+  it('returns 200 when If-None-Match does not match (weak or strong)', async () => {
+    try {
+      const response = await getCues({ 'If-None-Match': 'W/"not-the-etag"' });
+      expect(response.status).toBe(200);
+    } finally {
+      delete process.env.FEED_OUTPUT_DIR;
+    }
+  });
+
   it('returns 404 when the sidecar is absent', async () => {
     process.env.FEED_OUTPUT_DIR = FIXTURE_DIR;
     const response = await GET({

@@ -16,10 +16,12 @@ vi.mock('../../src/lib/providers', () => ({
 }));
 
 import { generateText } from 'ai';
+import { getModel } from '../../src/lib/providers';
 import { POST as generatePost } from '../../src/pages/api/comprehension/generate-questions';
 import { POST as evaluatePost } from '../../src/pages/api/comprehension/evaluate-answer';
 
 const mockedGenerateText = generateText as unknown as ReturnType<typeof vi.fn>;
+const mockedGetModel = getModel as unknown as ReturnType<typeof vi.fn>;
 
 beforeEach(() => {
   process.env.FEED_OUTPUT_DIR = FIXTURE_DIR;
@@ -260,6 +262,43 @@ describe('POST /api/comprehension/generate-questions', () => {
     expect(res.status).toBe(502);
   });
 
+  it('does not leak the provider error when getModel throws', async () => {
+    mockedGetModel.mockImplementationOnce(() => {
+      throw new Error('SECRET_LEAK_MARKER getModel');
+    });
+    const res = await generatePost(
+      req('http://localhost/api/comprehension/generate-questions', {
+        date: '2026-06-12',
+        topic: 'llm-hardware',
+        part: 'part1',
+        mode: 'open',
+        providerId: 'test',
+        modelId: 'm',
+      }),
+    );
+    expect(res.status).toBe(400);
+    const body = JSON.stringify(await res.json());
+    expect(body).not.toContain('SECRET_LEAK_MARKER');
+    expect(body).toContain('Proveedor');
+  });
+
+  it('does not leak the model error in the 502 body', async () => {
+    mockedGenerateText.mockRejectedValueOnce(new Error('SECRET_LEAK_MARKER generateText'));
+    const res = await generatePost(
+      req('http://localhost/api/comprehension/generate-questions', {
+        date: '2026-06-12',
+        topic: 'llm-hardware',
+        part: 'part1',
+        mode: 'open',
+        providerId: 'test',
+        modelId: 'm',
+      }),
+    );
+    expect(res.status).toBe(502);
+    const body = JSON.stringify(await res.json());
+    expect(body).not.toContain('SECRET_LEAK_MARKER');
+  });
+
   it('asks the model to generate questions/statements in German', async () => {
     mockedGenerateText.mockResolvedValueOnce({
       text: '{"questions": ["Frage?"]}',
@@ -340,5 +379,40 @@ describe('POST /api/comprehension/evaluate-answer', () => {
       }),
     );
     expect(res.status).toBe(502);
+  });
+
+  it('does not leak the provider error when getModel throws', async () => {
+    mockedGetModel.mockImplementationOnce(() => {
+      throw new Error('SECRET_LEAK_MARKER evaluate getModel');
+    });
+    const res = await evaluatePost(
+      req('http://localhost/api/comprehension/evaluate-answer', {
+        question: '¿Qué pasó?',
+        userAnswer: 'Algo',
+        germanText: 'Ein deutscher Text.',
+        providerId: 'test',
+        modelId: 'm',
+      }),
+    );
+    expect(res.status).toBe(400);
+    const body = JSON.stringify(await res.json());
+    expect(body).not.toContain('SECRET_LEAK_MARKER');
+    expect(body).toContain('Proveedor');
+  });
+
+  it('does not leak the model error in the 502 body', async () => {
+    mockedGenerateText.mockRejectedValueOnce(new Error('SECRET_LEAK_MARKER evaluate'));
+    const res = await evaluatePost(
+      req('http://localhost/api/comprehension/evaluate-answer', {
+        question: '¿Qué pasó?',
+        userAnswer: 'Algo',
+        germanText: 'Ein deutscher Text.',
+        providerId: 'test',
+        modelId: 'm',
+      }),
+    );
+    expect(res.status).toBe(502);
+    const body = JSON.stringify(await res.json());
+    expect(body).not.toContain('SECRET_LEAK_MARKER');
   });
 });

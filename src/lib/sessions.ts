@@ -9,7 +9,14 @@ const LEGACY_AUDIO_REGEX = /-a\d+\.ogg$/;
 // contra path traversal: el nombre se construye por concatenación, así que cualquier
 // '/', '..' o carácter fuera de rango se rechaza ANTES de tocar el filesystem).
 const SAFE_DATE_REGEX = /^\d{4}-\d{2}-\d{2}$/;
-const SAFE_TOPIC_REGEX = /^[a-z0-9-]{1,80}$/;
+/**
+ * Charset alineado con lo que scanSessions acepta (SESSION_REGEX usa `.+?`):
+ * mayúsculas, underscore y umlauts son topics válidos del feed. Se siguen
+ * rechazando `/`, `\`, `.` (y por tanto `..` y traversal) y cualquier char
+ * raro; la verificación de contención (path.resolve vs outputDir) es la
+ * segunda capa de defensa.
+ */
+const SAFE_TOPIC_REGEX = /^[A-Za-z0-9ÄÖÜäöüß_-]{1,80}$/;
 const SAFE_PART_REGEX = /^part\d{1,3}$/;
 
 interface FileGroup {

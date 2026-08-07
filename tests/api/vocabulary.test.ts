@@ -1,11 +1,12 @@
-import { describe, it, expect, beforeEach, afterEach } from 'vitest';
+import { describe, it, expect, vi, beforeEach, afterEach } from 'vitest';
 import fs from 'node:fs';
 import path from 'node:path';
 import os from 'node:os';
-import { GET as listGet, POST } from '../../src/pages/api/vocabulary/index';
-import { DELETE, POST as reviewPost } from '../../src/pages/api/vocabulary/[id]';
-import { GET as dueGet } from '../../src/pages/api/vocabulary/due';
+import { GET as listGet, POST, ALL as listAll } from '../../src/pages/api/vocabulary/index';
+import { DELETE, POST as reviewPost, ALL as reviewAll } from '../../src/pages/api/vocabulary/[id]';
+import { GET as dueGet, ALL as dueAll } from '../../src/pages/api/vocabulary/due';
 import { resetDb } from '../../src/lib/database';
+import * as vocabLib from '../../src/lib/vocabulary';
 
 let tempDir: string;
 
@@ -230,5 +231,72 @@ describe('POST /api/vocabulary/:id (review)', () => {
     } as any);
 
     expect(response.status).toBe(404);
+  });
+});
+
+describe('405 método no soportado (contrato JSON + Allow)', () => {
+  it('returns 405 with Allow header for PUT on /api/vocabulary', async () => {
+    const response = await listAll({
+      request: new Request('http://localhost/api/vocabulary', { method: 'PUT' }),
+    } as any);
+    expect(response.status).toBe(405);
+    expect(response.headers.get('Allow')).toBe('GET, POST');
+    const body = await response.json();
+    expect(body.error).toBe('Method Not Allowed');
+  });
+
+  it('returns 405 with Allow header for PATCH on /api/vocabulary/:id', async () => {
+    const response = await reviewAll({
+      request: new Request('http://localhost/api/vocabulary/x', { method: 'PATCH' }),
+      params: { id: 'x' },
+    } as any);
+    expect(response.status).toBe(405);
+    expect(response.headers.get('Allow')).toBe('DELETE, POST');
+  });
+
+  it('returns 405 with Allow header for DELETE on /api/vocabulary/due', async () => {
+    const response = await dueAll({
+      request: new Request('http://localhost/api/vocabulary/due', { method: 'DELETE' }),
+    } as any);
+    expect(response.status).toBe(405);
+    expect(response.headers.get('Allow')).toBe('GET');
+  });
+});
+
+describe('POST /api/vocabulary con tipos inválidos', () => {
+  it('returns 400 JSON (no 500 HTML) when word is not a string', async () => {
+    const response = await POST({
+      request: new Request('http://localhost/api/vocabulary', {
+        method: 'POST',
+        body: JSON.stringify({ word: 123, session_date: '2026-06-12', session_topic: 'llm-hardware' }),
+        headers: { 'Content-Type': 'application/json' },
+      }),
+    } as any);
+    expect(response.status).toBe(400);
+    expect(response.headers.get('Content-Type')).toContain('application/json');
+    const body = await response.json();
+    expect(body.error).toContain('Invalid field types');
+  });
+
+  it('returns 500 JSON when insertWord throws', async () => {
+    const spy = vi.spyOn(vocabLib, 'insertWord').mockImplementation(() => {
+      throw new Error('boom');
+    });
+    try {
+      const response = await POST({
+        request: new Request('http://localhost/api/vocabulary', {
+          method: 'POST',
+          body: JSON.stringify({ word: 'Haus', session_date: '2026-06-12', session_topic: 'llm-hardware' }),
+          headers: { 'Content-Type': 'application/json' },
+        }),
+      } as any);
+      expect(response.status).toBe(500);
+      expect(response.headers.get('Content-Type')).toContain('application/json');
+      const body = await response.json();
+      expect(body.error).toBe('Internal error');
+      expect(JSON.stringify(body)).not.toContain('boom');
+    } finally {
+      spy.mockRestore();
+    }
   });
 });
