@@ -137,4 +137,37 @@ describe('loadAudioCues', () => {
     const cues = loadAudioCues(FIXTURE_DIR, '2026-06-12', 'llm-hardware', 'part2');
     expect(cues).toBeNull();
   });
+
+  it('returns null for path-traversal attempts (defense in depth)', () => {
+    const cases: Array<[string, string, string]> = [
+      ['../../etc', 'passwd', 'part1'],
+      ['2026-06-12', '..', 'part1'],
+      ['2026-06-12', 'llm-hardware', '../part1'],
+      ['2026-06-12', 'llm-hardware', 'part1/../../x'],
+      ['2026-06-12/../..', 'llm-hardware', 'part1'],
+    ];
+    for (const [date, topic, part] of cases) {
+      expect(loadAudioCues(FIXTURE_DIR, date, topic, part)).toBeNull();
+    }
+  });
+
+  it('returns null for values outside the safe format', () => {
+    const cases: Array<[string, string, string]> = [
+      ['2026/06/12', 'llm-hardware', 'part1'],
+      ['12-06-2026', 'llm-hardware', 'part1'],
+      ['2026-06-12', 'LLM_Hardware!', 'part1'],
+      ['2026-06-12', 'llm.hardware', 'part1'],
+      ['2026-06-12', 'llm-hardware', 'Part1'],
+      ['2026-06-12', 'llm-hardware', 'part'],
+      ['2026-06-12', 'llm-hardware', 'part1x'],
+    ];
+    for (const [date, topic, part] of cases) {
+      expect(loadAudioCues(FIXTURE_DIR, date, topic, part)).toBeNull();
+    }
+  });
+
+  it('still loads valid cues after the guard was added', () => {
+    const cues = loadAudioCues(FIXTURE_DIR, '2026-06-12', 'llm-hardware', 'part1');
+    expect(cues).not.toBeNull();
+  });
 });

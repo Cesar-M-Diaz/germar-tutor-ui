@@ -7,3 +7,7 @@ dist/
 .superpowers/
 test-results/
 playwright-report/
+
+# Tooling artifacts
+.codegraph
+.pi-subagents/

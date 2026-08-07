@@ -87,7 +87,7 @@ export function SessionList({ sessions }: Props) {
           </div>
 
           {totalPages > 1 && (
-            <nav className="mt-8 flex items-center justify-center gap-2" aria-label="Paginación">
+            <nav className="mt-8 flex flex-wrap items-center justify-center gap-2" aria-label="Paginación">
               <button
                 onClick={() => setPage((p) => Math.max(1, p - 1))}
                 disabled={currentPage === 1}

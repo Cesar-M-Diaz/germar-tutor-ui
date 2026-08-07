@@ -47,8 +47,16 @@ TEXTO EN ALEMÁN (fuente de verdad): ${germanText}`,
     const start = candidate.indexOf('{');
     const end = candidate.lastIndexOf('}');
     if (start === -1 || end === -1) throw new Error('No se halló JSON en la respuesta');
-    const parsed = JSON.parse(candidate.slice(start, end + 1)) as EvaluateResponse;
-    return new Response(JSON.stringify(parsed), {
+    const parsed: unknown = JSON.parse(candidate.slice(start, end + 1));
+
+    if (!isRecord(parsed) || typeof parsed.correct !== 'boolean' || typeof parsed.feedback !== 'string') {
+      return jsonError(
+        502,
+        'La IA devolvió un formato inválido: se esperaba {"correct": boolean, "feedback": string}.',
+      );
+    }
+    const evaluation: EvaluateResponse = { correct: parsed.correct, feedback: parsed.feedback };
+    return new Response(JSON.stringify(evaluation), {
       headers: { 'Content-Type': 'application/json' },
     });
   } catch (err) {
@@ -57,6 +65,10 @@ TEXTO EN ALEMÁN (fuente de verdad): ${germanText}`,
     return jsonError(502, `La IA no pudo evaluar: ${message}`);
   }
 };
+
+function isRecord(value: unknown): value is Record<string, unknown> {
+  return typeof value === 'object' && value !== null && !Array.isArray(value);
+}
 
 function jsonError(status: number, error: string): Response {
   return new Response(JSON.stringify({ error }), {

@@ -129,6 +129,122 @@ describe('POST /api/comprehension/generate-questions', () => {
     expect(res.status).toBe(404);
   });
 
+  it('returns 404 and never calls the model for a path-traversal part', async () => {
+    const res = await generatePost(
+      req('http://localhost/api/comprehension/generate-questions', {
+        date: '2026-06-12',
+        topic: 'llm-hardware',
+        part: '../../../etc/passwd',
+        mode: 'open',
+        providerId: 'test',
+        modelId: 'm',
+      }),
+    );
+    expect(res.status).toBe(404);
+    expect(await res.json()).toMatchObject({ error: expect.any(String) });
+    expect(mockedGenerateText).not.toHaveBeenCalled();
+  });
+
+  it('returns 404 for traversal attempts through date and topic', async () => {
+    for (const body of [
+      { date: '../../etc', topic: 'passwd', part: 'part1' },
+      { date: '2026-06-12', topic: '..', part: 'part1' },
+      { date: '2026-06-12', topic: 'llm-hardware', part: 'part1/../../x' },
+      { date: '2026/06/12', topic: 'llm-hardware', part: 'part1' },
+      { date: '2026-06-12', topic: 'LLM_Hardware!', part: 'part1' },
+    ]) {
+      const res = await generatePost(
+        req('http://localhost/api/comprehension/generate-questions', {
+          ...body,
+          mode: 'open',
+          providerId: 'test',
+          modelId: 'm',
+        }),
+      );
+      expect(res.status).toBe(404);
+      expect(mockedGenerateText).not.toHaveBeenCalled();
+    }
+  });
+
+  it('returns 502 when the model returns a non-array questions field', async () => {
+    mockedGenerateText.mockResolvedValueOnce({ text: '{"questions": "no soy un array"}' });
+    const res = await generatePost(
+      req('http://localhost/api/comprehension/generate-questions', {
+        date: '2026-06-12',
+        topic: 'llm-hardware',
+        part: 'part1',
+        mode: 'open',
+        providerId: 'test',
+        modelId: 'm',
+      }),
+    );
+    expect(res.status).toBe(502);
+  });
+
+  it('returns 502 when an open question is not a non-empty string', async () => {
+    mockedGenerateText.mockResolvedValueOnce({ text: '{"questions": ["Bien", 42, ""]}' });
+    const res = await generatePost(
+      req('http://localhost/api/comprehension/generate-questions', {
+        date: '2026-06-12',
+        topic: 'llm-hardware',
+        part: 'part1',
+        mode: 'open',
+        providerId: 'test',
+        modelId: 'm',
+      }),
+    );
+    expect(res.status).toBe(502);
+  });
+
+  it('returns 502 when the questions array is empty', async () => {
+    mockedGenerateText.mockResolvedValueOnce({ text: '{"questions": []}' });
+    const res = await generatePost(
+      req('http://localhost/api/comprehension/generate-questions', {
+        date: '2026-06-12',
+        topic: 'llm-hardware',
+        part: 'part1',
+        mode: 'open',
+        providerId: 'test',
+        modelId: 'm',
+      }),
+    );
+    expect(res.status).toBe(502);
+  });
+
+  it('returns 502 when an mc item has a non-boolean answer', async () => {
+    mockedGenerateText.mockResolvedValueOnce({
+      text: '{"items": [{"statement": "A", "answer": "verdadero", "explanation": "x"}]}',
+    });
+    const res = await generatePost(
+      req('http://localhost/api/comprehension/generate-questions', {
+        date: '2026-06-12',
+        topic: 'llm-hardware',
+        part: 'part1',
+        mode: 'mc',
+        providerId: 'test',
+        modelId: 'm',
+      }),
+    );
+    expect(res.status).toBe(502);
+  });
+
+  it('returns 502 when an mc item is missing the explanation', async () => {
+    mockedGenerateText.mockResolvedValueOnce({
+      text: '{"items": [{"statement": "A", "answer": true}]}',
+    });
+    const res = await generatePost(
+      req('http://localhost/api/comprehension/generate-questions', {
+        date: '2026-06-12',
+        topic: 'llm-hardware',
+        part: 'part1',
+        mode: 'mc',
+        providerId: 'test',
+        modelId: 'm',
+      }),
+    );
+    expect(res.status).toBe(502);
+  });
+
   it('returns 502 when the model fails', async () => {
     mockedGenerateText.mockRejectedValueOnce(new Error('upstream down'));
     const res = await generatePost(
@@ -194,5 +310,35 @@ describe('POST /api/comprehension/evaluate-answer', () => {
       req('http://localhost/api/comprehension/evaluate-answer', { question: 'x' }),
     );
     expect(res.status).toBe(400);
+  });
+
+  it('returns 502 when correct is not a boolean', async () => {
+    mockedGenerateText.mockResolvedValueOnce({
+      text: '{"correct": "verdadero", "feedback": "x"}',
+    });
+    const res = await evaluatePost(
+      req('http://localhost/api/comprehension/evaluate-answer', {
+        question: '¿Qué pasó?',
+        userAnswer: 'Algo',
+        germanText: 'Ein deutscher Text.',
+        providerId: 'test',
+        modelId: 'm',
+      }),
+    );
+    expect(res.status).toBe(502);
+  });
+
+  it('returns 502 when feedback is missing', async () => {
+    mockedGenerateText.mockResolvedValueOnce({ text: '{"correct": true}' });
+    const res = await evaluatePost(
+      req('http://localhost/api/comprehension/evaluate-answer', {
+        question: '¿Qué pasó?',
+        userAnswer: 'Algo',
+        germanText: 'Ein deutscher Text.',
+        providerId: 'test',
+        modelId: 'm',
+      }),
+    );
+    expect(res.status).toBe(502);
   });
 });

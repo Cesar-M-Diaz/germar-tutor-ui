@@ -32,9 +32,9 @@ export const GET: APIRoute = async ({ params }) => {
       headers: { 'Content-Type': 'application/json' },
     });
   } catch (err) {
-    const message = err instanceof Error ? err.message : 'Unknown error';
+    console.error('[providers] fetch models error:', err);
     return new Response(
-      JSON.stringify({ error: message, fallback: true }),
+      JSON.stringify({ error: 'Failed to fetch models', fallback: true }),
       { status: 502, headers: { 'Content-Type': 'application/json' } },
     );
   }

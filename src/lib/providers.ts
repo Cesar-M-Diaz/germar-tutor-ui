@@ -5,7 +5,12 @@ import type { LanguageModel } from 'ai';
 import { REASONING_EFFORTS } from '../types/provider';
 import type { ProvidersConfigFile, ProviderConfig, AvailableProvider, ModelInfo, ReasoningEffort } from '../types/provider';
 
-const CONFIG_PATH = path.resolve(process.cwd(), 'providers.config.json');
+const CONFIG_PATH = process.env.PROVIDERS_CONFIG_PATH
+  ? path.resolve(process.env.PROVIDERS_CONFIG_PATH)
+  : path.resolve(process.cwd(), 'providers.config.json');
+
+/** Config degradada cuando el archivo falta o está corrupto: sin providers. */
+const EMPTY_CONFIG: ProvidersConfigFile = { providers: [], defaultProvider: '' };
 
 let _config: ProvidersConfigFile | null = null;
 const _modelCache = new Map<string, { data: ModelInfo[]; expires: number }>();
@@ -13,8 +18,13 @@ const CACHE_TTL_MS = 5 * 60 * 1000;
 
 export function loadProvidersConfig(): ProvidersConfigFile {
   if (_config) return _config;
-  const raw = fs.readFileSync(CONFIG_PATH, 'utf-8');
-  _config = JSON.parse(raw) as ProvidersConfigFile;
+  try {
+    const raw = fs.readFileSync(CONFIG_PATH, 'utf-8');
+    _config = JSON.parse(raw) as ProvidersConfigFile;
+  } catch (err) {
+    console.error('[providers] Failed to load providers.config.json:', err);
+    _config = EMPTY_CONFIG;
+  }
   return _config;
 }
 
@@ -74,7 +84,7 @@ export function getModel(providerId: string, modelId: string): LanguageModel {
   }
   const apiKey = process.env[providerConfig.apiKeyEnv];
   if (!apiKey) {
-    throw new Error(`Provider ${providerId} is not configured (missing ${providerConfig.apiKeyEnv})`);
+    throw new Error(`Provider ${providerId} is not configured`);
   }
   const provider = createOpenAICompatible({
     baseURL: providerConfig.baseURL,
@@ -103,6 +113,8 @@ export async function fetchProviderModels(providerId: string): Promise<ModelInfo
   const url = `${providerConfig.baseURL.replace(/\/$/, '')}/models`;
   const response = await fetch(url, {
     headers: { Authorization: `Bearer ${apiKey}` },
+    // Fail-fast: un provider local/inalcanzable no debe colgar la petición.
+    signal: AbortSignal.timeout(5000),
   });
 
   if (!response.ok) {

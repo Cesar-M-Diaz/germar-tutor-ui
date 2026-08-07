@@ -37,6 +37,7 @@ export function PracticeDeck({ initialWords }: Props) {
   const [direction, setDirection] = useState<Direction>('mixed');
   const [revealed, setRevealed] = useState(false);
   const [submitting, setSubmitting] = useState(false);
+  const [error, setError] = useState<string | null>(null);
   // Index into the (filtered + shuffled) working queue. We advance through it
   // rather than mutating the array so the per-card random direction in "mixed"
   // stays stable for a given card across reveal/grade.
@@ -95,15 +96,29 @@ export function PracticeDeck({ initialWords }: Props) {
     async (grade: ReviewGrade) => {
       if (!current || submitting) return;
       setSubmitting(true);
-      await fetch(`/api/vocabulary/${current.id}`, {
-        method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({ grade }),
-      });
-      window.dispatchEvent(new CustomEvent('practice:activity'));
-      setCursor((c) => c + 1);
-      setRevealed(false);
-      setSubmitting(false);
+      setError(null);
+      try {
+        const res = await fetch(`/api/vocabulary/${current.id}`, {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify({ grade }),
+        });
+        if (!res.ok) {
+          setError(
+            res.status === 404
+              ? 'Esta palabra ya no existe en el vocabulario.'
+              : 'No se pudo guardar el repaso. Inténtalo de nuevo.',
+          );
+          return; // no avanzar de tarjeta ni registrar actividad
+        }
+        window.dispatchEvent(new CustomEvent('practice:activity'));
+        setCursor((c) => c + 1);
+        setRevealed(false);
+      } catch {
+        setError('Error de red al guardar el repaso. Inténtalo de nuevo.');
+      } finally {
+        setSubmitting(false);
+      }
     },
     [current, submitting],
   );
@@ -245,18 +260,28 @@ export function PracticeDeck({ initialWords }: Props) {
       </div>
 
       {revealed && (
-        <div className="mt-4 grid grid-cols-2 gap-2 sm:grid-cols-4">
-          {GRADES.map(({ grade, label, className }) => (
-            <button
-              key={grade}
-              data-testid={`grade-${grade}`}
-              disabled={submitting}
-              onClick={() => handleGrade(grade)}
-              className={`rounded-lg ${className} py-2.5 text-sm font-semibold text-white transition disabled:cursor-not-allowed disabled:opacity-50`}
+        <div className="mt-4">
+          {error && (
+            <p
+              role="alert"
+              className="mb-3 rounded-md border border-red-700/60 bg-red-950/40 px-3 py-2 text-sm text-red-400 light:border-red-300 light:bg-red-100 light:text-red-700"
             >
-              {label}
-            </button>
-          ))}
+              {error}
+            </p>
+          )}
+          <div className="grid grid-cols-2 gap-2 sm:grid-cols-4">
+            {GRADES.map(({ grade, label, className }) => (
+              <button
+                key={grade}
+                data-testid={`grade-${grade}`}
+                disabled={submitting}
+                onClick={() => handleGrade(grade)}
+                className={`rounded-lg ${className} py-2.5 text-sm font-semibold text-white transition disabled:cursor-not-allowed disabled:opacity-50`}
+              >
+                {label}
+              </button>
+            ))}
+          </div>
         </div>
       )}
     </div>

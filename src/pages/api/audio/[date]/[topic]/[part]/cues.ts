@@ -1,9 +1,12 @@
 import type { APIRoute } from 'astro';
+import crypto from 'node:crypto';
 import path from 'node:path';
 import { getOutputDir, getAllowedAudioDir } from '../../../../../../lib/config';
 import { loadAudioCues } from '../../../../../../lib/sessions';
 
-export const GET: APIRoute = async ({ params }) => {
+const CACHE_CONTROL = 'public, max-age=300';
+
+export const GET: APIRoute = async ({ request, params }) => {
   const { date, topic, part } = params;
   if (!date || !topic || !part) {
     return new Response(JSON.stringify({ error: 'Missing params' }), {
@@ -30,7 +33,22 @@ export const GET: APIRoute = async ({ params }) => {
     });
   }
 
-  return new Response(JSON.stringify(cues), {
-    headers: { 'Content-Type': 'application/json' },
+  const body = JSON.stringify(cues);
+  const etag = `"${crypto.createHash('sha1').update(body).digest('hex')}"`;
+
+  const headers = new Headers({
+    'Content-Type': 'application/json',
+    'Cache-Control': CACHE_CONTROL,
+    'ETag': etag,
   });
+
+  const ifNoneMatch = request.headers.get('if-none-match');
+  if (ifNoneMatch) {
+    const etags = ifNoneMatch.split(',').map((v) => v.trim());
+    if (etags.includes('*') || etags.includes(etag)) {
+      return new Response(null, { status: 304, headers });
+    }
+  }
+
+  return new Response(body, { headers });
 };

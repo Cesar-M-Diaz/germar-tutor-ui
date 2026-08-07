@@ -5,6 +5,13 @@ import { getOutputDir } from '../../lib/config';
 import { buildReasoningProviderOptions, getModel, getProviderConfig, isReasoningEffort } from '../../lib/providers';
 import { buildSystemPrompt } from '../../lib/chat';
 
+function jsonResponse(body: Record<string, unknown>, status: number): Response {
+  return new Response(JSON.stringify(body), {
+    status,
+    headers: { 'Content-Type': 'application/json' },
+  });
+}
+
 export const POST: APIRoute = async ({ request }) => {
   let body;
   try {
@@ -42,7 +49,16 @@ export const POST: APIRoute = async ({ request }) => {
     });
   }
 
-  const session = loadSession(getOutputDir(), sessionDate, sessionTopic);
+  let session;
+  try {
+    session = loadSession(getOutputDir(), sessionDate, sessionTopic);
+  } catch (err) {
+    console.error('[chat] loadSession error:', err);
+    return jsonResponse({ error: 'Failed to load session content' }, 500);
+  }
+  if (!session) {
+    return jsonResponse({ error: `Session not found: ${sessionDate}/${sessionTopic}` }, 404);
+  }
   const systemPrompt = buildSystemPrompt({
     contentDe: session?.contentDe ?? null,
     contentEs: session?.contentEs ?? null,
@@ -52,12 +68,8 @@ export const POST: APIRoute = async ({ request }) => {
   try {
     model = getModel(providerId, modelId);
   } catch (err) {
-    const message = err instanceof Error ? err.message : 'Unknown error';
-    console.error('[chat] getModel error:', message);
-    return new Response(JSON.stringify({ error: message }), {
-      status: 400,
-      headers: { 'Content-Type': 'application/json' },
-    });
+    console.error('[chat] getModel error:', err);
+    return jsonResponse({ error: 'Model configuration error' }, 400);
   }
 
   try {
@@ -73,17 +85,12 @@ export const POST: APIRoute = async ({ request }) => {
 
     return result.toUIMessageStreamResponse({
       onError: (err) => {
-        const message = err instanceof Error ? err.message : 'Unknown error';
-        console.error('[chat] stream error:', message);
-        return message;
+        console.error('[chat] stream error:', err);
+        return 'Streaming error';
       },
     });
   } catch (err) {
-    const message = err instanceof Error ? err.message : 'Unknown error';
-    console.error('[chat] streamText error:', message);
-    return new Response(JSON.stringify({ error: message }), {
-      status: 500,
-      headers: { 'Content-Type': 'application/json' },
-    });
+    console.error('[chat] streamText error:', err);
+    return jsonResponse({ error: 'Failed to start chat stream' }, 500);
   }
 };

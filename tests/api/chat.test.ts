@@ -25,11 +25,12 @@ vi.mock('../../src/lib/providers', async (importOriginal) => {
 });
 
 import { streamText } from 'ai';
-import { buildSystemPrompt } from '../../src/lib/chat';
-import { getProviderConfig } from '../../src/lib/providers';
+import { buildSystemPrompt, MAX_TEXT_CHARS } from '../../src/lib/chat';
+import { getModel, getProviderConfig } from '../../src/lib/providers';
 import { POST } from '../../src/pages/api/chat';
 
 const mockedStreamText = streamText as unknown as ReturnType<typeof vi.fn>;
+const mockedGetModel = getModel as unknown as ReturnType<typeof vi.fn>;
 const DEFAULT_PROVIDER_CONFIG = { id: 'test', name: 'Test', baseURL: 'http://x', apiKeyEnv: 'X' };
 
 function req(body: Record<string, unknown>) {
@@ -120,6 +121,41 @@ describe('POST /api/chat reasoningEffort', () => {
     expect(body.error).toContain('reasoningEffort');
     expect(mockedStreamText).not.toHaveBeenCalled();
   });
+
+  it('returns 404 when the session does not exist', async () => {
+    const res = await POST(req({ ...baseBody(), sessionDate: '1999-01-01', sessionTopic: 'nope' }));
+
+    expect(res.status).toBe(404);
+    const body = await res.json();
+    expect(body.error).toContain('Session not found');
+    expect(mockedStreamText).not.toHaveBeenCalled();
+  });
+
+  it('returns 400 with a sanitized message when getModel fails', async () => {
+    mockedGetModel.mockImplementationOnce(() => {
+      throw new Error('raw detail: KIMI_API_KEY expired');
+    });
+
+    const res = await POST(req(baseBody()));
+
+    expect(res.status).toBe(400);
+    const body = await res.json();
+    expect(body.error).toBe('Model configuration error');
+    expect(JSON.stringify(body)).not.toContain('KIMI_API_KEY');
+    expect(mockedStreamText).not.toHaveBeenCalled();
+  });
+
+  it('returns 500 with a generic message when streamText throws', async () => {
+    mockedStreamText.mockImplementationOnce(() => {
+      throw new Error('raw provider traceback');
+    });
+
+    const res = await POST(req(baseBody()));
+
+    expect(res.status).toBe(500);
+    const body = await res.json();
+    expect(body.error).toBe('Failed to start chat stream');
+  });
 });
 describe('buildSystemPrompt', () => {
   it('includes German and Spanish text in the prompt', () => {
@@ -158,5 +194,14 @@ describe('buildSystemPrompt', () => {
 
     expect(prompt).toBeTruthy();
     expect(prompt).toContain('no disponible');
+  });
+
+  it('truncates over-long text and marks it', () => {
+    const long = 'x'.repeat(MAX_TEXT_CHARS + 500);
+    const prompt = buildSystemPrompt({ contentDe: long, contentEs: 'El texto corto.' });
+
+    expect(prompt).not.toContain(long);
+    expect(prompt).toContain('[...texto truncado por longitud...]');
+    expect(prompt).toContain('El texto corto.');
   });
 });

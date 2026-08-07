@@ -63,6 +63,8 @@ export function StudyDrawer({
   const [tab, setTab] = useState<'chat' | 'vocab'>('chat');
   const [vocab, setVocab] = useState<VocabWord[]>([]);
   const [saveTarget, setSaveTarget] = useState<{ text: string; mode: string } | null>(null);
+  const [saving, setSaving] = useState(false);
+  const [saveError, setSaveError] = useState<string | null>(null);
   const [input, setInput] = useState('');
 
   const providerRef = useRef(activeProvider);
@@ -77,7 +79,7 @@ export function StudyDrawer({
   useEffect(() => { dateRef.current = sessionDate; }, [sessionDate]);
   useEffect(() => { topicRef.current = sessionTopic; }, [sessionTopic]);
 
-  const { messages, sendMessage, error, status, clearError } = useChat({
+  const { messages, sendMessage, error, status, clearError, stop } = useChat({
     transport: new DefaultChatTransport({
       api: '/api/chat',
       prepareSendMessagesRequest: ({ id, messages: currentMessages, trigger, messageId }) => {
@@ -123,19 +125,29 @@ export function StudyDrawer({
   }, [seed, sendMessage]);
 
   const handleSaveFromChat = async (aiResponse: string) => {
-    if (!saveTarget) return;
-    await fetch('/api/vocabulary', {
-      method: 'POST',
-      headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify({
-        word: saveTarget.text,
-        ai_note: aiResponse,
-        session_date: sessionDate,
-        session_topic: sessionTopic,
-      }),
-    });
-    setSaveTarget(null);
-    loadVocab();
+    if (!saveTarget || saving) return;
+    setSaving(true);
+    setSaveError(null);
+    try {
+      const res = await fetch('/api/vocabulary', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({
+          word: saveTarget.text,
+          ai_note: aiResponse,
+          session_date: sessionDate,
+          session_topic: sessionTopic,
+        }),
+      });
+      if (!res.ok) throw new Error(`HTTP ${res.status}`);
+      setSaveTarget(null);
+      loadVocab();
+    } catch (err) {
+      // Conserva saveTarget para poder reintentar; no se limpia la selección.
+      setSaveError(err instanceof Error ? err.message : 'Error al guardar');
+    } finally {
+      setSaving(false);
+    }
   };
 
   const handleDeleteVocab = async (id: string) => {
@@ -271,10 +283,16 @@ export function StudyDrawer({
             {saveTarget && lastAiText && (
               <button
                 onClick={() => handleSaveFromChat(lastAiText)}
-                className="mb-4 rounded-md bg-emerald-600 px-3 py-1.5 text-sm text-white hover:bg-emerald-700"
+                disabled={saving}
+                className="mb-4 rounded-md bg-emerald-600 px-3 py-1.5 text-sm text-white hover:bg-emerald-700 disabled:cursor-not-allowed disabled:opacity-50"
               >
-                Guardar palabra
+                {saving ? 'Guardando…' : 'Guardar palabra'}
               </button>
+            )}
+            {saveError && (
+              <div className="mb-4 rounded-md border border-red-900/50 bg-red-900/20 px-3 py-2 text-sm text-red-200">
+                No se pudo guardar la palabra: {saveError}
+              </div>
             )}
             {error && (
               <div data-testid="chat-error" className="rounded-md border border-red-900/50 bg-red-900/20 px-3 py-2 text-sm text-red-200">
@@ -302,6 +320,15 @@ export function StudyDrawer({
             >
               Enviar
             </button>
+            {status === 'streaming' && (
+              <button
+                type="button"
+                onClick={stop}
+                className="rounded-lg bg-red-500 px-4 py-2 text-sm text-white hover:bg-red-600"
+              >
+                Detener
+              </button>
+            )}
           </form>
         </>
       )}

@@ -48,6 +48,12 @@ function etagFor(size: number, mtimeMs: number): string {
   return `"${size.toString(16)}-${Math.floor(mtimeMs).toString(16)}"`;
 }
 
+/** Comparación débil de entity-tags (RFC 7232 §2.3.2): ignora el prefijo W/. */
+function weakEtagEqual(a: string, b: string): boolean {
+  const strip = (v: string) => v.trim().replace(/^W\//, '');
+  return strip(a) === strip(b);
+}
+
 function baseHeaders(size: number, mtimeMs: number): Headers {
   const headers = new Headers();
   headers.set('Content-Type', CONTENT_TYPE);
@@ -88,13 +94,25 @@ export const GET: APIRoute = async ({ request, params }) => {
   const ifNoneMatch = request.headers.get('if-none-match');
   if (ifNoneMatch) {
     const etags = ifNoneMatch.split(',').map((v) => v.trim());
-    if (etags.includes(headers.get('ETag')!)) {
+    // RFC 7232 §3.2: `*` casa con cualquier representación actual; la
+    // comparación de entity-tags debe ser débil (W/ ignorado).
+    if (etags.includes('*') || etags.some((v) => weakEtagEqual(v, headers.get('ETag')!))) {
       return new Response(null, { status: 304, headers });
     }
   }
 
+  if (stat.size === 0) {
+    // RFC 7233 §2.1: un Range sobre una representación de longitud 0 se ignora.
+    // Sin este guard, un suffix range (bytes=-N) producía `bytes 0--1/0` y
+    // createReadStream({ start: 0, end: -1 }) lanzaba ERR_OUT_OF_RANGE.
+    headers.set('Content-Length', '0');
+    const stream = Readable.toWeb(fs.createReadStream(filePath)) as ReadableStream;
+    return new Response(stream, { status: 200, headers });
+  }
+
   const rangeHeader = request.headers.get('range');
-  if (rangeHeader) {
+  const ifRange = request.headers.get('if-range');
+  if (rangeHeader && (!ifRange || weakEtagEqual(ifRange, headers.get('ETag')!))) {
     const range = parseRange(rangeHeader, stat.size);
     if (range.kind === 'unsatisfiable') {
       const h = new Headers(headers);

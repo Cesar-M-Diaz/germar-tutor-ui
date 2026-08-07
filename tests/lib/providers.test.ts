@@ -6,6 +6,7 @@ import {
   getProviderConfig,
   getModel,
   buildReasoningProviderOptions,
+  fetchProviderModels,
 } from '../../src/lib/providers';
 
 describe('loadProvidersConfig', () => {
@@ -73,6 +74,38 @@ describe('getProviderConfig', () => {
 
   it('returns null for unknown provider', () => {
     expect(getProviderConfig('nonexistent')).toBeNull();
+  });
+});
+
+describe('getModel error sanitization', () => {
+  const savedEnv = { ...process.env };
+
+  afterEach(() => {
+    process.env = { ...savedEnv };
+  });
+
+  it('throws without leaking the env var name when the key is missing', () => {
+    delete process.env.LMSTUDIO_API_KEY;
+
+    expect(() => getModel('lmstudio', 'local-model')).toThrow(/not configured/);
+    expect(() => getModel('lmstudio', 'local-model')).not.toThrow(/LMSTUDIO_API_KEY/);
+  });
+
+  it('fetchProviderModels sends an AbortSignal timeout so unreachable providers fail fast', async () => {
+    process.env.LMSTUDIO_API_KEY = 'test-key';
+    let capturedSignal: unknown = null;
+    global.fetch = vi.fn(async (_url: unknown, init: unknown) => {
+      capturedSignal = (init as { signal?: unknown }).signal;
+      return new Response(JSON.stringify({ data: [] }), {
+        status: 200,
+        headers: { 'Content-Type': 'application/json' },
+      });
+    }) as unknown as typeof fetch;
+
+    await fetchProviderModels('lmstudio');
+
+    expect(capturedSignal).toBeInstanceOf(AbortSignal);
+    expect((capturedSignal as AbortSignal).aborted).toBe(false);
   });
 });
 

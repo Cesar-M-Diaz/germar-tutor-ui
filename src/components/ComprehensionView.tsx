@@ -75,17 +75,23 @@ export function ComprehensionView({ sessions }: Props) {
   // Texto fuente de la parte actual (leído del sidecar de cues, alimenta los
   // modos de IA: preguntas y V/F).
   const [partText, setPartText] = useState<string>('');
+  // Token de secuencia: descarta respuestas de fetches que ya no corresponden
+  // a la parte/sesión actual (cambio rápido de parte).
+  const cuesTokenRef = useRef(0);
   const loadCues = useCallback(async () => {
+    const token = ++cuesTokenRef.current;
     if (!audioUrl) {
       setPartText('');
       return;
     }
     const res = await fetch(`${audioUrl}/cues`);
+    if (token !== cuesTokenRef.current) return;
     if (!res.ok) {
       setPartText('');
       return;
     }
     const data = await res.json();
+    if (token !== cuesTokenRef.current) return;
     setPartText(typeof data.text === 'string' ? data.text : '');
   }, [audioUrl]);
 
@@ -166,6 +172,7 @@ export function ComprehensionView({ sessions }: Props) {
       <div>
         {mode === 'open' && (
           <OpenMode
+            key={`open|${session?.date ?? ''}|${session?.topic ?? ''}|${currentPartLabel}`}
             date={session?.date ?? ''}
             topic={session?.topic ?? ''}
             part={currentPartLabel}
@@ -176,6 +183,7 @@ export function ComprehensionView({ sessions }: Props) {
         )}
         {mode === 'mc' && (
           <MCMode
+            key={`mc|${session?.date ?? ''}|${session?.topic ?? ''}|${currentPartLabel}`}
             date={session?.date ?? ''}
             topic={session?.topic ?? ''}
             part={currentPartLabel}
@@ -250,6 +258,7 @@ function MiniPlayer({ url }: { url: string }) {
           if (audioRef.current) audioRef.current.currentTime = t;
           setTime(t);
         }}
+        aria-label="Progreso del audio"
         className="min-w-24 flex-1 accent-indigo-500"
       />
       <span className="shrink-0 font-mono text-xs text-zinc-400 tabular-nums light:text-zinc-500">
@@ -258,13 +267,22 @@ function MiniPlayer({ url }: { url: string }) {
       <select
         value={rate}
         onChange={(e) => setRate(Number(e.target.value))}
+        aria-label="Velocidad de reproducción"
         className="shrink-0 rounded-md border border-zinc-700 bg-zinc-900 px-2 py-2 text-xs text-zinc-200 light:border-zinc-300 light:bg-white light:text-zinc-700"
       >
         {SPEEDS.map((s) => (
           <option key={s} value={s}>{s}×</option>
         ))}
       </select>
-      <audio ref={audioRef} src={url} preload="metadata" />
+      <audio
+        ref={audioRef}
+        src={url}
+        preload="metadata"
+        onEnded={() => {
+          setPlaying(false);
+          setTime(0);
+        }}
+      />
     </div>
   );
 }

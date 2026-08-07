@@ -9,23 +9,26 @@ export function insertWord(db: DatabaseType, input: NewVocabulary): Vocabulary {
   const created_at = Date.now();
   const language = input.language ?? 'de';
 
-  db.prepare(`
+  const insert = db.prepare(`
     INSERT INTO vocabulary (id, word, translation, context, ai_note, cloze_sentence, session_date, session_topic, language, created_at)
     VALUES (@id, @word, @translation, @context, @ai_note, @cloze_sentence, @session_date, @session_topic, @language, @created_at)
-  `).run({
-    id,
-    word: input.word,
-    translation: input.translation ?? null,
-    context: input.context ?? null,
-    ai_note: input.ai_note ?? null,
-    cloze_sentence: input.cloze_sentence ?? null,
-    session_date: input.session_date,
-    session_topic: input.session_topic,
-    language,
-    created_at,
-  });
+  `);
 
-  recordActivity(db, { kind: 'word', at: created_at });
+  db.transaction(() => {
+    insert.run({
+      id,
+      word: input.word,
+      translation: input.translation ?? null,
+      context: input.context ?? null,
+      ai_note: input.ai_note ?? null,
+      cloze_sentence: input.cloze_sentence ?? null,
+      session_date: input.session_date,
+      session_topic: input.session_topic,
+      language,
+      created_at,
+    });
+    recordActivity(db, { kind: 'word', at: created_at });
+  })();
 
   return {
     id,
@@ -107,13 +110,16 @@ export function reviewWord(
   };
   const next = applyReview(grade, prev, now);
 
-  db.prepare(
+  const update = db.prepare(
     `UPDATE vocabulary
      SET ease_factor = ?, interval_days = ?, repetitions = ?, due_at = ?, last_reviewed = ?
      WHERE id = ?`,
-  ).run(next.ease_factor, next.interval_days, next.repetitions, next.due_at, next.last_reviewed, id);
+  );
 
-  recordActivity(db, { kind: 'review', at: now });
+  db.transaction(() => {
+    update.run(next.ease_factor, next.interval_days, next.repetitions, next.due_at, next.last_reviewed, id);
+    recordActivity(db, { kind: 'review', at: now });
+  })();
 
   return { ...word, ...next };
 }

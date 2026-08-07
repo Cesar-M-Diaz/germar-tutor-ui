@@ -74,6 +74,8 @@ function computeStreak(rows: DayActivity[], today: string, yesterday: string): n
 /**
  * Estadísticas agregadas para el dashboard: racha actual, si practicó hoy,
  * totales y los últimos 7 días de actividad (la más reciente primero).
+ * La racha se calcula sobre todo el historial de practice_log; la ventana
+ * de 7 días aplica únicamente a `last7Days`.
  */
 export function getStats(db: DatabaseType, now: number = Date.now()): Stats {
   const today = localDay(now);
@@ -95,6 +97,17 @@ export function getStats(db: DatabaseType, now: number = Date.now()): Stats {
     )
     .all(since) as DayActivity[];
 
+  // La racha camina sobre TODO el historial (una fila por día; la tabla es
+  // pequeña), no sobre la ventana de 7 días: si no, una racha real de >7
+  // días se reportaría truncada a 7.
+  const streakRows = db
+    .prepare(
+      `SELECT day, words_added, reviews
+       FROM practice_log
+       ORDER BY day ASC`,
+    )
+    .all() as DayActivity[];
+
   const last7Days = [...rows].reverse(); // más reciente primero
 
   const practicedToday = (() => {
@@ -103,7 +116,7 @@ export function getStats(db: DatabaseType, now: number = Date.now()): Stats {
   })();
 
   return {
-    streak: computeStreak(rows, today, yesterday),
+    streak: computeStreak(streakRows, today, yesterday),
     practicedToday,
     totalWords: countTotalWords(db),
     totalReviews: countTotalReviews(db),

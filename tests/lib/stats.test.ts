@@ -63,6 +63,41 @@ describe('recordActivity + getStats', () => {
     recordActivity(db, { kind: 'review', at: now - 2 * 24 * 60 * 60 * 1000 });
     expect(getStats(db, now).streak).toBe(3);
   });
+
+  /** Días locales consecutivos hacia atrás desde hoy (calendar stepping, DST-safe). */
+  function daysBack(now: Date, count: number): string[] {
+    const days: string[] = [];
+    const d = new Date(now.getFullYear(), now.getMonth(), now.getDate());
+    for (let i = 0; i < count; i++) {
+      days.push(localDay(d.getTime()));
+      d.setDate(d.getDate() - 1);
+    }
+    return days;
+  }
+
+  /** Registra actividad en días locales concretos (a medianoche local). */
+  function recordDays(days: string[]): void {
+    for (const day of days) {
+      recordActivity(db, { kind: 'review', at: new Date(day + 'T00:00:00').getTime() });
+    }
+  }
+
+  it('reports a streak longer than the 7-day window (10 consecutive days)', () => {
+    recordDays(daysBack(new Date(), 10));
+    expect(getStats(db, Date.now()).streak).toBe(10);
+  });
+
+  it('keeps a long streak from yesterday when today is empty (9 of 10 days)', () => {
+    const days = daysBack(new Date(), 10);
+    recordDays(days.slice(1)); // excluye hoy: 9 días consecutivos terminando ayer
+    expect(getStats(db, Date.now()).streak).toBe(9);
+  });
+
+  it('stops a long history streak at the first gap', () => {
+    const days = daysBack(new Date(), 10);
+    recordDays([days[1], days[9]]); // ayer y hace 9 días, hueco en medio
+    expect(getStats(db, Date.now()).streak).toBe(1);
+  });
 });
 
 describe('vocabulary integration logs activity', () => {

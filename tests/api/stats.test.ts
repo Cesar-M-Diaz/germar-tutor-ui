@@ -4,7 +4,8 @@ import path from 'node:path';
 import os from 'node:os';
 import { GET } from '../../src/pages/api/stats';
 import { POST as vocabPost } from '../../src/pages/api/vocabulary/index';
-import { resetDb } from '../../src/lib/database';
+import { getDb, resetDb } from '../../src/lib/database';
+import { recordActivity } from '../../src/lib/stats';
 
 let tempDir: string;
 
@@ -46,5 +47,18 @@ describe('GET /api/stats', () => {
     expect(body.practicedToday).toBe(true);
     expect(body.streak).toBe(1);
     expect(body.last7Days[0].words_added).toBe(1);
+  });
+
+  it('reports a streak longer than 7 days seeded through practice_log', async () => {
+    const db = getDb();
+    const d = new Date();
+    for (let i = 0; i < 10; i++) {
+      recordActivity(db, { kind: 'review', at: new Date(d.getFullYear(), d.getMonth(), d.getDate() - i).getTime() });
+    }
+
+    const response = await GET({ url: new URL('http://localhost/api/stats') } as any);
+    expect(response.status).toBe(200);
+    const body = await response.json();
+    expect(body.streak).toBe(10);
   });
 });

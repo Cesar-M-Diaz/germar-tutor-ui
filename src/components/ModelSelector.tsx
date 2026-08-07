@@ -26,6 +26,48 @@ export function ModelSelector({ activeProvider, activeModel, onSelect }: Props) 
   const [manualModelId, setManualModelId] = useState('');
   const ref = useRef<HTMLDivElement>(null);
   const hasAdjustedRef = useRef(false);
+  const loadedRef = useRef<Set<string>>(new Set());
+
+  /** Carga los modelos de los providers dados (una sola vez por provider). */
+  const fetchModels = (ids: string[]) => {
+    const missing = ids.filter((id) => !loadedRef.current.has(id));
+    if (missing.length === 0) return;
+    setLoading(true);
+    Promise.all(
+      missing.map((id) =>
+        fetch(`/api/providers/${id}/models`)
+          .then((r) => r.json())
+          .then((data) => {
+            loadedRef.current.add(id);
+            return [id, data.models ?? []] as [string, ModelInfo[]];
+          })
+          .catch(() => {
+            loadedRef.current.add(id);
+            return [id, []] as [string, ModelInfo[]];
+          }),
+      ),
+    ).then((results) => {
+      setModels((prev) => {
+        const next = { ...prev };
+        for (const [id, list] of results) {
+          next[id] = list;
+        }
+        return next;
+      });
+      setLoading(false);
+    });
+  };
+
+  // Eager: solo el proveedor activo (valida el modelo persistido sin disparar
+  // requests a providers inalcanzables desde este entorno, p. ej. LM Studio).
+  useEffect(() => {
+    if (activeProvider) fetchModels([activeProvider]);
+  }, [activeProvider]);
+
+  // Lazy: el resto de providers se cargan al abrir el dropdown.
+  useEffect(() => {
+    if (open) fetchModels(providers.map((p) => p.id));
+  }, [open, providers]);
 
   useEffect(() => {
     fetch('/api/providers')
@@ -52,30 +94,7 @@ export function ModelSelector({ activeProvider, activeModel, onSelect }: Props) 
     }
   }, [loading, models, activeProvider, activeModel, providers, onSelect]);
 
-  useEffect(() => {
-    const providerIds = providers.map((p) => p.id);
-    const unloaded = providerIds.filter((id) => !(id in models));
-    if (unloaded.length === 0) return;
 
-    setLoading(true);
-    Promise.all(
-      unloaded.map((id) =>
-        fetch(`/api/providers/${id}/models`)
-          .then((r) => r.json())
-          .then((data) => [id, data.models ?? []] as [string, ModelInfo[]])
-          .catch(() => [id, []] as [string, ModelInfo[]]),
-      ),
-    ).then((results) => {
-      setModels((prev) => {
-        const next = { ...prev };
-        for (const [id, list] of results) {
-          next[id] = list;
-        }
-        return next;
-      });
-      setLoading(false);
-    });
-  }, [providers]);
 
   useEffect(() => {
     const handleClickOutside = (e: MouseEvent) => {

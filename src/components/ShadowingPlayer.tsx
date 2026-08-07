@@ -4,11 +4,14 @@ import type { Cue } from '../types/session';
 interface Props {
   /** URLs de audio: /api/audio/<date>/<topic>/partN */
   urls: string[];
-  /** Cuando cambia, el reproductor se reinicia al principio. */
+  /** Reporta la altura del reproductor al layout (vía ResizeObserver). */
   onHeightChange?: (height: number) => void;
 }
 
 const SPEEDS = [0.5, 0.75, 1];
+
+/** Longitud mínima de un AB-loop para que sea válido (a < b). */
+const MIN_LOOP = 0.05;
 
 interface PartCues {
   cues: Cue[];
@@ -103,8 +106,10 @@ export function ShadowingPlayer({ urls, onHeightChange }: Props) {
       const t = audio.currentTime;
       setCurrentTime(t);
 
-      // AB-loop: al llegar a B, volver a A.
-      if (loopRef.current && t >= loopRef.current.b) {
+      // AB-loop: al llegar a B, volver a A. Se exige a < b como red de
+      // seguridad: un loop invertido (a >= b) saltaría a A en cada timeupdate
+      // y congelaría el audio en un bucle infinito.
+      if (loopRef.current && loopRef.current.a < loopRef.current.b && t >= loopRef.current.b) {
         audio.currentTime = loopRef.current.a;
         return;
       }
@@ -188,11 +193,24 @@ export function ShadowingPlayer({ urls, onHeightChange }: Props) {
   }, [activeCueIndex]);
 
   const handleSetLoopStart = useCallback(() => {
-    setLoop((prev) => ({ a: currentTime, b: prev ? prev.b : Math.min(currentTime + 5, duration || currentTime + 5) }));
+    setLoop((prev) => {
+      const a = currentTime;
+      const b = prev ? prev.b : Math.min(a + 5, duration || a + 5);
+      // Si A se fija en o después de B (a >= b), el loop quedaría invertido y
+      // el audio saltaría a A en cada timeupdate (congelado). Se empuja B a un
+      // mínimo por detrás de A para mantener a < b.
+      return { a, b: Math.max(b, a + MIN_LOOP) };
+    });
   }, [currentTime, duration]);
 
   const handleSetLoopEnd = useCallback(() => {
-    setLoop((prev) => ({ a: prev ? prev.a : 0, b: currentTime }));
+    setLoop((prev) => {
+      const a = prev ? prev.a : 0;
+      const b = currentTime;
+      // Si B se fija en o antes de A (b <= a), se arrastra A a un mínimo por
+      // delante de B para mantener a < b (loop válido, sin salto congelado).
+      return { a: b > a ? a : Math.max(0, b - MIN_LOOP), b };
+    });
   }, [currentTime]);
 
   const handleClearLoop = useCallback(() => setLoop(null), []);
@@ -211,6 +229,10 @@ export function ShadowingPlayer({ urls, onHeightChange }: Props) {
     const s = Math.floor(t % 60);
     return `${m}:${s.toString().padStart(2, '0')}`;
   };
+
+  // Sin partes de audio no hay nada que reproducir ni transcribir (evita
+  // "Parte 1 de 0" y el fetch de 'undefined/cues'). Tras todos los hooks.
+  if (urls.length === 0) return null;
 
   const cues = cuesByPart[currentIndex]?.cues ?? [];
   const transcription = cuesByPart[currentIndex]?.text ?? null;
@@ -268,6 +290,7 @@ export function ShadowingPlayer({ urls, onHeightChange }: Props) {
           <button
             onClick={() => setCurrentIndex((i) => Math.max(0, i - 1))}
             disabled={currentIndex === 0}
+            aria-label="Parte anterior"
             className="rounded-md bg-zinc-800 px-3 py-2 text-sm text-zinc-200 disabled:opacity-40 light:bg-zinc-100 light:text-zinc-700"
           >
             ◀
@@ -281,6 +304,7 @@ export function ShadowingPlayer({ urls, onHeightChange }: Props) {
           <button
             onClick={() => setCurrentIndex((i) => Math.min(urls.length - 1, i + 1))}
             disabled={currentIndex === urls.length - 1}
+            aria-label="Parte siguiente"
             className="rounded-md bg-zinc-800 px-3 py-2 text-sm text-zinc-200 disabled:opacity-40 light:bg-zinc-100 light:text-zinc-700"
           >
             ▶

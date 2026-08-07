@@ -74,3 +74,43 @@ describe('applyReview — grades', () => {
     }
   });
 });
+
+describe('applyReview — monotonicity (no interval regressions)', () => {
+  it('"good" never regresses below the current interval (62→49 hard-chain case)', () => {
+    // A card that grew to 62 days through hard chains: the old code recomputed
+    // the ladder from the fixed base and could drop to ~49 days on a "good".
+    const big: SrsState = { ease_factor: 1.6, interval_days: 62, repetitions: 4, due_at: NOW, last_reviewed: NOW };
+    const result = applyReview('good', big, NOW);
+    expect(result.interval_days).toBeGreaterThanOrEqual(62);
+    expect(result.due_at).toBe(NOW + result.interval_days * DAY_MS);
+  });
+
+  it('"easy" never regresses either', () => {
+    const big: SrsState = { ease_factor: 2.0, interval_days: 30, repetitions: 5, due_at: NOW, last_reviewed: NOW };
+    const result = applyReview('easy', big, NOW);
+    expect(result.interval_days).toBeGreaterThanOrEqual(30);
+    expect(result.interval_days).toBeGreaterThanOrEqual(
+      Math.round((big.interval_days || 1) * 1.3),
+    );
+  });
+
+  it('intervals stay non-decreasing across a hard-heavy sequence', () => {
+    let state: SrsState = FRESH_STATE;
+    const intervals: number[] = [];
+    for (const grade of ['hard', 'hard', 'hard', 'good', 'good'] as const) {
+      state = applyReview(grade, state, NOW);
+      intervals.push(state.interval_days);
+    }
+    for (let i = 1; i < intervals.length; i++) {
+      expect(intervals[i]).toBeGreaterThanOrEqual(intervals[i - 1]);
+    }
+  });
+});
+
+describe('applyReview — easy on a fresh card', () => {
+  it('"easy" on a fresh card schedules 1 day (no prior interval to multiply)', () => {
+    const result = applyReview('easy', FRESH_STATE, NOW);
+    expect(result.interval_days).toBe(1);
+    expect(result.due_at).toBe(NOW + DAY_MS);
+  });
+});

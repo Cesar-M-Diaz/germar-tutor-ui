@@ -33,10 +33,9 @@ export function clearReaderSelection(): void {
 export const BilingualReader = memo(function BilingualReader({ htmlEs, htmlDe, germanOnly, onSelect }: Props) {
   const [mode, setMode] = useState<Mode>('bilingual');
 
-  // Modo shadowing: fuerza vista solo-alemán para focalizar la escucha.
-  useEffect(() => {
-    if (germanOnly) setMode('de');
-  }, [germanOnly]);
+  // El modo del usuario NO se sobrescribe mientras germanOnly (shadowing) está
+  // activo: effectiveMode fuerza 'de' en la vista y, al desactivar el shadowing,
+  // vuelve automáticamente al modo previo (bilingual/de/es) sin side-effects.
   const effectiveMode = germanOnly ? 'de' : mode;
   const deRef = useRef<HTMLDivElement>(null);
   const esRef = useRef<HTMLDivElement>(null);

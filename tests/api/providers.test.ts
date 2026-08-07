@@ -1,4 +1,7 @@
 import { describe, it, expect, afterEach, vi } from 'vitest';
+import fs from 'node:fs';
+import os from 'node:os';
+import path from 'node:path';
 
 const savedEnv = { ...process.env };
 
@@ -90,5 +93,41 @@ describe('GET /api/providers/:providerId/models', () => {
     } as any);
 
     expect(response.status).toBe(502);
+  });
+});
+
+describe('provider config degradation', () => {
+  it('returns an empty providers list when the config file is missing', async () => {
+    const tmp = fs.mkdtempSync(path.join(os.tmpdir(), 'providers-cfg-'));
+    process.env.PROVIDERS_CONFIG_PATH = path.join(tmp, 'missing.json');
+    try {
+      const { GET } = await import('../../src/pages/api/providers/index');
+      const response = await GET({ request: new Request('http://localhost/api/providers') } as any);
+
+      expect(response.status).toBe(200);
+      const body = await response.json();
+      expect(body.providers).toEqual([]);
+    } finally {
+      delete process.env.PROVIDERS_CONFIG_PATH;
+      fs.rmSync(tmp, { recursive: true, force: true });
+    }
+  });
+
+  it('returns an empty providers list when the config file is corrupt', async () => {
+    const tmp = fs.mkdtempSync(path.join(os.tmpdir(), 'providers-cfg-'));
+    const cfgPath = path.join(tmp, 'providers.config.json');
+    fs.writeFileSync(cfgPath, '{ not valid json');
+    process.env.PROVIDERS_CONFIG_PATH = cfgPath;
+    try {
+      const { GET } = await import('../../src/pages/api/providers/index');
+      const response = await GET({ request: new Request('http://localhost/api/providers') } as any);
+
+      expect(response.status).toBe(200);
+      const body = await response.json();
+      expect(body.providers).toEqual([]);
+    } finally {
+      delete process.env.PROVIDERS_CONFIG_PATH;
+      fs.rmSync(tmp, { recursive: true, force: true });
+    }
   });
 });

@@ -1,6 +1,7 @@
-import { describe, it, expect, beforeEach, afterEach } from 'vitest';
+import { describe, it, expect, beforeEach, afterEach, vi } from 'vitest';
 import { openDatabase } from '../../src/lib/database';
 import type { Database as DatabaseType } from 'better-sqlite3';
+import * as stats from '../../src/lib/stats';
 import { insertWord, getWordsBySession, getAllWords, deleteWord, getWordById, getDueWords, reviewWord, isLearned, LEARNED_INTERVAL_DAYS } from '../../src/lib/vocabulary';
 
 describe('vocabulary CRUD', () => {
@@ -200,6 +201,47 @@ describe('vocabulary CRUD', () => {
       }
       reviewWord(db, w.id, 'good', now);
       expect(isLearned(getWordById(db, w.id)!)).toBe(true);
+    });
+  });
+
+  describe('transactions (word write + activity log)', () => {
+    it('insertWord rolls back both writes when recordActivity fails', () => {
+      const spy = vi.spyOn(stats, 'recordActivity').mockImplementation(() => {
+        throw new Error('boom');
+      });
+      try {
+        expect(() =>
+          insertWord(db, { word: 'Haus', session_date: '2026-06-12', session_topic: 'llm-hardware' }),
+        ).toThrow('boom');
+      } finally {
+        spy.mockRestore();
+      }
+      expect(getAllWords(db)).toHaveLength(0);
+    });
+
+    it('reviewWord rolls back the SRS update when recordActivity fails', () => {
+      const word = insertWord(db, { word: 'Haus', session_date: '2026-06-12', session_topic: 'llm-hardware' });
+      const spy = vi.spyOn(stats, 'recordActivity').mockImplementation(() => {
+        throw new Error('boom');
+      });
+      try {
+        expect(() => reviewWord(db, word.id, 'good', 1000)).toThrow('boom');
+      } finally {
+        spy.mockRestore();
+      }
+      const row = getWordById(db, word.id)!;
+      expect(row.repetitions).toBe(0);
+      expect(row.interval_days).toBe(0);
+      expect(row.due_at).toBeNull();
+    });
+
+    it('records activity exactly once per successful review', () => {
+      const word = insertWord(db, { word: 'Haus', session_date: '2026-06-12', session_topic: 'llm-hardware' });
+      const spy = vi.spyOn(stats, 'recordActivity');
+      reviewWord(db, word.id, 'good', 5000);
+      expect(spy).toHaveBeenCalledTimes(1);
+      expect(spy).toHaveBeenCalledWith(db, { kind: 'review', at: 5000 });
+      spy.mockRestore();
     });
   });
 });

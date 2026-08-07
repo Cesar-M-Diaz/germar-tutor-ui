@@ -5,6 +5,13 @@ import type { LastSessionJson, Session, AudioCues } from '../types/session';
 const SESSION_REGEX = /^(\d{4}-\d{2}-\d{2})-(.+?)(?:-(es|de|research|part\d+))?(?:\.ogg|\.md)$/;
 const LEGACY_AUDIO_REGEX = /-a\d+\.ogg$/;
 
+// Formatos estrictos para los componentes del nombre de sidecar (defensa en profundidad
+// contra path traversal: el nombre se construye por concatenación, así que cualquier
+// '/', '..' o carácter fuera de rango se rechaza ANTES de tocar el filesystem).
+const SAFE_DATE_REGEX = /^\d{4}-\d{2}-\d{2}$/;
+const SAFE_TOPIC_REGEX = /^[a-z0-9-]{1,80}$/;
+const SAFE_PART_REGEX = /^part\d{1,3}$/;
+
 interface FileGroup {
   date: string;
   topic: string;
@@ -180,8 +187,26 @@ export function loadAudioCues(
   topic: string,
   part: string,
 ): AudioCues | null {
-  // `part` llega como "part1", "part2"...; el sidecar sigue el mismo prefijo.
+  // Defensa en profundidad: valida formato y contención ANTES de tocar el FS.
+  // Devuelve null (mismo contrato que "sidecar inexistente") ante cualquier intento
+  // de escape del directorio del feed.
+  if (
+    typeof date !== 'string' ||
+    typeof topic !== 'string' ||
+    typeof part !== 'string' ||
+    !SAFE_DATE_REGEX.test(date) ||
+    !SAFE_TOPIC_REGEX.test(topic) ||
+    !SAFE_PART_REGEX.test(part)
+  ) {
+    return null;
+  }
+
   const sidecar = path.join(outputDir, `${date}-${topic}-${part}.cues.json`);
+  const resolved = path.resolve(sidecar);
+  const root = path.resolve(outputDir);
+  if (resolved !== root && !resolved.startsWith(root + path.sep)) {
+    return null;
+  }
   if (!fs.existsSync(sidecar)) return null;
   try {
     const data = JSON.parse(fs.readFileSync(sidecar, 'utf-8')) as AudioCues;

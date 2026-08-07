@@ -55,7 +55,12 @@ export function SessionProvider({ children }: { children: ReactNode }) {
   }, []);
 
   const toggleDrawer = useCallback(() => {
-    setDrawerOpen((prev) => !prev);
+    setDrawerOpen((prev) => {
+      // Al cerrar (prev === true) limpia el seed para que reabrir el drawer
+      // no reenvíe el mismo prompt de traducción/gramática.
+      if (prev) setSeed(null);
+      return !prev;
+    });
   }, []);
 
   const closeDrawer = useCallback(() => {

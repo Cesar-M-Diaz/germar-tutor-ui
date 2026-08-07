@@ -3,9 +3,20 @@ interface SessionContext {
   contentEs: string | null;
 }
 
+/** Límite por columna de texto embebido en el prompt del tutor. */
+export const MAX_TEXT_CHARS = 6000;
+const TRUNCATION_MARKER = '\n[...texto truncado por longitud...]';
+
+/** Acota un texto al límite por columna; null/undefined → placeholder. */
+export function truncateText(text: string | null | undefined): string {
+  if (text == null) return '(texto no disponible)';
+  if (text.length <= MAX_TEXT_CHARS) return text;
+  return `${text.slice(0, MAX_TEXT_CHARS)}${TRUNCATION_MARKER}`;
+}
+
 export function buildSystemPrompt(context: SessionContext): string {
-  const germanText = context.contentDe ?? '(texto no disponible)';
-  const spanishText = context.contentEs ?? '(texto no disponible)';
+  const germanText = truncateText(context.contentDe);
+  const spanishText = truncateText(context.contentEs);
 
   return `Eres un tutor de alemán para hispanohablantes. El usuario está leyendo el siguiente texto:
 

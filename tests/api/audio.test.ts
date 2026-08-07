@@ -5,6 +5,8 @@ import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 
 const FIXTURE_DIR = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '../fixtures/output');
+/** Feed aislado (no escaneado por scanSessions) para el caso de archivo vacío. */
+const EMPTY_DIR = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '../fixtures/empty-output');
 const AUDIO_FILE = path.join(FIXTURE_DIR, '2026-06-12-llm-hardware-part1.ogg');
 const AUDIO_SIZE = fs.statSync(AUDIO_FILE).size;
 const ETAG = `"${AUDIO_SIZE.toString(16)}-${Math.floor(fs.statSync(AUDIO_FILE).mtimeMs).toString(16)}"`;
@@ -40,6 +42,39 @@ describe('GET /api/audio/[date]/[topic]/[part]', () => {
     expect(await response.text()).toBe('');
   });
 
+  it('returns 304 for If-None-Match: *', async () => {
+    const response = await getAudio({ 'If-None-Match': '*' });
+    expect(response.status).toBe(304);
+    expect(await response.text()).toBe('');
+  });
+
+  it('returns 304 for a weak If-None-Match ETag (RFC 7232 weak comparison)', async () => {
+    const response = await getAudio({ 'If-None-Match': `W/${ETAG}` });
+    expect(response.status).toBe(304);
+  });
+
+  it('applies the Range when If-Range matches the current ETag', async () => {
+    const response = await getAudio({ 'If-Range': ETAG, Range: 'bytes=0-9' });
+    expect(response.status).toBe(206);
+    expect(response.headers.get('Content-Range')).toBe(`bytes 0-9/${AUDIO_SIZE}`);
+    expect(Number(response.headers.get('Content-Length'))).toBe(10);
+  });
+
+  it('applies the Range when If-Range matches weakly (W/ prefix)', async () => {
+    const response = await getAudio({ 'If-Range': `W/${ETAG}`, Range: 'bytes=0-9' });
+    expect(response.status).toBe(206);
+    expect(response.headers.get('Content-Range')).toBe(`bytes 0-9/${AUDIO_SIZE}`);
+  });
+
+  it('ignores the Range and serves the full file when If-Range does not match (RFC 7233 §3.2)', async () => {
+    const response = await getAudio({ 'If-Range': '"old-etag-0"', Range: 'bytes=0-9' });
+    expect(response.status).toBe(200);
+    expect(response.headers.get('Content-Range')).toBeNull();
+    expect(Number(response.headers.get('Content-Length'))).toBe(AUDIO_SIZE);
+    const body = new Uint8Array(await response.arrayBuffer());
+    expect(body.length).toBe(AUDIO_SIZE);
+  });
+
   it('returns 206 with the requested byte range', async () => {
     const response = await getAudio({ Range: 'bytes=0-9' });
     expect(response.status).toBe(206);
@@ -68,6 +103,26 @@ describe('GET /api/audio/[date]/[topic]/[part]', () => {
     const response = await getAudio({ Range: `bytes=${AUDIO_SIZE}-` });
     expect(response.status).toBe(416);
     expect(response.headers.get('Content-Range')).toBe(`bytes */${AUDIO_SIZE}`);
+  });
+
+  it('serves a full 200 (no crash, no malformed Content-Range) for a Range on an empty file', async () => {
+    process.env.FEED_OUTPUT_DIR = EMPTY_DIR;
+    try {
+      for (const range of ['bytes=-5', 'bytes=0-', 'bytes=0-0']) {
+        const response = await GET({
+          request: new Request('http://localhost/api/audio/2026-06-12/llm-hardware/empty', {
+            headers: { Range: range },
+          }),
+          params: { date: '2026-06-12', topic: 'llm-hardware', part: 'empty' },
+        } as any);
+        expect(response.status, range).toBe(200);
+        expect(response.headers.get('Content-Range'), range).toBeNull();
+        expect(Number(response.headers.get('Content-Length')), range).toBe(0);
+        expect(new Uint8Array(await response.arrayBuffer()).length, range).toBe(0);
+      }
+    } finally {
+      delete process.env.FEED_OUTPUT_DIR;
+    }
   });
 
   it('serves the full file for a malformed or multi-range header', async () => {

@@ -30,19 +30,15 @@ const EASE_DELTA: Record<ReviewGrade, number> = {
   easy: 0.15,
 };
 
-/** Next interval (days) after the n-th successful repetition. */
+/**
+ * Interval (days) after the n-th successful repetition on the "pure good"
+ * ladder from a fresh card: 1 → 6 → 15 → 38 at ease 2.5. Later repetitions
+ * grow multiplicatively by the current ease factor.
+ */
 function nextIntervalDays(repetitions: number, ease: number): number {
   if (repetitions <= 1) return 1;
   if (repetitions === 2) return 6;
-  // SM-2 grows by the ease factor each subsequent step.
-  return Math.round(repeatInterval(repetitions - 1, ease) * ease);
-}
-
-// Avoid floating drift: compute the (reps-1) interval by iteration.
-function repeatInterval(reps: number, ease: number): number {
-  if (reps <= 1) return 1;
-  if (reps === 2) return 6;
-  return Math.round(repeatInterval(reps - 1, ease) * ease);
+  return Math.round(nextIntervalDays(repetitions - 1, ease) * ease);
 }
 
 /**
@@ -50,8 +46,14 @@ function repeatInterval(reps: number, ease: number): number {
  *
  * - `again`: the card is forgotten — repetitions reset to 0 and it becomes
  *   due again in ~10 minutes (same session).
- * - `hard`/`good`/`easy`: the card advances. `good` is the "expected" path;
- *   `hard` keeps the current interval (×1.2), `easy` jumps further (×1.3).
+ * - `hard`: grows the current interval by ×1.2 (never below 1 day).
+ * - `good`: the "expected" path — the next ladder step, but never less than
+ *   the current interval, so a card that grew through `hard` chains never
+ *   regresses (this was a bug: 62 days could drop back to ~49 on a `good`).
+ * - `easy`: like `good` plus an extra ×1.3 jump, also never regressing.
+ *
+ * On a fresh card (interval 0) `good` and `easy` both schedule 1 day: with no
+ * prior interval to multiply, `easy` cannot jump ahead of `good` yet.
  *
  * `now` is epoch ms; the returned `due_at` is `now + interval_days * DAY_MS`
  * for successful grades, or `now + 10 min` for `again`.
@@ -71,15 +73,17 @@ export function applyReview(grade: ReviewGrade, prev: SrsState, now: number): Sr
   }
 
   const repetitions = prev.repetitions + 1;
+  const ladder = nextIntervalDays(repetitions, easeFactor);
+  // A card never scheduled yet (interval 0) has no interval to respect.
+  const prevInterval = prev.interval_days || 1;
 
   let intervalDays: number;
   if (grade === 'hard') {
-    // Don't grow the interval much — keep it close to the previous one.
-    intervalDays = Math.max(1, Math.round((prev.interval_days || 1) * 1.2));
+    intervalDays = Math.max(1, Math.round(prevInterval * 1.2));
   } else if (grade === 'easy') {
-    intervalDays = Math.max(nextIntervalDays(repetitions, easeFactor), Math.round((prev.interval_days || 1) * 1.3));
+    intervalDays = Math.max(ladder, Math.round(prevInterval * 1.3), prevInterval);
   } else {
-    intervalDays = nextIntervalDays(repetitions, easeFactor);
+    intervalDays = Math.max(ladder, prevInterval);
   }
 
   return {
