@@ -54,6 +54,22 @@ describe('scanSessions', () => {
     const jun9 = sessions.filter((s) => s.date === '2026-06-09');
     expect(jun9).toHaveLength(2);
   });
+
+  it('orders audio parts numerically (part10 after part2, not lexicographic)', () => {
+    const tmp = fs.mkdtempSync(path.join(os.tmpdir(), 'feed-parts-'));
+    try {
+      for (let i = 1; i <= 12; i++) {
+        fs.writeFileSync(path.join(tmp, `2026-01-01-parts-part${i}.ogg`), '');
+      }
+      const sessions = scanSessions(tmp);
+      const session = sessions.find((s) => s.topic === 'parts');
+      expect(session).toBeDefined();
+      const parts = session!.audioFiles.map((f) => Number(f.match(/part(\d+)/)?.[1]));
+      expect(parts).toEqual(Array.from({ length: 12 }, (_, i) => i + 1));
+    } finally {
+      fs.rmSync(tmp, { recursive: true, force: true });
+    }
+  });
 });
 
 describe('scanSessions cache', () => {

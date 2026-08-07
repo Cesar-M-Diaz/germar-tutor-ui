@@ -103,7 +103,12 @@ function buildSessions(outputDir: string, files: string[]): Session[] {
   const sessions: Session[] = [];
 
   for (const group of groups.values()) {
-    group.audio.sort();
+    // Orden numérico de partes: `part10` debe ir después de `part2`
+    // (el string sort pondría part1, part10, part2).
+    group.audio.sort((a, b) => {
+      const partNum = (f: string) => Number((f.match(/-part(\d+)\.ogg$/) ?? [])[1] ?? 0);
+      return partNum(a) - partNum(b);
+    });
     sessions.push(buildSession(group, lastSession, outputDir));
   }
 
