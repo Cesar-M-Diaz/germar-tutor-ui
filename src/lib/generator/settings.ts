@@ -2,9 +2,13 @@ import type { Database as DatabaseType } from 'better-sqlite3';
 import {
   DEFAULT_GENERATION_SETTINGS,
   GEMINI_TTS_VOICES,
+  RESEARCH_PROVIDERS,
   TTS_MODELS,
+  TTS_PROVIDERS,
   type GenerationSettings,
+  type ResearchProvider,
   type TtsModel,
+  type TtsProvider,
 } from '../../types/generation';
 import { getProviderConfig } from '../providers';
 import { isRecord } from '../api';
@@ -90,6 +94,22 @@ function parseLevel(value: unknown): GenerationSettings['level'] {
   return value as GenerationSettings['level'];
 }
 
+/** Distingue mayúsculas: el valor debe coincidir exactamente con uno de RESEARCH_PROVIDERS. */
+function parseResearchProvider(value: unknown): ResearchProvider {
+  if (!RESEARCH_PROVIDERS.includes(value as ResearchProvider)) {
+    throw new SettingsValidationError('researchProvider', `researchProvider must be one of ${RESEARCH_PROVIDERS.join(', ')}`);
+  }
+  return value as ResearchProvider;
+}
+
+/** Distingue mayúsculas: el valor debe coincidir exactamente con uno de TTS_PROVIDERS. */
+function parseTtsProvider(value: unknown): TtsProvider {
+  if (!TTS_PROVIDERS.includes(value as TtsProvider)) {
+    throw new SettingsValidationError('ttsProvider', `ttsProvider must be one of ${TTS_PROVIDERS.join(', ')}`);
+  }
+  return value as TtsProvider;
+}
+
 /** Distingue mayúsculas: el valor debe coincidir exactamente con uno de TTS_MODELS. */
 function parseTtsModel(value: unknown): TtsModel {
   if (!TTS_MODELS.includes(value as TtsModel)) {
@@ -115,6 +135,8 @@ const PARSERS: Parsers = {
   runAt: parseRunAt,
   timezone: parseTimezone,
   level: parseLevel,
+  researchProvider: parseResearchProvider,
+  ttsProvider: parseTtsProvider,
   ttsModel: parseTtsModel,
   ttsVoice: parseTtsVoice,
 };

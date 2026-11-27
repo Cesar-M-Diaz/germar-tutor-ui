@@ -5,7 +5,13 @@ import type { APIRoute } from 'astro';
 import { isRecord, jsonError, methodNotAllowed } from '../../../lib/api';
 import { getDataDir } from '../../../lib/config';
 import { MissingApiKeyError, TtsError, synthesizePreview } from '../../../lib/generator/tts';
-import { GEMINI_TTS_VOICES, TTS_MODELS, type TtsModel } from '../../../types/generation';
+import {
+  GEMINI_TTS_VOICES,
+  TTS_MODELS,
+  TTS_PROVIDERS,
+  type TtsModel,
+  type TtsProvider,
+} from '../../../types/generation';
 
 /** Frase fija: la vista previa cuesta lo mismo siempre y se cachea en disco. */
 const PREVIEW_TEXT = 'Hallo! So klingt diese Stimme. Viel Spaß beim Deutschlernen.';
@@ -31,6 +37,15 @@ async function readJsonObject(request: Request): Promise<JsonBody> {
   return { ok: true, body };
 }
 
+function isTtsProvider(value: unknown): value is TtsProvider {
+  return typeof value === 'string' && (TTS_PROVIDERS as readonly string[]).includes(value);
+}
+
+function parseProvider(value: unknown): TtsProvider | null {
+  if (value === null || value === undefined || value === '') return 'openrouter';
+  return isTtsProvider(value) ? value : null;
+}
+
 function isTtsModel(value: unknown): value is TtsModel {
   return typeof value === 'string' && (TTS_MODELS as readonly string[]).includes(value);
 }
@@ -39,9 +54,10 @@ function isVoice(value: unknown): value is string {
   return typeof value === 'string' && (GEMINI_TTS_VOICES as readonly string[]).includes(value);
 }
 
-/** DATA_DIR/voice-previews/<modelo con «/» → «-»>-<voz>.mp3 */
-function cacheFile(model: TtsModel, voice: string): string {
-  return path.join(getDataDir(), 'voice-previews', `${model.replace(/\//g, '-')}-${voice}.mp3`);
+/** DATA_DIR/voice-previews/[google-]<modelo con «/» → «-»>-<voz>.mp3 */
+function cacheFile(provider: TtsProvider, model: TtsModel, voice: string): string {
+  const prefix = provider === 'google' ? 'google-' : '';
+  return path.join(getDataDir(), 'voice-previews', `${prefix}${model.replace(/\//g, '-')}-${voice}.mp3`);
 }
 
 function readCache(file: string): Buffer | null {
@@ -71,14 +87,19 @@ function audioResponse(mp3: Buffer): Response {
   });
 }
 
-/** Respuesta de audio para un modelo/voz ya validados: caché de disco o síntesis (y se cachea). */
-async function previewResponse(model: TtsModel, voice: string, signal: AbortSignal): Promise<Response> {
-  const file = cacheFile(model, voice);
+/** Respuesta de audio para un proveedor/modelo/voz ya validados: caché de disco o síntesis (y se cachea). */
+async function previewResponse(
+  provider: TtsProvider,
+  model: TtsModel,
+  voice: string,
+  signal: AbortSignal,
+): Promise<Response> {
+  const file = cacheFile(provider, model, voice);
   const cached = readCache(file);
   if (cached) return audioResponse(cached);
 
   try {
-    const mp3 = await synthesizePreview({ model, voice, text: PREVIEW_TEXT, signal });
+    const mp3 = await synthesizePreview({ provider, model, voice, text: PREVIEW_TEXT, signal });
     writeCache(file, mp3);
     return audioResponse(mp3);
   } catch (err) {
@@ -90,32 +111,36 @@ async function previewResponse(model: TtsModel, voice: string, signal: AbortSign
 }
 
 /**
- * GET /api/generation/voice-preview?model=…&voice=… → audio/mpeg de la frase de prueba.
+ * GET /api/generation/voice-preview?model=…&voice=…[&provider=…] → audio/mpeg de la frase de prueba.
  * Lo usa directamente un <audio src> creado en el gesto del clic: así iOS Safari permite
  * reproducirlo y la CSP (media-src 'self') lo acepta, cosa que no pasa con una URL blob:.
  * Es seguro como GET: la cookie de sesión es SameSite=Lax (no viaja en <audio>/<img> de
- * otros sitios) y solo hay 60 combinaciones posibles, cada una cacheada tras la primera.
+ * otros sitios) y las combinaciones posibles son finitas, cada una cacheada tras la primera.
  */
 export const GET: APIRoute = async ({ url, request }) => {
+  const provider = parseProvider(url.searchParams.get('provider'));
   const model = url.searchParams.get('model');
   const voice = url.searchParams.get('voice');
+  if (!provider) return jsonError(400, 'Proveedor de voz no válido');
   if (!isTtsModel(model)) return jsonError(400, 'Modelo de voz no válido');
   if (!isVoice(voice)) return jsonError(400, 'Voz no válida');
-  return previewResponse(model, voice, request.signal);
+  return previewResponse(provider, model, voice, request.signal);
 };
 
 /**
- * POST /api/generation/voice-preview {model, voice} → audio/mpeg de la frase de prueba.
- * La primera vez llama a OpenRouter; después sale del caché de disco.
+ * POST /api/generation/voice-preview {provider?, model, voice} → audio/mpeg de la frase de prueba.
+ * La primera vez llama al proveedor elegido; después sale del caché de disco.
  */
 export const POST: APIRoute = async ({ request }) => {
   const parsed = await readJsonObject(request);
   if (!parsed.ok) return parsed.response;
 
-  const { model, voice } = parsed.body;
+  const { provider: rawProvider, model, voice } = parsed.body;
+  const provider = parseProvider(rawProvider);
+  if (!provider) return jsonError(400, 'Proveedor de voz no válido');
   if (!isTtsModel(model)) return jsonError(400, 'Modelo de voz no válido');
   if (!isVoice(voice)) return jsonError(400, 'Voz no válida');
-  return previewResponse(model, voice, request.signal);
+  return previewResponse(provider, model, voice, request.signal);
 };
 
 export const ALL: APIRoute = () => methodNotAllowed(['GET', 'POST']);

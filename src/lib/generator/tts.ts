@@ -1,5 +1,6 @@
 /**
- * Audio de una parte con Gemini TTS vía OpenRouter (POST /api/v1/audio/speech).
+ * Audio de una parte con Gemini TTS vía OpenRouter (POST /api/v1/audio/speech) o directamente
+ * contra la Gemini API de Google AI (POST /v1beta/models/<model>:generateContent).
  *
  * Una petición por parte (prosodia natural). Las fronteras entre frases no vienen de la API:
  * se recuperan del propio audio (align.ts). Si no cuadran, se reintenta la parte entera una vez
@@ -11,17 +12,20 @@
  */
 import { spawn } from 'node:child_process';
 import fs from 'node:fs';
-import type { TtsModel } from '../../types/generation';
+import type { TtsModel, TtsProvider } from '../../types/generation';
+import { isRecord } from '../api';
 import { splitSentences } from '../cloze';
 import { getProviderApiKey } from '../providers';
 import { alignSentences, type AlignmentResult } from './align';
 
-const PROVIDER_ID = 'openrouter';
-const SPEECH_URL = 'https://openrouter.ai/api/v1/audio/speech';
+const OPENROUTER_SPEECH_URL = 'https://openrouter.ai/api/v1/audio/speech';
+const GOOGLE_MODELS_BASE_URL = 'https://generativelanguage.googleapis.com/v1beta/models';
 /** Gemini TTS devuelve PCM s16le, 24 kHz, mono (48 000 bytes por segundo). */
 const SAMPLE_RATE = 24_000;
 const BYTES_PER_SAMPLE = 2;
 const MAX_PCM_BYTES = 32 * 1024 * 1024;
+/** Tope de respuesta JSON de Google (base64 añade ~33% sobre MAX_PCM_BYTES + envoltorio JSON). */
+const MAX_GOOGLE_JSON_BYTES = 45 * 1024 * 1024;
 /** Margen antes de la voz: el resaltado empieza un poco antes de que se oiga la frase. */
 const LEAD_IN_SECONDS = 0.08;
 /**
@@ -38,12 +42,32 @@ const FFMPEG_TIMEOUT_MS = 120_000;
 const FFMPEG_STDERR_CHARS = 300;
 const MP3_BITRATE = '48k';
 
-const TIMEOUT_MESSAGE = 'OpenRouter tardó demasiado en responder.';
-const NETWORK_MESSAGE = 'No se pudo conectar con OpenRouter.';
-const BAD_FORMAT_MESSAGE = 'OpenRouter devolvió un formato de audio inesperado (se esperaba PCM de 24 kHz mono).';
-const BAD_AUDIO_MESSAGE = 'OpenRouter devolvió un audio vacío, incompleto o demasiado grande.';
 const CANCELLED_MESSAGE = 'Generación cancelada';
-const MISSING_KEY_MESSAGE = 'Falta la API key de OpenRouter (configúrala en /settings)';
+const GOOGLE_AUTH_BODY_RE = /API_KEY_INVALID|INVALID_ARGUMENT.*API key/i;
+
+function providerLabel(provider: TtsProvider): string {
+  return provider === 'google' ? 'Google AI' : 'OpenRouter';
+}
+
+function timeoutMessage(provider: TtsProvider): string {
+  return `${providerLabel(provider)} tardó demasiado en responder.`;
+}
+
+function networkMessage(provider: TtsProvider): string {
+  return `No se pudo conectar con ${providerLabel(provider)}.`;
+}
+
+function badFormatMessage(provider: TtsProvider): string {
+  return `${providerLabel(provider)} devolvió un formato de audio inesperado (se esperaba PCM de 24 kHz mono).`;
+}
+
+function badAudioMessage(provider: TtsProvider): string {
+  return `${providerLabel(provider)} devolvió un audio vacío, incompleto o demasiado grande.`;
+}
+
+function missingKeyMessage(provider: TtsProvider): string {
+  return `Falta la API key de ${providerLabel(provider)} (configúrala en /settings)`;
+}
 
 /** Error para mostrar al usuario. `retryable` marca los fallos transitorios (red, timeout, 429, 5xx). */
 export class TtsError extends Error {
@@ -57,8 +81,8 @@ export class TtsError extends Error {
 }
 
 export class MissingApiKeyError extends TtsError {
-  constructor() {
-    super(MISSING_KEY_MESSAGE);
+  constructor(provider: TtsProvider = 'openrouter') {
+    super(missingKeyMessage(provider));
     this.name = 'MissingApiKeyError';
   }
 }
@@ -76,6 +100,8 @@ export interface SynthesizePartInput {
   audioPath: string;
   /** Destino del sidecar de alineación `.cues.json`. */
   cuesPath: string;
+  /** Proveedor de TTS (`openrouter` por defecto para compatibilidad). */
+  provider?: TtsProvider;
   model: TtsModel;
   voice: string;
   signal?: AbortSignal;
@@ -85,6 +111,7 @@ export interface SynthesizePartInput {
 }
 
 export interface SynthesizePreviewInput {
+  provider?: TtsProvider;
   model: TtsModel;
   voice: string;
   text: string;
@@ -99,6 +126,7 @@ interface Cue {
 }
 
 interface SpeechRequest {
+  provider: TtsProvider;
   apiKey: string;
   model: TtsModel;
   voice: string;
@@ -108,11 +136,16 @@ interface SpeechRequest {
   backoffMs: readonly number[];
 }
 
+/** Key del proveedor de TTS (BD primero, luego variable de entorno). Lanza MissingApiKeyError si no hay. */
+export function ttsApiKey(provider: TtsProvider = 'openrouter'): string {
+  const key = getProviderApiKey(provider)?.trim();
+  if (!key) throw new MissingApiKeyError(provider);
+  return key;
+}
+
 /** Key de OpenRouter (BD primero, luego OPENROUTER_API_KEY). Lanza MissingApiKeyError si no hay. */
 export function openRouterApiKey(): string {
-  const key = getProviderApiKey(PROVIDER_ID)?.trim();
-  if (!key) throw new MissingApiKeyError();
-  return key;
+  return ttsApiKey('openrouter');
 }
 
 /**
@@ -121,12 +154,13 @@ export function openRouterApiKey(): string {
  */
 export async function synthesizePart(input: SynthesizePartInput): Promise<void> {
   const { text, audioPath, cuesPath, model, voice, signal } = input;
+  const provider: TtsProvider = input.provider ?? 'openrouter';
   const log = input.log ?? (() => {});
   const sentences = splitSentences(text);
   if (sentences.length === 0) throw new TtsError('El texto de la parte está vacío.');
   throwIfCancelled(signal);
 
-  const request = { apiKey: openRouterApiKey(), model, voice, signal, ...transportOf(input.transport) };
+  const request = { provider, apiKey: ttsApiKey(provider), model, voice, signal, ...transportOf(input.transport) };
 
   const whole = await synthesizeWhole(text, sentences, request);
   let audio: Synthesized;
@@ -157,8 +191,10 @@ export async function synthesizePart(input: SynthesizePartInput): Promise<void> 
 /** MP3 de un texto corto en una sola petición, sin alineación (vista previa de voces). */
 export async function synthesizePreview(input: SynthesizePreviewInput): Promise<Buffer> {
   throwIfCancelled(input.signal);
+  const provider: TtsProvider = input.provider ?? 'openrouter';
   const pcm = await requestPcm({
-    apiKey: openRouterApiKey(),
+    provider,
+    apiKey: ttsApiKey(provider),
     model: input.model,
     voice: input.voice,
     input: input.text,
@@ -261,15 +297,20 @@ async function requestPcm(request: SpeechRequest): Promise<Buffer> {
 }
 
 async function requestPcmOnce(request: SpeechRequest): Promise<Buffer> {
+  if (request.provider === 'google') return requestGooglePcmOnce(request);
+  return requestOpenRouterPcmOnce(request);
+}
+
+async function requestOpenRouterPcmOnce(request: SpeechRequest): Promise<Buffer> {
   const timeout = AbortSignal.timeout(request.timeoutMs);
   const signal = request.signal ? AbortSignal.any([request.signal, timeout]) : timeout;
   // Si el tiempo se agotó, el motivo es el timeout; si no, fue un fallo de red.
   const transportFailure = (): TtsError =>
-    timeout.aborted ? new TtsError(TIMEOUT_MESSAGE, true) : new TtsError(NETWORK_MESSAGE, true);
+    timeout.aborted ? new TtsError(timeoutMessage('openrouter'), true) : new TtsError(networkMessage('openrouter'), true);
 
   let response: Response;
   try {
-    response = await fetch(SPEECH_URL, {
+    response = await fetch(OPENROUTER_SPEECH_URL, {
       method: 'POST',
       redirect: 'error',
       signal,
@@ -291,36 +332,203 @@ async function requestPcmOnce(request: SpeechRequest): Promise<Buffer> {
 
   if (!response.ok) {
     discardBody(response);
-    throw httpError(response.status);
+    throw httpError('openrouter', response.status);
   }
-  if (!isPcmResponse(response.headers)) {
+  if (!isPcmMime(response.headers.get('content-type') ?? '')) {
     discardBody(response);
-    throw new TtsError(BAD_FORMAT_MESSAGE);
+    throw new TtsError(badFormatMessage('openrouter'));
   }
   try {
-    return await readPcm(response);
+    return await readPcm(response, 'openrouter');
   } catch (err) {
     if (err instanceof TtsError) throw err;
     throw transportFailure();
   }
 }
 
-function httpError(status: number): TtsError {
-  if (status === 401 || status === 403) {
-    return new TtsError(`OpenRouter rechazó la API key (HTTP ${status}). Revísala en /settings.`);
+/**
+ * Gemini TTS directo contra Google AI (POST /v1beta/models/<model>:generateContent).
+ * La key viaja en cabecera `x-goog-api-key` (nunca en la URL). Acepta tanto PCM crudo
+ * (`audio/l16` / `audio/pcm` 24 kHz mono) como contenedor WAV (`audio/wav`).
+ */
+async function requestGooglePcmOnce(request: SpeechRequest): Promise<Buffer> {
+  const timeout = AbortSignal.timeout(request.timeoutMs);
+  const signal = request.signal ? AbortSignal.any([request.signal, timeout]) : timeout;
+  const transportFailure = (): TtsError =>
+    timeout.aborted ? new TtsError(timeoutMessage('google'), true) : new TtsError(networkMessage('google'), true);
+
+  const googleModel = request.model.replace(/^google\//, '');
+  const url = `${GOOGLE_MODELS_BASE_URL}/${encodeURIComponent(googleModel)}:generateContent`;
+
+  let response: Response;
+  try {
+    response = await fetch(url, {
+      method: 'POST',
+      redirect: 'error',
+      signal,
+      headers: {
+        'x-goog-api-key': request.apiKey,
+        'Content-Type': 'application/json',
+        Accept: 'application/json',
+      },
+      body: JSON.stringify({
+        contents: [{ parts: [{ text: request.input }] }],
+        generationConfig: {
+          responseModalities: ['AUDIO'],
+          speechConfig: {
+            voiceConfig: {
+              prebuiltVoiceConfig: {
+                voiceName: request.voice,
+              },
+            },
+          },
+        },
+      }),
+    });
+  } catch {
+    throw transportFailure();
   }
-  if (status === 429) return new TtsError('OpenRouter está limitando las peticiones (HTTP 429).', true);
-  if (status >= 500) return new TtsError(`OpenRouter no responde (HTTP ${status}).`, true);
-  return new TtsError(`OpenRouter rechazó la petición de audio (HTTP ${status}).`);
+
+  if (!response.ok) {
+    // Google puede devolver HTTP 400 con API_KEY_INVALID en el cuerpo. Se inspecciona un
+    // fragmento acotado solo para clasificarlo; nunca se expone ni se registra el texto.
+    const sample = response.status === 400 ? await readTextSnippet(response, 2048) : '';
+    if (response.status !== 400) discardBody(response);
+    if (response.status === 400 && GOOGLE_AUTH_BODY_RE.test(sample)) {
+      throw httpError('google', 401);
+    }
+    throw httpError('google', response.status);
+  }
+
+  let body: unknown;
+  try {
+    const raw = await readBoundedBytes(response, MAX_GOOGLE_JSON_BYTES, 'google');
+    body = JSON.parse(raw.toString('utf-8')) as unknown;
+  } catch (err) {
+    if (err instanceof TtsError) throw err;
+    throw new TtsError(badFormatMessage('google'));
+  }
+
+  const audioPart = extractGoogleInlineAudio(body);
+  if (!audioPart) throw new TtsError(badAudioMessage('google'));
+
+  const bytes = Buffer.from(audioPart.data, 'base64');
+  if (bytes.length === 0) throw new TtsError(badAudioMessage('google'));
+
+  const pcm = decodeGoogleAudioToPcm(bytes, audioPart.mimeType);
+  if (pcm.length === 0 || pcm.length > MAX_PCM_BYTES || pcm.length % BYTES_PER_SAMPLE !== 0) {
+    throw new TtsError(badAudioMessage('google'));
+  }
+  return pcm;
+}
+
+function extractGoogleInlineAudio(body: unknown): { mimeType: string; data: string } | null {
+  if (!isRecord(body) || !Array.isArray(body.candidates)) return null;
+  for (const candidate of body.candidates) {
+    if (!isRecord(candidate) || !isRecord(candidate.content) || !Array.isArray(candidate.content.parts)) continue;
+    for (const part of candidate.content.parts) {
+      if (!isRecord(part) || !isRecord(part.inlineData)) continue;
+      const { mimeType, data } = part.inlineData;
+      if (typeof mimeType === 'string' && typeof data === 'string' && data.length > 0) {
+        return { mimeType, data };
+      }
+    }
+  }
+  return null;
+}
+
+/** Convierte la carga inlineData de Google (PCM crudo o WAV 24 kHz mono s16le) a PCM s16le. */
+function decodeGoogleAudioToPcm(bytes: Buffer, mimeType: string): Buffer {
+  const baseType = mimeType.toLowerCase().split(';')[0].trim();
+  const isWavHeader =
+    bytes.length >= 12 && bytes.subarray(0, 4).toString('ascii') === 'RIFF' && bytes.subarray(8, 12).toString('ascii') === 'WAVE';
+
+  if (baseType === 'audio/wav' || baseType === 'audio/x-wav' || isWavHeader) {
+    return extractWavPcm(bytes);
+  }
+  if (isPcmMime(mimeType)) {
+    return bytes;
+  }
+  throw new TtsError(badFormatMessage('google'));
+}
+
+/** Extrae el chunk `data` de un WAV PCM s16le 24 kHz mono; rechaza otros formatos. */
+function extractWavPcm(wav: Buffer): Buffer {
+  if (
+    wav.length < 44 ||
+    wav.subarray(0, 4).toString('ascii') !== 'RIFF' ||
+    wav.subarray(8, 12).toString('ascii') !== 'WAVE'
+  ) {
+    throw new TtsError(badFormatMessage('google'));
+  }
+
+  let offset = 12;
+  let fmtOk = false;
+  let pcm: Buffer | null = null;
+
+  while (offset + 8 <= wav.length) {
+    const id = wav.subarray(offset, offset + 4).toString('ascii');
+    const size = wav.readUInt32LE(offset + 4);
+    const dataStart = offset + 8;
+    const dataEnd = Math.min(wav.length, dataStart + size);
+    if (id === 'fmt ' && size >= 16 && dataStart + 16 <= wav.length) {
+      const audioFormat = wav.readUInt16LE(dataStart);
+      const channels = wav.readUInt16LE(dataStart + 2);
+      const sampleRate = wav.readUInt32LE(dataStart + 4);
+      const bitsPerSample = wav.readUInt16LE(dataStart + 14);
+      if (audioFormat !== 1 || channels !== 1 || sampleRate !== SAMPLE_RATE || bitsPerSample !== 16) {
+        throw new TtsError(badFormatMessage('google'));
+      }
+      fmtOk = true;
+    } else if (id === 'data') {
+      pcm = wav.subarray(dataStart, dataEnd);
+    }
+    // Los chunks RIFF se alinean a 2 bytes.
+    offset = dataStart + size + (size % 2);
+  }
+
+  if (!fmtOk || !pcm) throw new TtsError(badFormatMessage('google'));
+  return pcm;
+}
+
+function httpError(provider: TtsProvider, status: number): TtsError {
+  const label = providerLabel(provider);
+  if (status === 401 || status === 403) {
+    return new TtsError(`${label} rechazó la API key (HTTP ${status}). Revísala en /settings.`);
+  }
+  if (status === 429) return new TtsError(`${label} está limitando las peticiones (HTTP 429).`, true);
+  if (status >= 500) return new TtsError(`${label} no responde (HTTP ${status}).`, true);
+  return new TtsError(`${label} rechazó la petición de audio (HTTP ${status}).`);
 }
 
 function discardBody(response: Response): void {
   void response.body?.cancel().catch(() => {});
 }
 
-/** Content-Type audio/pcm con la forma esperada (24 kHz, mono si el servidor lo declara). */
-function isPcmResponse(headers: Headers): boolean {
-  const [type, ...params] = (headers.get('content-type') ?? '')
+async function readTextSnippet(response: Response, maxBytes: number): Promise<string> {
+  if (!response.body) return '';
+  const reader = response.body.getReader();
+  const chunks: Buffer[] = [];
+  let size = 0;
+  try {
+    while (size < maxBytes) {
+      const { done, value } = await reader.read();
+      if (done) break;
+      const slice = value.subarray(0, maxBytes - size);
+      chunks.push(Buffer.from(slice));
+      size += slice.byteLength;
+    }
+  } catch {
+    return '';
+  } finally {
+    void reader.cancel().catch(() => {});
+  }
+  return Buffer.concat(chunks, size).toString('utf-8');
+}
+
+/** MIME audio/pcm o audio/l16 con la forma esperada (24 kHz, mono si el servidor lo declara). */
+function isPcmMime(contentType: string): boolean {
+  const [type, ...params] = contentType
     .toLowerCase()
     .split(';')
     .map((part) => part.trim());
@@ -334,19 +542,19 @@ function isPcmResponse(headers: Headers): boolean {
   const rate = param('rate');
   const channels = param('channels');
   return (
-    type === 'audio/pcm' &&
+    (type === 'audio/pcm' || type === 'audio/l16') &&
     (rate === undefined || rate === String(SAMPLE_RATE)) &&
     (channels === undefined || channels === '1')
   );
 }
 
-async function readPcm(response: Response): Promise<Buffer> {
+async function readBoundedBytes(response: Response, maxBytes: number, provider: TtsProvider): Promise<Buffer> {
   const declared = response.headers.get('content-length');
-  if (declared !== null && (!/^\d+$/.test(declared) || Number(declared) > MAX_PCM_BYTES)) {
+  if (declared !== null && (!/^\d+$/.test(declared) || Number(declared) > maxBytes)) {
     discardBody(response);
-    throw new TtsError(BAD_AUDIO_MESSAGE);
+    throw new TtsError(badAudioMessage(provider));
   }
-  if (!response.body) throw new TtsError(BAD_AUDIO_MESSAGE);
+  if (!response.body) throw new TtsError(badAudioMessage(provider));
 
   const reader = response.body.getReader();
   const chunks: Buffer[] = [];
@@ -356,14 +564,19 @@ async function readPcm(response: Response): Promise<Buffer> {
       const { done, value } = await reader.read();
       if (done) break;
       size += value.byteLength;
-      if (size > MAX_PCM_BYTES) throw new TtsError(BAD_AUDIO_MESSAGE);
+      if (size > maxBytes) throw new TtsError(badAudioMessage(provider));
       chunks.push(Buffer.from(value));
     }
   } finally {
     void reader.cancel().catch(() => {});
   }
-  if (size === 0 || size % BYTES_PER_SAMPLE !== 0) throw new TtsError(BAD_AUDIO_MESSAGE);
   return Buffer.concat(chunks, size);
+}
+
+async function readPcm(response: Response, provider: TtsProvider): Promise<Buffer> {
+  const pcm = await readBoundedBytes(response, MAX_PCM_BYTES, provider);
+  if (pcm.length === 0 || pcm.length % BYTES_PER_SAMPLE !== 0) throw new TtsError(badAudioMessage(provider));
+  return pcm;
 }
 
 /** PCM s16le (little-endian, sin depender de la alineación del Buffer) → muestras. */

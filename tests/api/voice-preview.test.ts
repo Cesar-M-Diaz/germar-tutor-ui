@@ -229,4 +229,33 @@ describe('GET /api/generation/voice-preview (para <audio src>, iOS Safari y CSP 
     expect(Buffer.from(await res.arrayBuffer())).toEqual(FAKE_MP3);
     expect(fetchMock.mock.calls.length).toBe(calls);
   });
+
+  it('acepta provider=google en POST y GET con caché separada y rechaza proveedores inválidos', async () => {
+    expect((await post({ provider: 'otro', model: MODEL, voice: VOICE })).status).toBe(400);
+    expect((await get(`provider=otro&model=${encodeURIComponent(MODEL)}&voice=${VOICE}`)).status).toBe(400);
+
+    const pcm = Buffer.alloc(RATE);
+    fetchMock.mockResolvedValueOnce(
+      new Response(
+        JSON.stringify({
+          candidates: [
+            { content: { parts: [{ inlineData: { mimeType: 'audio/l16;rate=24000;channels=1', data: pcm.toString('base64') } }] } },
+          ],
+        }),
+        { status: 200, headers: { 'Content-Type': 'application/json' } },
+      ),
+    );
+
+    const res = await post({ provider: 'google', model: MODEL, voice: VOICE });
+    expect(res.status).toBe(200);
+    expect(String(fetchMock.mock.calls[0][0])).toContain('generativelanguage.googleapis.com');
+    const googleCache = path.join(dataDir, 'voice-previews', 'google-google-gemini-3.8-flash-lite-tts-Kore.mp3');
+    expect(fs.existsSync(googleCache)).toBe(true);
+    expect(fs.existsSync(cacheFile)).toBe(false);
+
+    // Segunda petición por GET sale de la caché de Google sin volver a llamar a la red.
+    const res2 = await get(`provider=google&model=${encodeURIComponent(MODEL)}&voice=${VOICE}`);
+    expect(res2.status).toBe(200);
+    expect(fetchMock).toHaveBeenCalledTimes(1);
+  });
 });

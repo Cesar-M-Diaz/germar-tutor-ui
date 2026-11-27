@@ -21,6 +21,12 @@
       "reasoningSerialization": "openrouter"
     },
     {
+      "id": "google",
+      "name": "Google AI (Gemini)",
+      "baseURL": "https://generativelanguage.googleapis.com/v1beta/openai",
+      "apiKeyEnv": "GEMINI_API_KEY"
+    },
+    {
       "id": "deepseek",
       "name": "DeepSeek",
       "baseURL": "https://api.deepseek.com/v1",

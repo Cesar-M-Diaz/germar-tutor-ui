@@ -96,6 +96,12 @@ export const POST: APIRoute = async ({ params, request }) => {
     return resultResponse(probe.ok ? { ok: true, models: models.length } : probe);
   }
 
+  // Google AI: GET /v1beta/openai/models exige y valida la API key sin coste de tokens,
+  // así que haber obtenido los modelos ya confirma la autenticación.
+  if (config.id === 'google') {
+    return resultResponse({ ok: true, models: models.length });
+  }
+
   try {
     await generateText({
       model: getModel(config.id, models[0].id, { sessionId: randomUUID() }),

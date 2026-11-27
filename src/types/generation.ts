@@ -60,13 +60,25 @@ export interface GenerationSettings {
   timezone: string;
   /** Nivel del alemán generado. */
   level: 'A2' | 'B1' | 'B1-B2' | 'B2' | 'C1';
-  /** Modelo de voz (Gemini TTS vía OpenRouter, endpoint /api/v1/audio/speech). */
+  /** Motor de investigación web (auto, Google Search Grounding o Tavily/RSS). */
+  researchProvider: ResearchProvider;
+  /** Proveedor de voz (OpenRouter o Google AI directo). */
+  ttsProvider: TtsProvider;
+  /** Modelo de voz (Gemini TTS). */
   ttsModel: TtsModel;
   /** Voz de Gemini TTS (una de GEMINI_TTS_VOICES). */
   ttsVoice: string;
 }
 
-/** Modelos de voz soportados (OpenRouter). flash-lite: más rápido y barato (~$2/mes). */
+/** Motores de búsqueda web soportados en la investigación. */
+export const RESEARCH_PROVIDERS = ['auto', 'google', 'standard'] as const;
+export type ResearchProvider = (typeof RESEARCH_PROVIDERS)[number];
+
+/** Proveedores de voz soportados (OpenRouter o API directa de Google AI). */
+export const TTS_PROVIDERS = ['openrouter', 'google'] as const;
+export type TtsProvider = (typeof TTS_PROVIDERS)[number];
+
+/** Modelos de voz soportados (en Google directo se elimina el prefijo "google/"). */
 export const TTS_MODELS = ['google/gemini-3.8-flash-lite-tts', 'google/gemini-3.8-flash-tts'] as const;
 export type TtsModel = (typeof TTS_MODELS)[number];
 
@@ -85,6 +97,8 @@ export const DEFAULT_GENERATION_SETTINGS: GenerationSettings = {
   runAt: '07:00',
   timezone: 'Europe/Berlin',
   level: 'B1-B2',
+  researchProvider: 'auto',
+  ttsProvider: 'openrouter',
   ttsModel: 'google/gemini-3.8-flash-lite-tts',
   ttsVoice: 'Kore',
 };

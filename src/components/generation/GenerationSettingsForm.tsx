@@ -2,9 +2,13 @@ import { useCallback, useEffect, useId, useRef, useState, type SyntheticEvent } 
 import {
   DEFAULT_GENERATION_SETTINGS,
   GEMINI_TTS_VOICES,
+  RESEARCH_PROVIDERS,
   TTS_MODELS,
+  TTS_PROVIDERS,
   type GenerationSettings,
+  type ResearchProvider,
   type TtsModel,
+  type TtsProvider,
 } from '../../types/generation';
 import { errorMessage, getSettings, previewVoice, saveSettings } from '../../lib/generationClient';
 import { ModelSelector } from '../ModelSelector';
@@ -12,6 +16,15 @@ import { ModelSelector } from '../ModelSelector';
 type Level = GenerationSettings['level'];
 
 const LEVELS: Level[] = ['A2', 'B1', 'B1-B2', 'B2', 'C1'];
+const RESEARCH_PROVIDER_LABELS: Record<ResearchProvider, string> = {
+  auto: 'Automático (Google Search si hay key, si no Tavily / RSS)',
+  google: 'Google Search + URL Context (Gemini directo)',
+  standard: 'Estándar (Tavily → SearXNG → Bing / Google News RSS)',
+};
+const TTS_PROVIDER_LABELS: Record<TtsProvider, string> = {
+  openrouter: 'OpenRouter',
+  google: 'Google AI (directo · usa tus créditos Gemini)',
+};
 const TTS_MODEL_LABELS: Record<TtsModel, string> = {
   'google/gemini-3.8-flash-lite-tts': 'Gemini Flash Lite (recomendado · ~$2/mes)',
   'google/gemini-3.8-flash-tts': 'Gemini Flash (algo más natural · ~$3/mes)',
@@ -105,6 +118,8 @@ export function GenerationSettingsForm() {
       draft.runAt !== saved.runAt ||
       draft.timezone.trim() !== saved.timezone ||
       draft.level !== saved.level ||
+      draft.researchProvider !== saved.researchProvider ||
+      draft.ttsProvider !== saved.ttsProvider ||
       draft.ttsModel !== saved.ttsModel ||
       draft.ttsVoice !== saved.ttsVoice);
 
@@ -162,7 +177,11 @@ export function GenerationSettingsForm() {
     stopPreview();
     setPreviewing(true);
     setPreviewError(null);
-    const url = `/api/generation/voice-preview?${new URLSearchParams({ model: draft.ttsModel, voice: draft.ttsVoice })}`;
+    const url = `/api/generation/voice-preview?${new URLSearchParams({
+      provider: draft.ttsProvider,
+      model: draft.ttsModel,
+      voice: draft.ttsVoice,
+    })}`;
     const audio = new Audio(url);
     const current = { audio, url: '' };
     previewRef.current = current;
@@ -179,7 +198,11 @@ export function GenerationSettingsForm() {
       setPreviewing(false);
       // El elemento <audio> no expone el motivo: se pide el detalle al mismo endpoint (ya cacheado
       // si el audio existe; si no, devuelve el JSON de error sin volver a cobrar).
-      const detail = await previewVoice({ model: draft.ttsModel, voice: draft.ttsVoice })
+      const detail = await previewVoice({
+        provider: draft.ttsProvider,
+        model: draft.ttsModel,
+        voice: draft.ttsVoice,
+      })
         .then(() => 'el navegador no pudo reproducir el audio')
         .catch((err) => errorMessage(err));
       if (mountedRef.current) setPreviewError(`No se pudo generar la muestra: ${detail}`);
@@ -214,8 +237,10 @@ export function GenerationSettingsForm() {
   const timezoneErrorId = `${uid}-timezone-error`;
   const timezoneListId = `${uid}-timezones`;
   const levelId = `${uid}-level`;
+  const researchProviderId = `${uid}-research-provider`;
   const ttsTitleId = `${uid}-tts-title`;
   const ttsHintId = `${uid}-tts-hint`;
+  const ttsProviderId = `${uid}-tts-provider`;
   const ttsModelId = `${uid}-tts-model`;
   const ttsVoiceId = `${uid}-tts-voice`;
 
@@ -317,6 +342,27 @@ export function GenerationSettingsForm() {
         </select>
       </div>
 
+      <div>
+        <label htmlFor={researchProviderId} className={LABEL}>
+          Búsqueda web
+        </label>
+        <select
+          id={researchProviderId}
+          value={draft.researchProvider}
+          onChange={(e) => {
+            const provider = RESEARCH_PROVIDERS.find((p) => p === e.target.value);
+            if (provider) patchDraft({ researchProvider: provider });
+          }}
+          className={FIELD}
+        >
+          {RESEARCH_PROVIDERS.map((provider) => (
+            <option key={provider} value={provider}>
+              {RESEARCH_PROVIDER_LABELS[provider]}
+            </option>
+          ))}
+        </select>
+      </div>
+
       <p className="rounded-md border border-zinc-800 px-3 py-2 text-sm text-zinc-400 sm:col-span-2 light:border-zinc-200 light:text-zinc-600">
         Cada día, a partir de esta hora, se generan los temas que tengan marcado ese día.
       </p>
@@ -330,6 +376,30 @@ export function GenerationSettingsForm() {
         <h3 id={ttsTitleId} className="text-sm font-semibold text-zinc-100 sm:col-span-2 light:text-zinc-900">
           Voz
         </h3>
+
+        <div className="sm:col-span-2">
+          <label htmlFor={ttsProviderId} className={LABEL}>
+            Proveedor de voz
+          </label>
+          <select
+            id={ttsProviderId}
+            value={draft.ttsProvider}
+            onChange={(e) => {
+              const provider = TTS_PROVIDERS.find((p) => p === e.target.value);
+              if (provider) {
+                patchDraft({ ttsProvider: provider });
+                setPreviewError(null);
+              }
+            }}
+            className={FIELD}
+          >
+            {TTS_PROVIDERS.map((provider) => (
+              <option key={provider} value={provider}>
+                {TTS_PROVIDER_LABELS[provider]}
+              </option>
+            ))}
+          </select>
+        </div>
 
         <div>
           <label htmlFor={ttsModelId} className={LABEL}>
@@ -398,7 +468,9 @@ export function GenerationSettingsForm() {
         </div>
 
         <p id={ttsHintId} className={`${HINT} sm:col-span-2`}>
-          La voz se genera con Gemini a través de tu cuenta de OpenRouter (configura la key en{' '}
+          {draft.ttsProvider === 'google'
+            ? 'La voz se genera directamente con tu API key de Google AI Studio (configúrala en '
+            : 'La voz se genera con Gemini a través de tu cuenta de OpenRouter (configura la key en '}
           <a href="/settings" className={LINK}>
             Configuración
           </a>

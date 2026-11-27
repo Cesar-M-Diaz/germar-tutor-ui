@@ -382,4 +382,40 @@ describe('runGeneration', () => {
     expect(feedNames()).toEqual([]);
     expect(logs).toEqual(['Falta la API key de OpenRouter (configúrala en /settings)']);
   });
+
+  it('con ttsProvider y researchProvider en google usa Google AI directo y valida la key de google antes de empezar', async () => {
+    const settings = {
+      ...DEFAULT_GENERATION_SETTINGS,
+      providerId: 'google',
+      modelId: 'gemini-3.8-flash',
+      researchProvider: 'google' as const,
+      ttsProvider: 'google' as const,
+    };
+    const { input, logs } = makeInput({ settings });
+
+    await runGeneration(input);
+
+    expect(getProviderApiKey).toHaveBeenCalledWith('google');
+    expect(researchTopic).toHaveBeenCalledWith(
+      expect.objectContaining({
+        researchProvider: 'google',
+        googleModelId: 'gemini-3.8-flash',
+      }),
+    );
+    const calls = vi.mocked(synthesizePart).mock.calls.map((call) => call[0]);
+    expect(calls.every((call) => call.provider === 'google')).toBe(true);
+    expect(logs).toContain(`Audio: parte 1/${calls.length} (Gemini directo, ${settings.ttsVoice})`);
+  });
+
+  it('con ttsProvider=google y sin key de Google AI falla antes de investigar', async () => {
+    vi.mocked(getProviderApiKey).mockReturnValueOnce(null);
+    const settings = { ...DEFAULT_GENERATION_SETTINGS, ttsProvider: 'google' as const };
+    const { input } = makeInput({ settings });
+
+    await expect(runGeneration(input)).rejects.toThrow(
+      'Falta la API key de Google AI (configúrala en /settings)',
+    );
+    expect(getProviderApiKey).toHaveBeenCalledWith('google');
+    expect(researchTopic).not.toHaveBeenCalled();
+  });
 });

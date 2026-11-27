@@ -451,9 +451,41 @@ describe('OpenRouter reasoning serialization (integration)', () => {
   });
 });
 
-describe('settings catalog: OpenRouter and services', () => {
-  it('makes OpenRouter configurable next to OpenCode Go', () => {
-    expect(CONFIGURABLE_PROVIDERS).toEqual(['opencode-go', 'openrouter']);
+describe('settings catalog: OpenRouter, Google AI and services', () => {
+  it('makes OpenRouter and Google AI configurable next to OpenCode Go', () => {
+    expect(CONFIGURABLE_PROVIDERS).toEqual(['opencode-go', 'openrouter', 'google']);
+  });
+
+  it('describes Google AI as direct models, TTS and Google Search', () => {
+    expect(getProviderSettingsEntry('google')).toMatchObject({
+      kind: 'provider',
+      configurable: true,
+      description: 'API directa de Google AI Studio: modelos Gemini, voz (Gemini TTS) y búsqueda web (Google Search).',
+    });
+  });
+
+  it('strips models/ prefix from Google AI /models payloads', async () => {
+    process.env.GEMINI_API_KEY = 'AIzaSy-test-key-000000';
+    mockFetch(
+      () =>
+        new Response(
+          JSON.stringify({
+            data: [{ id: 'models/gemini-3.8-flash' }, { id: 'gemini-3.8-pro' }],
+          }),
+          { status: 200, headers: { 'Content-Type': 'application/json' } },
+        ),
+    );
+
+    const models = await fetchProviderModels('google', { bypassCache: true });
+    expect(models).toEqual([
+      { id: 'gemini-3.8-flash', name: 'gemini-3.8-flash' },
+      { id: 'gemini-3.8-pro', name: 'gemini-3.8-pro' },
+    ]);
+  });
+
+  it('classifies Google HTTP 400 API_KEY_INVALID as auth', () => {
+    const err = new ProviderRequestError(400, '{"error":{"status":"INVALID_ARGUMENT","details":[{"reason":"API_KEY_INVALID"}]}}', 'bad');
+    expect(classifyProviderError(err)).toBe('auth');
   });
 
   it('describes OpenRouter as the voice provider, optionally a text model', () => {

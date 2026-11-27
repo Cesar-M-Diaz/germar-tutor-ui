@@ -111,7 +111,7 @@ async function listEntry(providerId: string) {
 }
 
 describe('GET /api/settings/providers', () => {
-  it('lists the AI providers, then the services, with opencode-go, openrouter and tavily configurable', async () => {
+  it('lists the AI providers, then the services, with opencode-go, openrouter, google and tavily configurable', async () => {
     const res = await listProviders(ctx(new Request(BASE)));
 
     expect(res.status).toBe(200);
@@ -120,7 +120,12 @@ describe('GET /api/settings/providers', () => {
     };
     expect(providers.map((p) => p.id)).toEqual([...loadProvidersConfig().providers.map((p) => p.id), 'tavily']);
     expect(providers.filter((p) => p.kind === 'service').map((p) => p.id)).toEqual(['tavily']);
-    expect(providers.filter((p) => p.configurable).map((p) => p.id)).toEqual(['opencode-go', 'openrouter', 'tavily']);
+    expect(providers.filter((p) => p.configurable).map((p) => p.id)).toEqual([
+      'opencode-go',
+      'openrouter',
+      'google',
+      'tavily',
+    ]);
     expect(await listEntry('opencode-go')).toEqual({
       id: 'opencode-go',
       name: 'OpenCode Go',
@@ -710,5 +715,46 @@ describe('OpenRouter: configurable voice provider', () => {
     mockProvider({ key: () => json(402, { error: { message: 'Insufficient credits' } }) });
     const res2 = await testProvider(ctx(jsonRequest('POST', {}), 'openrouter'));
     expect(await res2.json()).toEqual({ ok: false, error: 'rate_limit' });
+  });
+});
+
+describe('Google AI (Gemini): configurable direct provider', () => {
+  const GOOGLE_DESCRIPTION =
+    'API directa de Google AI Studio: modelos Gemini, voz (Gemini TTS) y búsqueda web (Google Search).';
+
+  it('stores a Google AI key from the UI and validates it for free with GET /v1beta/openai/models', async () => {
+    const put = await putKey('google', KEY);
+    expect(put.status).toBe(200);
+    expect(await put.json()).toMatchObject({
+      id: 'google',
+      name: 'Google AI (Gemini)',
+      kind: 'provider',
+      description: GOOGLE_DESCRIPTION,
+      configurable: true,
+      hasKey: true,
+      source: 'db',
+      keyHint: KEY_HINT,
+    });
+
+    const calls = mockProvider({
+      models: () => json(200, { data: [{ id: 'models/gemini-3.8-flash' }, { id: 'models/gemini-3.8-pro' }] }),
+    });
+
+    const res = await testProvider(ctx(jsonRequest('POST', {}), 'google'));
+    expect(await res.json()).toEqual({ ok: true, models: 2 });
+    expect(calls.map((c) => c.url)).toEqual(['https://generativelanguage.googleapis.com/v1beta/openai/models']);
+    expect(new Headers(calls[0].init.headers as HeadersInit).get('authorization')).toBe(`Bearer ${KEY}`);
+  });
+
+  it('reports auth when Google AI returns HTTP 400 API_KEY_INVALID', async () => {
+    await putKey('google', KEY);
+    mockProvider({
+      models: () => json(400, { error: { status: 'INVALID_ARGUMENT', message: 'API_KEY_INVALID' } }),
+    });
+
+    const res = await testProvider(ctx(jsonRequest('POST', {}), 'google'));
+    const text = await res.text();
+    expect(JSON.parse(text)).toEqual({ ok: false, error: 'auth' });
+    expectNoKey(text);
   });
 });

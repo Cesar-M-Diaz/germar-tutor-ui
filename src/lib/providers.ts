@@ -39,11 +39,12 @@ const EMPTY_CONFIG: ProvidersConfigFile = { providers: [], defaultProvider: '' }
  * en la UI y en la API de ajustes. Los servicios del catálogo (búsqueda web…) son siempre
  * configurables y no pasan por esta lista.
  */
-export const CONFIGURABLE_PROVIDERS: readonly string[] = ['opencode-go', 'openrouter'];
+export const CONFIGURABLE_PROVIDERS: readonly string[] = ['opencode-go', 'openrouter', 'google'];
 
 /** Para qué se usa cada proveedor, mostrado en su tarjeta de Ajustes. */
 const PROVIDER_DESCRIPTIONS: Readonly<Partial<Record<string, string>>> = {
   openrouter: 'Se usa para la voz (Gemini TTS) y, opcionalmente, como modelo de texto.',
+  google: 'API directa de Google AI Studio: modelos Gemini, voz (Gemini TTS) y búsqueda web (Google Search).',
 };
 
 let _config: ProvidersConfigFile | null = null;
@@ -351,15 +352,17 @@ export async function fetchProviderModels(
   const data = (await response.json()) as { data?: unknown };
   const items: unknown[] = Array.isArray(data.data) ? data.data : [];
   const models: ModelInfo[] = items.flatMap((item) => {
-    const id = modelIdOf(item);
-    return id ? [{ id, name: id }] : [];
+    const rawId = modelIdOf(item);
+    if (!rawId) return [];
+    const id = providerId === 'google' && rawId.startsWith('models/') ? rawId.slice('models/'.length) : rawId;
+    return [{ id, name: id }];
   });
 
   _modelCache.set(providerId, { data: models, expires: Date.now() + CACHE_TTL_MS });
   return models;
 }
 
-const AUTH_BODY_PATTERN = /api_key_expired|invalid_api_key/i;
+const AUTH_BODY_PATTERN = /api_key_expired|invalid_api_key|api_key_invalid/i;
 
 function statusOf(err: unknown): number | undefined {
   if (err instanceof ProviderRequestError) return err.status;

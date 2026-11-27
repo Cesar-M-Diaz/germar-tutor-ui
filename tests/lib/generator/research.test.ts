@@ -9,16 +9,19 @@ import {
   filterRecent,
   isPrivateAddress,
   MAX_ARTICLE_CHARS,
+  GOOGLE_GROUNDING_DEFAULT_MODEL,
   parseBingNewsRss,
   parseGoogleNewsRss,
   renderResearchLog,
   researchTopic,
+  researchWithGoogle,
   resolveBingLink,
   searchNews,
   type NewsResult,
   type SearchBackends,
 } from '../../../src/lib/generator/research';
 import { getProviderKey } from '../../../src/lib/providerCredentials';
+import { getProviderApiKey } from '../../../src/lib/providers';
 import type { GenerationTopic } from '../../../src/types/generation';
 
 vi.mock('node:dns/promises', () => ({ lookup: vi.fn() }));
@@ -26,9 +29,10 @@ vi.mock('ai', async (importOriginal) => {
   const actual = await importOriginal<typeof import('ai')>();
   return { ...actual, generateText: vi.fn() };
 });
-// Las pruebas no abren la base de datos: la clave de Tavily se controla con getProviderKey.
+// Las pruebas no abren la base de datos: las claves de Tavily y Google se controlan por mock.
 vi.mock('../../../src/lib/database', () => ({ getDb: vi.fn(() => ({})) }));
 vi.mock('../../../src/lib/providerCredentials', () => ({ getProviderKey: vi.fn(() => null) }));
+vi.mock('../../../src/lib/providers', () => ({ getProviderApiKey: vi.fn(() => null) }));
 
 const BING_XML = `<?xml version="1.0" encoding="utf-8" ?>
 <rss version="2.0" xmlns:News="https://www.bing.com:443/news/search?q=&amp;format=RSS">
@@ -974,5 +978,167 @@ describe('SearXNG', () => {
     expect(provider).toBe('bing');
     expect(logs).toContain('SEARXNG_URL no es una URL http(s) válida; se ignora');
     expect(fetchMock).toHaveBeenCalledTimes(1);
+  });
+});
+
+describe('researchWithGoogle y researchTopic con Google Search Grounding + URL Context', () => {
+  const TOPIC: GenerationTopic = {
+    id: 'topic-google',
+    name: 'Política en Alemania',
+    slug: 'politica-alemania',
+    instructions: 'Enfoque en noticias del Bundestag',
+    days: [1, 3, 5],
+    enabled: true,
+    created_at: 0,
+    updated_at: 0,
+  };
+
+  function googleGroundingResponse(overrides: Record<string, unknown> = {}): Response {
+    return jsonResponse({
+      candidates: [
+        {
+          content: {
+            parts: [
+              { thought: true, text: 'razonamiento interno que no debe incluirse' },
+              { text: '- El Bundestag aprobó el presupuesto el 26 de noviembre (tagesschau.de).' },
+            ],
+          },
+          groundingMetadata: {
+            webSearchQueries: ['Bundestag Haushalt November 2026', 'Alemania presupuesto 2026'],
+            groundingChunks: [
+              { web: { uri: 'https://www.tagesschau.de/inland/haushalt-2026', title: 'tagesschau.de' } },
+              { web: { uri: 'https://www.zeit.de/politik/haushalt', title: 'zeit.de' } },
+            ],
+          },
+          urlContextMetadata: {
+            urlMetadata: [
+              { retrievedUrl: 'https://www.tagesschau.de/inland/haushalt-2026', urlRetrievalStatus: 'URL_RETRIEVAL_STATUS_SUCCESS' },
+            ],
+          },
+          ...overrides,
+        },
+      ],
+    });
+  }
+
+  it('envía x-goog-api-key, activa google_search + url_context, ignora thoughts y extrae fuentes y consultas', async () => {
+    const fetchMock = vi.fn().mockResolvedValueOnce(googleGroundingResponse());
+    vi.stubGlobal('fetch', fetchMock);
+    const logs: string[] = [];
+
+    const result = await researchWithGoogle({
+      topic: TOPIC,
+      sessionDate: '2026-11-27',
+      apiKey: 'AIzaSy-secret-test-key',
+      log: (line) => logs.push(line),
+    });
+
+    expect(fetchMock).toHaveBeenCalledTimes(1);
+    const [url, init] = fetchMock.mock.calls[0];
+    expect(url).toBe(
+      `https://generativelanguage.googleapis.com/v1beta/models/${GOOGLE_GROUNDING_DEFAULT_MODEL}:generateContent`,
+    );
+    expect(String(url)).not.toContain('AIzaSy-secret-test-key');
+    expect((init?.headers as Record<string, string>)['x-goog-api-key']).toBe('AIzaSy-secret-test-key');
+    const body = JSON.parse(String(init?.body)) as { tools: unknown[] };
+    expect(body.tools).toEqual([{ google_search: {} }, { url_context: {} }]);
+
+    expect(result.notes).toBe('- El Bundestag aprobó el presupuesto el 26 de noviembre (tagesschau.de).');
+    expect(result.notes).not.toContain('razonamiento interno');
+    expect(result.queries).toEqual(['Bundestag Haushalt November 2026', 'Alemania presupuesto 2026']);
+    expect(result.sources).toEqual([
+      { title: 'tagesschau.de', outlet: 'tagesschau.de', publishedAt: null, url: 'https://www.tagesschau.de/inland/haushalt-2026' },
+      { title: 'zeit.de', outlet: 'zeit.de', publishedAt: null, url: 'https://www.zeit.de/politik/haushalt' },
+    ]);
+    expect(result.backends).toEqual({ search: ['google-search'], read: ['google-url-context'] });
+  });
+
+  it('falla si Google no devuelve fuentes verificables', async () => {
+    vi.stubGlobal(
+      'fetch',
+      vi.fn().mockResolvedValueOnce(
+        googleGroundingResponse({
+          groundingMetadata: { webSearchQueries: ['test'], groundingChunks: [] },
+          urlContextMetadata: {},
+        }),
+      ),
+    );
+
+    await expect(
+      researchWithGoogle({
+        topic: TOPIC,
+        sessionDate: '2026-11-27',
+        apiKey: 'AIzaSy-secret-test-key',
+        log: () => {},
+      }),
+    ).rejects.toThrow(/no encontró fuentes recientes verificables/);
+  });
+
+  it('en modo researchProvider="google" exige key de Google AI', async () => {
+    vi.mocked(getProviderApiKey).mockReturnValueOnce(null);
+
+    await expect(
+      researchTopic({
+        model: {} as never,
+        topic: TOPIC,
+        sessionDate: '2026-11-27',
+        log: () => {},
+        researchProvider: 'google',
+      }),
+    ).rejects.toThrow(/Falta la API key de Google AI/);
+  });
+
+  it('en modo researchProvider="auto" usa Google Search si hay key de Google y no hay Tavily', async () => {
+    vi.mocked(getProviderApiKey).mockReturnValueOnce('AIzaSy-auto-key');
+    vi.mocked(getProviderKey).mockReturnValueOnce(null);
+    const fetchMock = vi.fn().mockResolvedValueOnce(googleGroundingResponse());
+    vi.stubGlobal('fetch', fetchMock);
+
+    const result = await researchTopic({
+      model: {} as never,
+      topic: TOPIC,
+      sessionDate: '2026-11-27',
+      log: () => {},
+      researchProvider: 'auto',
+      googleModelId: 'gemini-3.8-pro',
+    });
+
+    expect(result.backends?.search).toEqual(['google-search']);
+    expect(String(fetchMock.mock.calls[0][0])).toContain('/models/gemini-3.8-pro:generateContent');
+    expect(generateText).not.toHaveBeenCalled();
+  });
+
+  it('en modo researchProvider="auto" cae al bucle estándar si Google Search falla', async () => {
+    vi.mocked(getProviderApiKey).mockReturnValueOnce('AIzaSy-auto-key');
+    vi.mocked(getProviderKey).mockReturnValueOnce(null);
+    vi.mocked(lookup).mockResolvedValue([{ address: '93.184.216.34', family: 4 }] as never);
+    const fetchMock = vi
+      .fn()
+      .mockResolvedValueOnce(new Response('rate limit', { status: 429 }))
+      .mockResolvedValueOnce(feedResponse(BING_XML))
+      .mockResolvedValueOnce(
+        new Response(
+          `<html><head><title>Noticia</title></head><body><article>${'Contenido periodístico real. '.repeat(25)}</article></body></html>`,
+          { status: 200, headers: { 'Content-Type': 'text/html' } },
+        ),
+      );
+    vi.stubGlobal('fetch', fetchMock);
+    vi.mocked(generateText).mockImplementationOnce(async (opts: any) => {
+      await opts.tools.searchNews.execute({ query: 'Bundestag', language: 'es' }, { abortSignal: undefined });
+      await opts.tools.readArticle.execute({ url: 'https://www.example.com/noticia?id=1' }, { abortSignal: undefined });
+      return { text: '- Nota estándar.' } as never;
+    });
+
+    const logs: string[] = [];
+    const result = await researchTopic({
+      model: {} as never,
+      topic: TOPIC,
+      sessionDate: '2026-11-27',
+      log: (line) => logs.push(line),
+      researchProvider: 'auto',
+    });
+
+    expect(logs.some((line) => line.includes('probando búsqueda estándar'))).toBe(true);
+    expect(result.backends?.search).toEqual(['bing']);
   });
 });

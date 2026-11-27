@@ -425,3 +425,115 @@ describe('synthesizePreview', () => {
     expect(encodes).toHaveLength(1);
   });
 });
+
+function wavOf(pcm: Buffer, sampleRate = RATE, channels = 1, bitsPerSample = 16): Buffer {
+  const header = Buffer.alloc(44);
+  header.write('RIFF', 0, 'ascii');
+  header.writeUInt32LE(36 + pcm.length, 4);
+  header.write('WAVE', 8, 'ascii');
+  header.write('fmt ', 12, 'ascii');
+  header.writeUInt32LE(16, 16);
+  header.writeUInt16LE(1, 20);
+  header.writeUInt16LE(channels, 22);
+  header.writeUInt32LE(sampleRate, 24);
+  header.writeUInt32LE(sampleRate * channels * (bitsPerSample / 8), 28);
+  header.writeUInt16LE(channels * (bitsPerSample / 8), 32);
+  header.writeUInt16LE(bitsPerSample, 34);
+  header.write('data', 36, 'ascii');
+  header.writeUInt32LE(pcm.length, 40);
+  return Buffer.concat([header, pcm]);
+}
+
+function googleAudioResponse(bytes: Buffer, mimeType = 'audio/L16;codec=pcm;rate=24000;channels=1'): Response {
+  return new Response(
+    JSON.stringify({
+      candidates: [
+        {
+          content: {
+            parts: [{ inlineData: { mimeType, data: bytes.toString('base64') } }],
+          },
+        },
+      ],
+    }),
+    { status: 200, headers: { 'Content-Type': 'application/json' } },
+  );
+}
+
+describe('synthesizePart y synthesizePreview con Google AI directo', () => {
+  it('envía x-goog-api-key (nunca en la URL), quita el prefijo google/ y decodifica PCM L16', async () => {
+    const whole = speech(SENTENCES, [0.6, 0.6, 0.6]);
+    fetchMock.mockResolvedValueOnce(googleAudioResponse(whole.pcm));
+
+    await run({ provider: 'google' });
+
+    expect(getProviderApiKey).toHaveBeenCalledWith('google');
+    expect(fetchMock).toHaveBeenCalledTimes(1);
+    const [url, init] = fetchMock.mock.calls[0];
+    expect(url).toBe('https://generativelanguage.googleapis.com/v1beta/models/gemini-3.8-flash-lite-tts:generateContent');
+    expect(String(url)).not.toContain(KEY);
+    expect((init?.headers as Record<string, string>)['x-goog-api-key']).toBe(KEY);
+    expect(JSON.parse(String(init?.body))).toEqual({
+      contents: [{ parts: [{ text: TEXT }] }],
+      generationConfig: {
+        responseModalities: ['AUDIO'],
+        speechConfig: {
+          voiceConfig: {
+            prebuiltVoiceConfig: { voiceName: VOICE },
+          },
+        },
+      },
+    });
+    expect(encodes[0].stdin.equals(whole.pcm)).toBe(true);
+    expect(readSidecar().cues.map((c) => c.text)).toEqual(SENTENCES);
+  });
+
+  it('extrae el PCM cuando Google devuelve contenedor audio/wav (24 kHz mono s16le)', async () => {
+    const whole = speech(SENTENCES, [0.6, 0.6, 0.6]);
+    fetchMock.mockResolvedValueOnce(googleAudioResponse(wavOf(whole.pcm), 'audio/wav'));
+
+    await run({ provider: 'google' });
+
+    expect(encodes[0].stdin.equals(whole.pcm)).toBe(true);
+  });
+
+  it('rechaza un WAV con frecuencia distinta de 24 kHz sin reintento', async () => {
+    const whole = speech(SENTENCES, [0.6, 0.6, 0.6]);
+    fetchMock.mockResolvedValueOnce(googleAudioResponse(wavOf(whole.pcm, 16_000), 'audio/wav'));
+
+    const err = await errorOf(run({ provider: 'google' }));
+    expect(err.message).toMatch(/Google AI devolvió un formato de audio inesperado/);
+    expect(fetchMock).toHaveBeenCalledTimes(1);
+  });
+
+  it('clasifica HTTP 400 API_KEY_INVALID de Google como error de API key sin reintento ni eco', async () => {
+    fetchMock.mockResolvedValueOnce(errorResponse(400, `{"error":{"message":"API_KEY_INVALID ${KEY}"}}`));
+
+    const err = await errorOf(run({ provider: 'google' }));
+    expect(err.message).toBe('Google AI rechazó la API key (HTTP 401). Revísala en /settings.');
+    expect(err.message).not.toContain(KEY);
+    expect(fetchMock).toHaveBeenCalledTimes(1);
+  });
+
+  it('sin key de Google AI falla antes de tocar la red', async () => {
+    vi.mocked(getProviderApiKey).mockReturnValueOnce(null);
+
+    const err = await errorOf(run({ provider: 'google' }));
+    expect(err.message).toBe('Falta la API key de Google AI (configúrala en /settings)');
+    expect(fetchMock).not.toHaveBeenCalled();
+  });
+
+  it('synthesizePreview con provider=google genera el MP3 directo', async () => {
+    const pcm = sentencePcm('Hallo! So klingt diese Stimme.');
+    fetchMock.mockResolvedValueOnce(googleAudioResponse(pcm));
+
+    const mp3 = await synthesizePreview({
+      provider: 'google',
+      model: MODEL,
+      voice: VOICE,
+      text: 'Hallo! So klingt diese Stimme.',
+    });
+
+    expect(mp3.equals(FAKE_MP3)).toBe(true);
+    expect(String(fetchMock.mock.calls[0][0])).toContain('generativelanguage.googleapis.com');
+  });
+});

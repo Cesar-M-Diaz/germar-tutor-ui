@@ -9,7 +9,13 @@ import {
   sessionDateFor,
   updateGenerationSettings,
 } from '../../../src/lib/generator/settings';
-import { DEFAULT_GENERATION_SETTINGS, GEMINI_TTS_VOICES, TTS_MODELS } from '../../../src/types/generation';
+import {
+  DEFAULT_GENERATION_SETTINGS,
+  GEMINI_TTS_VOICES,
+  RESEARCH_PROVIDERS,
+  TTS_MODELS,
+  TTS_PROVIDERS,
+} from '../../../src/types/generation';
 
 // Solo 'opencode-go' y 'other' existen en el config de proveedores de este test.
 vi.mock('../../../src/lib/providers', () => ({
@@ -132,6 +138,12 @@ describe('updateGenerationSettings', () => {
     [{ ttsModel: 'Google/gemini-3.8-flash-tts' }, 'ttsModel'],
     [{ ttsModel: '' }, 'ttsModel'],
     [{ ttsModel: null }, 'ttsModel'],
+    [{ ttsProvider: 'azure' }, 'ttsProvider'],
+    [{ ttsProvider: 'Google' }, 'ttsProvider'],
+    [{ ttsProvider: '' }, 'ttsProvider'],
+    [{ researchProvider: 'bing' }, 'researchProvider'],
+    [{ researchProvider: 'Google' }, 'researchProvider'],
+    [{ researchProvider: 42 }, 'researchProvider'],
     [{ ttsVoice: 'kore' }, 'ttsVoice'],
     [{ ttsVoice: 'Narrator' }, 'ttsVoice'],
     [{ ttsVoice: '' }, 'ttsVoice'],
@@ -152,9 +164,15 @@ describe('updateGenerationSettings', () => {
     expect(getGenerationSettings(db).runAt).toBe('06:30');
   });
 
-  it('accepts both voice models', () => {
+  it('accepts both voice models, both TTS providers, and all research providers', () => {
     for (const ttsModel of TTS_MODELS) {
       expect(updateGenerationSettings(db, { ttsModel }).ttsModel).toBe(ttsModel);
+    }
+    for (const ttsProvider of TTS_PROVIDERS) {
+      expect(updateGenerationSettings(db, { ttsProvider }).ttsProvider).toBe(ttsProvider);
+    }
+    for (const researchProvider of RESEARCH_PROVIDERS) {
+      expect(updateGenerationSettings(db, { researchProvider }).researchProvider).toBe(researchProvider);
     }
   });
 

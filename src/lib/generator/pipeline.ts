@@ -28,7 +28,7 @@ import {
 } from './feedFiles';
 import { renderResearchLog, researchTopic } from './research';
 import { markdownToSpeechText, splitIntoParts } from './speech';
-import { openRouterApiKey, synthesizePart } from './tts';
+import { synthesizePart, ttsApiKey } from './tts';
 import { countWords, translateToGerman, writeSpanish } from './writer';
 
 const PART_MIN_CHARS = 2000;
@@ -76,12 +76,12 @@ function removeTempsQuietly(outputDir: string, runId: string): void {
 }
 
 /**
- * Sin key de OpenRouter no hay audio: se avisa antes de gastar en investigación, redacción y
+ * Sin key del proveedor de voz no hay audio: se avisa antes de gastar en investigación, redacción y
  * traducción. El error es el mensaje en español tal cual, sin prefijo de paso.
  */
-function requireTtsKey(log: (line: string) => void): void {
+function requireTtsKey(ttsProvider: RunGenerationInput['settings']['ttsProvider'], log: (line: string) => void): void {
   try {
-    openRouterApiKey();
+    ttsApiKey(ttsProvider);
   } catch (err) {
     log(messageOf(err));
     throw err;
@@ -95,7 +95,7 @@ function requireTtsKey(log: (line: string) => void): void {
 export async function runGeneration(input: RunGenerationInput): Promise<RunGenerationResult> {
   validateInput(input);
   const { runId, topic, settings, sessionDate, onStep, log, signal } = input;
-  requireTtsKey(log);
+  requireTtsKey(settings.ttsProvider, log);
   const outputDir = getOutputDir();
   fs.mkdirSync(outputDir, { recursive: true });
 
@@ -111,7 +111,15 @@ export async function runGeneration(input: RunGenerationInput): Promise<RunGener
     const model = getModel(settings.providerId, settings.modelId, { sessionId: runId });
 
     enter('research');
-    const research = await researchTopic({ model, topic, sessionDate, log, signal });
+    const research = await researchTopic({
+      model,
+      topic,
+      sessionDate,
+      log,
+      signal,
+      researchProvider: settings.researchProvider,
+      googleModelId: settings.providerId === 'google' ? settings.modelId : undefined,
+    });
 
     enter('write');
     const spanishMd = await writeSpanish({ model, topic, research, log, signal });
@@ -149,13 +157,15 @@ export async function runGeneration(input: RunGenerationInput): Promise<RunGener
     );
 
     enter('audio');
+    const ttsLabel = settings.ttsProvider === 'google' ? 'Gemini directo' : 'Gemini';
     for (let i = 0; i < parts.length; i += 1) {
       assertNotCancelled(signal);
-      log(`Audio: parte ${i + 1}/${parts.length} (Gemini, ${settings.ttsVoice})`);
+      log(`Audio: parte ${i + 1}/${parts.length} (${ttsLabel}, ${settings.ttsVoice})`);
       await synthesizePart({
         text: parts[i],
         audioPath: path.join(outputDir, tempName(runId, audioFiles[i])),
         cuesPath: path.join(outputDir, tempName(runId, cuesFiles[i])),
+        provider: settings.ttsProvider,
         model: settings.ttsModel,
         voice: settings.ttsVoice,
         signal,
