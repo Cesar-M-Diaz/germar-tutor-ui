@@ -1,6 +1,10 @@
 import type { APIRoute } from 'astro';
 import { getDb } from '../../../../lib/database';
-import { deleteProviderKey, setProviderKey } from '../../../../lib/providerCredentials';
+import {
+  deleteProviderKey,
+  getServiceDefinition,
+  setProviderKey,
+} from '../../../../lib/providerCredentials';
 import {
   CONFIGURABLE_PROVIDERS,
   clearModelCache,
@@ -9,8 +13,15 @@ import {
 } from '../../../../lib/providers';
 import { isRecord, jsonError, methodNotAllowed } from '../../../../lib/api';
 
-const MIN_KEY_LENGTH = 10;
-const MAX_KEY_LENGTH = 500;
+interface KeyLimits {
+  min: number;
+  max: number;
+}
+
+/** Tokens de proveedores de IA: entre 10 y 500 caracteres. */
+const PROVIDER_KEY_LIMITS: KeyLimits = { min: 10, max: 500 };
+/** Tokens de servicios (las keys de Tavily son cortas): entre 10 y 200 caracteres. */
+const SERVICE_KEY_LIMITS: KeyLimits = { min: 10, max: 200 };
 
 /** Solo JSON: el cuerpo de PUT/POST nunca se interpreta como otro formato. */
 function isJsonRequest(request: Request): boolean {
@@ -18,17 +29,24 @@ function isJsonRequest(request: Request): boolean {
   return mediaType === 'application/json';
 }
 
-/** Resuelve el proveedor configurable del path, o devuelve la respuesta de error. */
-function findConfigurable(providerId: string | undefined): { id: string } | Response {
-  const config = providerId ? getProviderConfig(providerId) : null;
+/**
+ * Resuelve el destino del path: un servicio del catálogo (siempre configurable) o un
+ * proveedor de IA habilitado. Si no existe o no es configurable, devuelve la respuesta de error.
+ */
+function findConfigurable(
+  providerId: string | undefined,
+): { id: string; limits: KeyLimits } | Response {
+  if (!providerId) return jsonError(404, 'Provider not found');
+  if (getServiceDefinition(providerId)) return { id: providerId, limits: SERVICE_KEY_LIMITS };
+  const config = getProviderConfig(providerId);
   if (!config) return jsonError(404, 'Provider not found');
   if (!CONFIGURABLE_PROVIDERS.includes(config.id)) {
     return jsonError(400, 'Este proveedor todavía no admite configuración desde la UI');
   }
-  return { id: config.id };
+  return { id: config.id, limits: PROVIDER_KEY_LIMITS };
 }
 
-/** Guarda la key (cifrada) y devuelve el estado del proveedor, nunca la key. */
+/** Guarda la key (cifrada) y devuelve el estado del proveedor o servicio, nunca la key. */
 export const PUT: APIRoute = async ({ params, request }) => {
   if (!isJsonRequest(request)) return jsonError(415, 'Content-Type debe ser application/json');
   const target = findConfigurable(params.providerId);
@@ -44,8 +62,9 @@ export const PUT: APIRoute = async ({ params, request }) => {
     return jsonError(400, 'El cuerpo debe ser { "apiKey": string }');
   }
   const apiKey = body.apiKey.trim();
-  if (apiKey.length < MIN_KEY_LENGTH || apiKey.length > MAX_KEY_LENGTH) {
-    return jsonError(400, `El token debe tener entre ${MIN_KEY_LENGTH} y ${MAX_KEY_LENGTH} caracteres`);
+  const { min, max } = target.limits;
+  if (apiKey.length < min || apiKey.length > max) {
+    return jsonError(400, `El token debe tener entre ${min} y ${max} caracteres`);
   }
   if (/\s/.test(apiKey)) {
     return jsonError(400, 'El token no puede contener espacios');

@@ -2,6 +2,7 @@ import type {
   GenerationRun,
   GenerationSettings,
   GenerationTopic,
+  TtsModel,
   Weekday,
 } from '../types/generation';
 
@@ -119,4 +120,13 @@ export async function getSettings(): Promise<GenerationSettings> {
 export async function saveSettings(settings: GenerationSettings): Promise<GenerationSettings> {
   const res = await send('PUT', '/settings', settings);
   return (await res.json()) as GenerationSettings;
+}
+
+/**
+ * Muestra de audio (audio/mpeg) de una voz. El servidor la cachea, así que repetirla no
+ * vuelve a llamar al proveedor. Lanza GenerationApiError con el `{ error }` del servidor.
+ */
+export async function previewVoice({ model, voice }: { model: TtsModel; voice: string }): Promise<Blob> {
+  const res = await send('POST', '/voice-preview', { model, voice });
+  return res.blob();
 }

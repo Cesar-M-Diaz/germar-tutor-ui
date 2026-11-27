@@ -1,161 +1,241 @@
 /**
- * Síntesis de una parte de audio: lanza scripts/tts_edge.py con el texto por stdin.
- * Reintenta fallos de proceso (código distinto de 0 o timeout) con espera creciente;
- * tras cada intento verifica que existan el audio y un .cues.json con alineación.
+ * Audio de una parte con Gemini TTS vía OpenRouter (POST /api/v1/audio/speech).
+ *
+ * Una petición por parte (prosodia natural). Las fronteras entre frases no vienen de la API:
+ * se recuperan del propio audio (align.ts). Si no cuadran, se reintenta la parte entera una vez
+ * (Gemini no es determinista) y, si tampoco, se sintetiza frase a frase con 350 ms de silencio
+ * entre frases, de modo que los cues son exactos por construcción.
+ *
+ * El PCM se codifica a MP3 con ffmpeg y se guarda con extensión .ogg (contrato del feed).
+ * Los errores son mensajes fijos en español: nunca incluyen la API key ni cuerpos de respuesta.
  */
 import { spawn } from 'node:child_process';
 import fs from 'node:fs';
-import path from 'node:path';
-import { isRecord } from '../api';
+import type { TtsModel } from '../../types/generation';
+import { splitSentences } from '../cloze';
+import { getProviderApiKey } from '../providers';
+import { alignSentences, type AlignmentResult } from './align';
 
-const DEFAULT_TIMEOUT_MS = 180_000;
-const DEFAULT_BACKOFF_MS = [2_000, 5_000];
-const STDERR_MESSAGE_CHARS = 500;
-const STDERR_KEEP_BYTES = 4_000;
+const PROVIDER_ID = 'openrouter';
+const SPEECH_URL = 'https://openrouter.ai/api/v1/audio/speech';
+/** Gemini TTS devuelve PCM s16le, 24 kHz, mono (48 000 bytes por segundo). */
+const SAMPLE_RATE = 24_000;
+const BYTES_PER_SAMPLE = 2;
+const MAX_PCM_BYTES = 32 * 1024 * 1024;
+/** Margen antes de la voz: el resaltado empieza un poco antes de que se oiga la frase. */
+const LEAD_IN_SECONDS = 0.08;
+/**
+ * Retardo fijo que añade el MP3 al codificar por pipe: 576 muestras del codificador LAME +
+ * 529 del decodificador = 1105 muestras a 24 kHz ≈ 46 ms. Por pipe ffmpeg no escribe la
+ * cabecera LAME/Xing con ese dato, así que NINGÚN navegador lo recorta: el desfase es el
+ * mismo en todos y se compensa aquí (medido: voz a 0,546 s en el MP3 vs 0,500 s en el PCM).
+ */
+export const MP3_DELAY_SECONDS = 1105 / 24000;
+const SENTENCE_GAP_SECONDS = 0.35;
+const REQUEST_TIMEOUT_MS = 120_000;
+const DEFAULT_BACKOFF_MS: readonly number[] = [2_000, 5_000];
+const FFMPEG_TIMEOUT_MS = 120_000;
+const FFMPEG_STDERR_CHARS = 300;
+const MP3_BITRATE = '48k';
+
+const TIMEOUT_MESSAGE = 'OpenRouter tardó demasiado en responder.';
+const NETWORK_MESSAGE = 'No se pudo conectar con OpenRouter.';
+const BAD_FORMAT_MESSAGE = 'OpenRouter devolvió un formato de audio inesperado (se esperaba PCM de 24 kHz mono).';
+const BAD_AUDIO_MESSAGE = 'OpenRouter devolvió un audio vacío, incompleto o demasiado grande.';
+const CANCELLED_MESSAGE = 'Generación cancelada';
+const MISSING_KEY_MESSAGE = 'Falta la API key de OpenRouter (configúrala en /settings)';
+
+/** Error para mostrar al usuario. `retryable` marca los fallos transitorios (red, timeout, 429, 5xx). */
+export class TtsError extends Error {
+  readonly retryable: boolean;
+
+  constructor(message: string, retryable = false) {
+    super(message);
+    this.name = 'TtsError';
+    this.retryable = retryable;
+  }
+}
+
+export class MissingApiKeyError extends TtsError {
+  constructor() {
+    super(MISSING_KEY_MESSAGE);
+    this.name = 'MissingApiKeyError';
+  }
+}
+
+/** Solo para tests: tiempo máximo por petición y esperas antes de cada reintento. */
+export interface SpeechTransportOptions {
+  requestTimeoutMs?: number;
+  backoffMs?: readonly number[];
+}
 
 export interface SynthesizePartInput {
+  /** Texto de la parte: frases completas (2000–2500 caracteres). */
   text: string;
-  /** Ruta del audio de salida (la extensión .ogg es el contrato del feed; el contenido es MP3). */
+  /** Destino del audio. La extensión .ogg es el contrato del feed; el contenido es MP3. */
   audioPath: string;
-  /** Ruta del sidecar de alineación `.cues.json`. */
+  /** Destino del sidecar de alineación `.cues.json`. */
   cuesPath: string;
+  model: TtsModel;
+  voice: string;
   signal?: AbortSignal;
-  /** Solo para tests: tiempo máximo por intento. */
-  timeoutMs?: number;
-  /** Solo para tests: esperas antes de cada reintento (el número de reintentos es su longitud). */
-  backoffMs?: number[];
+  /** Una línea por evento; indica qué camino de alineación se usó. */
+  log?: (line: string) => void;
+  transport?: SpeechTransportOptions;
 }
 
-/** Error que no se reintenta (ejecutable ausente, salida incompleta tras código 0…). */
-class TtsFatalError extends Error {}
-
-function abortError(): Error {
-  return new Error('Generación cancelada');
+export interface SynthesizePreviewInput {
+  model: TtsModel;
+  voice: string;
+  text: string;
+  signal?: AbortSignal;
+  transport?: SpeechTransportOptions;
 }
 
-export function ttsPython(): string {
-  return process.env.TTS_PYTHON?.trim() || 'python3';
+interface Cue {
+  offset: number;
+  duration: number;
+  text: string;
 }
 
-export function ttsScriptPath(): string {
-  return path.resolve(process.cwd(), 'scripts', 'tts_edge.py');
+interface SpeechRequest {
+  apiKey: string;
+  model: TtsModel;
+  voice: string;
+  input: string;
+  signal?: AbortSignal;
+  timeoutMs: number;
+  backoffMs: readonly number[];
 }
 
-interface AttemptResult {
-  code: number | null;
-  signal: NodeJS.Signals | null;
-  stderr: string;
-  timedOut: boolean;
+/** Key de OpenRouter (BD primero, luego OPENROUTER_API_KEY). Lanza MissingApiKeyError si no hay. */
+export function openRouterApiKey(): string {
+  const key = getProviderApiKey(PROVIDER_ID)?.trim();
+  if (!key) throw new MissingApiKeyError();
+  return key;
 }
 
-function runOnce(
-  text: string,
-  audioPath: string,
-  cuesPath: string,
-  timeoutMs: number,
-  signal: AbortSignal | undefined,
-): Promise<AttemptResult> {
-  return new Promise<AttemptResult>((resolve, reject) => {
-    if (signal?.aborted) {
-      reject(abortError());
-      return;
+/**
+ * Sintetiza el audio y el sidecar de cues de una parte. Camino normal: una petición, alineación
+ * por silencios. Si no cuadra: reintento de la parte entera y, si tampoco, frase a frase.
+ */
+export async function synthesizePart(input: SynthesizePartInput): Promise<void> {
+  const { text, audioPath, cuesPath, model, voice, signal } = input;
+  const log = input.log ?? (() => {});
+  const sentences = splitSentences(text);
+  if (sentences.length === 0) throw new TtsError('El texto de la parte está vacío.');
+  throwIfCancelled(signal);
+
+  const request = { apiKey: openRouterApiKey(), model, voice, signal, ...transportOf(input.transport) };
+
+  const whole = await synthesizeWhole(text, sentences, request);
+  let audio: Synthesized;
+  if (whole.alignment.confidence.ok) {
+    log('Audio: parte alineada');
+    audio = { pcm: whole.pcm, starts: whole.alignment.starts, speechEnd: whole.alignment.speechEnd };
+  } else {
+    const firstReason = whole.alignment.confidence.reason ?? 'sin alineación';
+    const retry = await synthesizeWhole(text, sentences, request);
+    if (retry.alignment.confidence.ok) {
+      log(`Audio: reintento (la primera síntesis no cuadró: ${firstReason})`);
+      audio = { pcm: retry.pcm, starts: retry.alignment.starts, speechEnd: retry.alignment.speechEnd };
+    } else {
+      const retryReason = retry.alignment.confidence.reason ?? 'sin alineación';
+      log(`Audio: frase a frase (la síntesis completa no cuadró ni en el reintento: ${retryReason})`);
+      audio = await synthesizeEachSentence(sentences, request);
     }
-    const child = spawn(ttsPython(), [ttsScriptPath(), audioPath, cuesPath], {
-      stdio: ['pipe', 'pipe', 'pipe'],
-      env: { ...process.env, PYTHONUTF8: '1' },
-      windowsHide: true,
-    });
+  }
 
-    const stderrChunks: Buffer[] = [];
-    let stderrBytes = 0;
-    let timedOut = false;
-    let settled = false;
+  throwIfCancelled(signal);
+  const mp3 = await encodeMp3(audio.pcm);
+  const cues = buildCues(sentences, audio.starts, audio.speechEnd);
+  const sidecar = { voice: `${model}:${voice}`, text: sentences.join(' '), cues };
+  await fs.promises.writeFile(audioPath, mp3);
+  await fs.promises.writeFile(cuesPath, JSON.stringify(sidecar, null, 2));
+}
 
-    const onAbort = (): void => {
-      child.kill('SIGKILL');
-    };
-    const timer = setTimeout(() => {
-      timedOut = true;
-      child.kill('SIGKILL');
-    }, timeoutMs);
-    const cleanup = (): void => {
-      clearTimeout(timer);
-      signal?.removeEventListener('abort', onAbort);
-    };
-    signal?.addEventListener('abort', onAbort, { once: true });
+/** MP3 de un texto corto en una sola petición, sin alineación (vista previa de voces). */
+export async function synthesizePreview(input: SynthesizePreviewInput): Promise<Buffer> {
+  throwIfCancelled(input.signal);
+  const pcm = await requestPcm({
+    apiKey: openRouterApiKey(),
+    model: input.model,
+    voice: input.voice,
+    input: input.text,
+    signal: input.signal,
+    ...transportOf(input.transport),
+  });
+  return encodeMp3(pcm);
+}
 
-    child.stdout?.resume();
-    child.stderr?.on('data', (chunk: Buffer | string) => {
-      const buffer = Buffer.from(chunk);
-      stderrChunks.push(buffer);
-      stderrBytes += buffer.length;
-      while (stderrBytes > STDERR_KEEP_BYTES && stderrChunks.length > 1) {
-        stderrBytes -= stderrChunks.shift()?.length ?? 0;
-      }
-    });
-    // Python puede terminar antes de leer stdin (EPIPE): el resultado lo dice el código de salida.
-    child.stdin?.on('error', () => {});
+interface Synthesized {
+  pcm: Buffer;
+  starts: number[];
+  speechEnd: number;
+}
 
-    child.on('error', (err) => {
-      if (settled) return;
-      settled = true;
-      cleanup();
-      reject(new TtsFatalError(`No se pudo ejecutar ${ttsPython()}: ${err.message}`));
-    });
-    child.on('close', (code, exitSignal) => {
-      if (settled) return;
-      settled = true;
-      cleanup();
-      resolve({
-        code,
-        signal: exitSignal,
-        stderr: Buffer.concat(stderrChunks).toString('utf-8'),
-        timedOut,
-      });
-    });
+async function synthesizeWhole(
+  text: string,
+  sentences: readonly string[],
+  request: Omit<SpeechRequest, 'input'>,
+): Promise<{ pcm: Buffer; alignment: AlignmentResult }> {
+  const pcm = await requestPcm({ ...request, input: text });
+  const alignment = alignSentences(sentences, pcmToSamples(pcm), SAMPLE_RATE);
+  return { pcm, alignment };
+}
 
-    child.stdin?.end(text, 'utf-8');
+/** Frase a frase con silencios de 350 ms: cada inicio es la posición exacta en el audio final. */
+async function synthesizeEachSentence(
+  sentences: readonly string[],
+  request: Omit<SpeechRequest, 'input'>,
+): Promise<Synthesized> {
+  const gap = Buffer.alloc(Math.round(SENTENCE_GAP_SECONDS * SAMPLE_RATE) * BYTES_PER_SAMPLE);
+  const chunks: Buffer[] = [];
+  const starts: number[] = [];
+  let cursor = 0;
+  for (let index = 0; index < sentences.length; index += 1) {
+    if (index > 0) {
+      chunks.push(gap);
+      cursor += pcmSeconds(gap);
+    }
+    const pcm = await requestPcm({ ...request, input: sentences[index] });
+    starts.push(cursor);
+    chunks.push(pcm);
+    cursor += pcmSeconds(pcm);
+  }
+  return { pcm: Buffer.concat(chunks), starts, speechEnd: cursor };
+}
+
+function buildCues(sentences: readonly string[], starts: readonly number[], speechEnd: number): Cue[] {
+  const offsets = starts.map((start) => round3(Math.max(0, start + MP3_DELAY_SECONDS - LEAD_IN_SECONDS)));
+  return sentences.map((text, k) => {
+    const offset = offsets[k];
+    // La última frase dura hasta el final de la voz; las demás, hasta la siguiente frase.
+    const next = k + 1 < offsets.length ? offsets[k + 1] : round3(Math.max(speechEnd + MP3_DELAY_SECONDS, offset));
+    return { offset, duration: round3(next - offset), text };
   });
 }
 
-function stderrTail(stderr: string): string {
-  const trimmed = stderr.trim();
-  if (!trimmed) return '(sin mensaje de error)';
-  return trimmed.length > STDERR_MESSAGE_CHARS ? `…${trimmed.slice(-STDERR_MESSAGE_CHARS)}` : trimmed;
+function transportOf(options?: SpeechTransportOptions): Pick<SpeechRequest, 'timeoutMs' | 'backoffMs'> {
+  return {
+    timeoutMs: options?.requestTimeoutMs ?? REQUEST_TIMEOUT_MS,
+    backoffMs: options?.backoffMs ?? DEFAULT_BACKOFF_MS,
+  };
 }
 
-function removeIfExists(file: string): void {
-  fs.rmSync(file, { force: true });
-}
-
-/** Comprueba que el script dejó el audio y un sidecar con alineación. */
-function verifyOutputs(audioPath: string, cuesPath: string): void {
-  if (!fs.existsSync(audioPath) || fs.statSync(audioPath).size === 0) {
-    throw new TtsFatalError('el script terminó sin escribir el audio');
-  }
-  if (!fs.existsSync(cuesPath)) {
-    throw new TtsFatalError('el script terminó sin escribir el archivo de cues');
-  }
-  let parsed: unknown;
-  try {
-    parsed = JSON.parse(fs.readFileSync(cuesPath, 'utf-8'));
-  } catch {
-    throw new TtsFatalError('el archivo de cues no es JSON válido');
-  }
-  if (!isRecord(parsed) || !Array.isArray(parsed.cues) || parsed.cues.length === 0) {
-    throw new TtsFatalError('el archivo de cues no tiene alineación (lista "cues" vacía)');
-  }
+function throwIfCancelled(signal: AbortSignal | undefined): void {
+  if (signal?.aborted) throw new TtsError(CANCELLED_MESSAGE);
 }
 
 function sleep(ms: number, signal: AbortSignal | undefined): Promise<void> {
   return new Promise<void>((resolve, reject) => {
     if (signal?.aborted) {
-      reject(abortError());
+      reject(new TtsError(CANCELLED_MESSAGE));
       return;
     }
     const onAbort = (): void => {
       clearTimeout(timer);
-      reject(abortError());
+      reject(new TtsError(CANCELLED_MESSAGE));
     };
     const timer = setTimeout(() => {
       signal?.removeEventListener('abort', onAbort);
@@ -165,31 +245,199 @@ function sleep(ms: number, signal: AbortSignal | undefined): Promise<void> {
   });
 }
 
-/**
- * Genera el audio y el sidecar de cues de un texto. Lanza si, tras los reintentos,
- * el proceso sigue fallando, o si la salida está incompleta.
- */
-export async function synthesizePart(input: SynthesizePartInput): Promise<void> {
-  const { text, audioPath, cuesPath, signal } = input;
-  if (!text.trim()) throw new Error('El texto de la parte está vacío');
-  const timeoutMs = input.timeoutMs ?? DEFAULT_TIMEOUT_MS;
-  const backoff = input.backoffMs ?? DEFAULT_BACKOFF_MS;
-
-  let lastProblem = '';
-  for (let attempt = 0; attempt <= backoff.length; attempt += 1) {
-    if (attempt > 0) await sleep(backoff[attempt - 1], signal);
-    removeIfExists(audioPath);
-    removeIfExists(cuesPath);
-
-    const outcome = await runOnce(text, audioPath, cuesPath, timeoutMs, signal);
-    if (signal?.aborted) throw abortError();
-    if (outcome.code === 0) {
-      verifyOutputs(audioPath, cuesPath);
-      return;
+/** Petición de PCM con reintentos (red, timeout, 429, 5xx). Los 400/401/403 no se reintentan. */
+async function requestPcm(request: SpeechRequest): Promise<Buffer> {
+  for (let attempt = 0; ; attempt += 1) {
+    throwIfCancelled(request.signal);
+    try {
+      return await requestPcmOnce(request);
+    } catch (err) {
+      throwIfCancelled(request.signal);
+      const canRetry = err instanceof TtsError && err.retryable && attempt < request.backoffMs.length;
+      if (!canRetry) throw err;
+      await sleep(request.backoffMs[attempt], request.signal);
     }
-    lastProblem = outcome.timedOut
-      ? `tiempo de espera agotado (${Math.round(timeoutMs / 1000)} s)`
-      : `código de salida ${outcome.code ?? outcome.signal ?? 'desconocido'}: ${stderrTail(outcome.stderr)}`;
   }
-  throw new Error(`No se pudo generar el audio tras ${backoff.length + 1} intentos: ${lastProblem}`);
+}
+
+async function requestPcmOnce(request: SpeechRequest): Promise<Buffer> {
+  const timeout = AbortSignal.timeout(request.timeoutMs);
+  const signal = request.signal ? AbortSignal.any([request.signal, timeout]) : timeout;
+  // Si el tiempo se agotó, el motivo es el timeout; si no, fue un fallo de red.
+  const transportFailure = (): TtsError =>
+    timeout.aborted ? new TtsError(TIMEOUT_MESSAGE, true) : new TtsError(NETWORK_MESSAGE, true);
+
+  let response: Response;
+  try {
+    response = await fetch(SPEECH_URL, {
+      method: 'POST',
+      redirect: 'error',
+      signal,
+      headers: {
+        Authorization: `Bearer ${request.apiKey}`,
+        'Content-Type': 'application/json',
+        Accept: 'audio/pcm',
+      },
+      body: JSON.stringify({
+        model: request.model,
+        input: request.input,
+        voice: request.voice,
+        response_format: 'pcm',
+      }),
+    });
+  } catch {
+    throw transportFailure();
+  }
+
+  if (!response.ok) {
+    discardBody(response);
+    throw httpError(response.status);
+  }
+  if (!isPcmResponse(response.headers)) {
+    discardBody(response);
+    throw new TtsError(BAD_FORMAT_MESSAGE);
+  }
+  try {
+    return await readPcm(response);
+  } catch (err) {
+    if (err instanceof TtsError) throw err;
+    throw transportFailure();
+  }
+}
+
+function httpError(status: number): TtsError {
+  if (status === 401 || status === 403) {
+    return new TtsError(`OpenRouter rechazó la API key (HTTP ${status}). Revísala en /settings.`);
+  }
+  if (status === 429) return new TtsError('OpenRouter está limitando las peticiones (HTTP 429).', true);
+  if (status >= 500) return new TtsError(`OpenRouter no responde (HTTP ${status}).`, true);
+  return new TtsError(`OpenRouter rechazó la petición de audio (HTTP ${status}).`);
+}
+
+function discardBody(response: Response): void {
+  void response.body?.cancel().catch(() => {});
+}
+
+/** Content-Type audio/pcm con la forma esperada (24 kHz, mono si el servidor lo declara). */
+function isPcmResponse(headers: Headers): boolean {
+  const [type, ...params] = (headers.get('content-type') ?? '')
+    .toLowerCase()
+    .split(';')
+    .map((part) => part.trim());
+  const param = (name: string): string | undefined => {
+    for (const part of params) {
+      const [key, value] = part.split('=').map((text) => text.trim());
+      if (key === name) return value;
+    }
+    return undefined;
+  };
+  const rate = param('rate');
+  const channels = param('channels');
+  return (
+    type === 'audio/pcm' &&
+    (rate === undefined || rate === String(SAMPLE_RATE)) &&
+    (channels === undefined || channels === '1')
+  );
+}
+
+async function readPcm(response: Response): Promise<Buffer> {
+  const declared = response.headers.get('content-length');
+  if (declared !== null && (!/^\d+$/.test(declared) || Number(declared) > MAX_PCM_BYTES)) {
+    discardBody(response);
+    throw new TtsError(BAD_AUDIO_MESSAGE);
+  }
+  if (!response.body) throw new TtsError(BAD_AUDIO_MESSAGE);
+
+  const reader = response.body.getReader();
+  const chunks: Buffer[] = [];
+  let size = 0;
+  try {
+    for (;;) {
+      const { done, value } = await reader.read();
+      if (done) break;
+      size += value.byteLength;
+      if (size > MAX_PCM_BYTES) throw new TtsError(BAD_AUDIO_MESSAGE);
+      chunks.push(Buffer.from(value));
+    }
+  } finally {
+    void reader.cancel().catch(() => {});
+  }
+  if (size === 0 || size % BYTES_PER_SAMPLE !== 0) throw new TtsError(BAD_AUDIO_MESSAGE);
+  return Buffer.concat(chunks, size);
+}
+
+/** PCM s16le (little-endian, sin depender de la alineación del Buffer) → muestras. */
+function pcmToSamples(pcm: Buffer): Int16Array {
+  const samples = new Int16Array(pcm.length / BYTES_PER_SAMPLE);
+  for (let i = 0; i < samples.length; i += 1) {
+    samples[i] = pcm.readInt16LE(i * BYTES_PER_SAMPLE);
+  }
+  return samples;
+}
+
+function pcmSeconds(pcm: Buffer): number {
+  return pcm.length / (SAMPLE_RATE * BYTES_PER_SAMPLE);
+}
+
+/** PCM s16le 24 kHz mono → MP3 48 kbps mono por ffmpeg (sin shell; PCM por stdin). */
+function encodeMp3(pcm: Buffer): Promise<Buffer> {
+  return new Promise<Buffer>((resolve, reject) => {
+    const args = [
+      '-loglevel', 'error',
+      '-f', 's16le',
+      '-ar', String(SAMPLE_RATE),
+      '-ac', '1',
+      '-i', 'pipe:0',
+      '-b:a', MP3_BITRATE,
+      '-f', 'mp3',
+      'pipe:1',
+    ];
+    const child = spawn('ffmpeg', args, { stdio: ['pipe', 'pipe', 'pipe'], windowsHide: true });
+    const out: Buffer[] = [];
+    let stderr = '';
+    let settled = false;
+    const finish = (action: () => void): void => {
+      if (settled) return;
+      settled = true;
+      clearTimeout(timer);
+      action();
+    };
+    const timer = setTimeout(() => {
+      child.kill('SIGKILL');
+      finish(() => reject(new TtsError('ffmpeg tardó demasiado en codificar el audio.')));
+    }, FFMPEG_TIMEOUT_MS);
+
+    child.stdout?.on('data', (chunk: Buffer) => out.push(chunk));
+    child.stderr?.on('data', (chunk: Buffer) => {
+      stderr = (stderr + chunk.toString('utf-8')).slice(-FFMPEG_STDERR_CHARS);
+    });
+    // ffmpeg puede terminar antes de leer todo el PCM (EPIPE); el código de salida dice el resultado.
+    child.stdin?.on('error', () => {});
+    child.on('error', (err: NodeJS.ErrnoException) => {
+      finish(() =>
+        reject(
+          err.code === 'ENOENT'
+            ? new TtsError('ffmpeg no está instalado')
+            : new TtsError('ffmpeg no se pudo ejecutar.'),
+        ),
+      );
+    });
+    child.on('close', (code) => {
+      finish(() => {
+        if (code !== 0) {
+          const detail = stderr.trim();
+          reject(new TtsError(`ffmpeg falló al codificar el audio (código ${code ?? 'desconocido'})${detail ? `: ${detail}` : '.'}`));
+          return;
+        }
+        const mp3 = Buffer.concat(out);
+        if (mp3.length === 0) reject(new TtsError('ffmpeg no produjo audio.'));
+        else resolve(mp3);
+      });
+    });
+    child.stdin?.end(pcm);
+  });
+}
+
+function round3(value: number): number {
+  return Math.round(value * 1000) / 1000;
 }

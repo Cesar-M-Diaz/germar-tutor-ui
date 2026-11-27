@@ -26,7 +26,6 @@ swap_size_mb = 512
   NODE_OPTIONS = "--max-old-space-size=192"
   FEED_OUTPUT_DIR = "/data/feed"
   DATA_DIR = "/data/db"
-  TTS_PYTHON = "/opt/venv/bin/python"
 
 [deploy]
   # "immediate" replaces the machine without waiting for health checks. canary and

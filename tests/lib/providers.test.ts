@@ -5,6 +5,7 @@ import path from 'node:path';
 import { generateText } from 'ai';
 import { createOpenAICompatible } from '@ai-sdk/openai-compatible';
 import {
+  CONFIGURABLE_PROVIDERS,
   loadProvidersConfig,
   getAvailableProviders,
   getProviderConfig,
@@ -14,7 +15,9 @@ import {
   fetchProviderModels,
   clearModelCache,
   classifyProviderError,
+  getProviderSettingsEntry,
   listProviderSettings,
+  probeService,
   ProviderRequestError,
 } from '../../src/lib/providers';
 import { getDb, resetDb } from '../../src/lib/database';
@@ -38,6 +41,7 @@ beforeEach(() => {
   process.env.DATA_DIR = dataDir;
   process.env.SECRETS_KEY = 'providers-lib-test-key';
   for (const env of PROVIDER_KEY_ENVS) delete process.env[env];
+  delete process.env.TAVILY_API_KEY;
   clearModelCache();
   vi.mocked(createOpenAICompatible).mockClear();
 });
@@ -444,5 +448,158 @@ describe('OpenRouter reasoning serialization (integration)', () => {
     expect(capturedBody).not.toBeNull();
     expect(capturedBody!.reasoning).toEqual({ effort: 'medium' });
     expect(capturedBody!).not.toHaveProperty('reasoning_effort');
+  });
+});
+
+describe('settings catalog: OpenRouter and services', () => {
+  it('makes OpenRouter configurable next to OpenCode Go', () => {
+    expect(CONFIGURABLE_PROVIDERS).toEqual(['opencode-go', 'openrouter']);
+  });
+
+  it('describes OpenRouter as the voice provider, optionally a text model', () => {
+    expect(getProviderSettingsEntry('openrouter')).toMatchObject({
+      kind: 'provider',
+      configurable: true,
+      description: 'Se usa para la voz (Gemini TTS) y, opcionalmente, como modelo de texto.',
+    });
+  });
+
+  it('lists Tavily as a configurable service after the AI providers, outside the model selector', () => {
+    const entries = listProviderSettings();
+
+    expect(entries[entries.length - 1]).toMatchObject({
+      id: 'tavily',
+      name: 'Tavily',
+      kind: 'service',
+      configurable: true,
+      description: 'Búsqueda web de noticias para la generación',
+      hasKey: false,
+      source: null,
+    });
+    expect(entries.filter((e) => e.kind === 'provider').map((e) => e.id)).not.toContain('tavily');
+    expect(getAvailableProviders().map((p) => p.id)).not.toContain('tavily');
+  });
+
+  it('reports a Tavily key by source: the one saved in the UI first, then TAVILY_API_KEY', () => {
+    process.env.TAVILY_API_KEY = 'tvly-env-0000000000';
+    expect(getProviderSettingsEntry('tavily')).toMatchObject({
+      hasKey: true,
+      source: 'env',
+      keyHint: null,
+      updatedAt: null,
+    });
+
+    setProviderKey(getDb(), 'tavily', 'tvly-ui-key-9999wxyz');
+    expect(getProviderSettingsEntry('tavily')).toMatchObject({
+      kind: 'service',
+      hasKey: true,
+      source: 'db',
+      keyHint: '…wxyz',
+    });
+    expect(JSON.stringify(listProviderSettings())).not.toContain('tvly-ui-key-9999wxyz');
+  });
+
+  it('returns null for an id that is neither a provider nor a service', () => {
+    expect(getProviderSettingsEntry('nonexistent')).toBeNull();
+  });
+
+  it('resolves an OpenRouter key saved from the UI over OPENROUTER_API_KEY', () => {
+    process.env.OPENROUTER_API_KEY = 'env-or-0000000000';
+    setProviderKey(getDb(), 'openrouter', 'ui-or-1111111111');
+
+    expect(getProviderApiKey('openrouter')).toBe('ui-or-1111111111');
+  });
+
+  it('reads OpenRouter /models payloads: ids only, extra fields and id-less entries ignored', async () => {
+    process.env.OPENROUTER_API_KEY = 'env-or-0000000000';
+    mockFetch(
+      () =>
+        new Response(
+          JSON.stringify({
+            data: [
+              {
+                id: 'google/gemini-2.5-flash',
+                name: 'Google: Gemini 2.5 Flash',
+                created: 1,
+                context_length: 1048576,
+                pricing: { prompt: '0' },
+              },
+              { name: 'entry without id' },
+              { id: 'openrouter/auto', name: 'Auto Router' },
+            ],
+          }),
+          { status: 200, headers: { 'Content-Type': 'application/json' } },
+        ),
+    );
+
+    expect(await fetchProviderModels('openrouter', { bypassCache: true })).toEqual([
+      { id: 'google/gemini-2.5-flash', name: 'google/gemini-2.5-flash' },
+      { id: 'openrouter/auto', name: 'openrouter/auto' },
+    ]);
+  });
+
+  it('answers an empty model list when the payload has no data array', async () => {
+    process.env.OPENROUTER_API_KEY = 'env-or-0000000000';
+    mockFetch(() => new Response(JSON.stringify({ error: 'unexpected' }), { status: 200 }));
+
+    expect(await fetchProviderModels('openrouter', { bypassCache: true })).toEqual([]);
+  });
+});
+
+describe('probeService: Tavily check', () => {
+  const TAVILY = 'tvly-probe-0123456789abcdef';
+
+  it('sends one minimal search with the key as a bearer token and reports ok', async () => {
+    const fetchSpy = mockFetch(() => new Response(JSON.stringify({ results: [] }), { status: 200 }));
+
+    expect(await probeService('tavily', TAVILY)).toEqual({ ok: true });
+    expect(fetchSpy).toHaveBeenCalledTimes(1);
+    const [url, init] = fetchSpy.mock.calls[0] as unknown as [string, RequestInit];
+    expect(url).toBe('https://api.tavily.com/search');
+    expect(init.method).toBe('POST');
+    expect((init.headers as Record<string, string>).Authorization).toBe(`Bearer ${TAVILY}`);
+    expect(JSON.parse(String(init.body))).toEqual({ query: 'Bundestag', max_results: 1, search_depth: 'basic' });
+    expect(init.signal).toBeInstanceOf(AbortSignal);
+  });
+
+  it.each([
+    [401, 'auth'],
+    [403, 'auth'],
+    [429, 'rate_limit'],
+    [432, 'rate_limit'],
+    [400, 'unknown'],
+    [500, 'unknown'],
+  ])('maps HTTP %i to %s and never echoes the response body', async (status, error) => {
+    mockFetch(() => new Response(JSON.stringify({ error: TAVILY }), { status }));
+
+    const result = await probeService('tavily', TAVILY);
+    expect(result).toEqual({ ok: false, error });
+    expect(JSON.stringify(result)).not.toContain(TAVILY);
+  });
+
+  it('maps unreachable hosts and timeouts to network', async () => {
+    mockFetch(() => {
+      throw new TypeError('fetch failed');
+    });
+    expect(await probeService('tavily', TAVILY)).toEqual({ ok: false, error: 'network' });
+
+    mockFetch(() => {
+      throw Object.assign(new Error('The operation was aborted due to timeout'), { name: 'TimeoutError' });
+    });
+    expect(await probeService('tavily', TAVILY)).toEqual({ ok: false, error: 'network' });
+  });
+
+  it('maps any other failure to unknown', async () => {
+    mockFetch(() => {
+      throw new Error('something else');
+    });
+    expect(await probeService('tavily', TAVILY)).toEqual({ ok: false, error: 'unknown' });
+  });
+
+  it('answers unknown without any request for a service without a probe', async () => {
+    const fetchSpy = mockFetch(() => new Response('{}', { status: 200 }));
+
+    expect(await probeService('no-such-service', TAVILY)).toEqual({ ok: false, error: 'unknown' });
+    expect(fetchSpy).not.toHaveBeenCalled();
   });
 });

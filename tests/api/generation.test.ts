@@ -2,7 +2,7 @@ import { describe, it, expect, vi, beforeEach, afterEach } from 'vitest';
 import fs from 'node:fs';
 import path from 'node:path';
 import os from 'node:os';
-import { DEFAULT_GENERATION_SETTINGS, type RunGenerationResult } from '../../src/types/generation';
+import { DEFAULT_GENERATION_SETTINGS, type RunGenerationResult, type TtsModel } from '../../src/types/generation';
 import { resetDb } from '../../src/lib/database';
 import { waitForGenerationIdle } from '../../src/lib/generator/queue';
 import { GET as topicsGet, POST as topicsPost, ALL as topicsAll } from '../../src/pages/api/generation/topics/index';
@@ -10,6 +10,7 @@ import { PATCH as topicPatch, DELETE as topicDelete, ALL as topicItemAll } from 
 import { POST as runPost, ALL as runAll } from '../../src/pages/api/generation/topics/[id]/run';
 import { GET as runsGet, ALL as runsAll } from '../../src/pages/api/generation/runs';
 import { GET as settingsGet, PUT as settingsPut, ALL as settingsAll } from '../../src/pages/api/generation/settings';
+import { GenerationApiError, previewVoice } from '../../src/lib/generationClient';
 
 // El pipeline real llama a un LLM: en estos tests se sustituye por un fake.
 const pipeline = vi.hoisted(() => ({ runGeneration: vi.fn() }));
@@ -361,9 +362,115 @@ describe('GET and PUT /api/generation/settings', () => {
     expect(wrongType.status).toBe(415);
   });
 
+  it('defaults the voice to Gemini Flash Lite with Kore', async () => {
+    const body = await (await settingsGet(ctx(request(SETTINGS_URL, 'GET')))).json();
+    expect(body).toMatchObject({ ttsModel: 'google/gemini-3.8-flash-lite-tts', ttsVoice: 'Kore' });
+  });
+
+  it('saves the voice model and voice, and keeps them when other fields change', async () => {
+    const res = await settingsPut(
+      ctx(request(SETTINGS_URL, 'PUT', { ttsModel: 'google/gemini-3.8-flash-tts', ttsVoice: 'Zephyr' })),
+    );
+
+    expect(res.status).toBe(200);
+    expect(await res.json()).toEqual({
+      ...DEFAULT_GENERATION_SETTINGS,
+      ttsModel: 'google/gemini-3.8-flash-tts',
+      ttsVoice: 'Zephyr',
+    });
+
+    const later = await settingsPut(ctx(request(SETTINGS_URL, 'PUT', { runAt: '06:30' })));
+    expect(await later.json()).toMatchObject({
+      runAt: '06:30',
+      ttsModel: 'google/gemini-3.8-flash-tts',
+      ttsVoice: 'Zephyr',
+    });
+  });
+
+  it('answers 400 with the field for an unknown voice model', async () => {
+    const res = await settingsPut(ctx(request(SETTINGS_URL, 'PUT', { ttsModel: 'openai/tts-1' })));
+
+    expect(res.status).toBe(400);
+    const body = await res.json();
+    expect(body.field).toBe('ttsModel');
+    expect(body.error).toMatch(/ttsModel/);
+  });
+
+  it('answers 400 with the field for a voice that is not in the list (case-sensitive)', async () => {
+    const res = await settingsPut(ctx(request(SETTINGS_URL, 'PUT', { ttsVoice: 'kore' })));
+
+    expect(res.status).toBe(400);
+    expect((await res.json()).field).toBe('ttsVoice');
+  });
+
+  it('saves nothing when a voice field is invalid, even if the other fields are valid', async () => {
+    const res = await settingsPut(ctx(request(SETTINGS_URL, 'PUT', { runAt: '06:30', ttsVoice: 'Nadie' })));
+
+    expect(res.status).toBe(400);
+    const stored = await (await settingsGet(ctx(request(SETTINGS_URL, 'GET')))).json();
+    expect(stored).toEqual(DEFAULT_GENERATION_SETTINGS);
+  });
+
   it('answers 405 with Allow for other methods', async () => {
     const res = await settingsAll(ctx(request(SETTINGS_URL, 'DELETE')));
     expect(res.status).toBe(405);
     expect(res.headers.get('Allow')).toBe('GET, PUT');
+  });
+});
+
+describe('generationClient.previewVoice', () => {
+  const PREVIEW: { model: TtsModel; voice: string } = { model: 'google/gemini-3.8-flash-tts', voice: 'Zephyr' };
+  const fetchMock = vi.fn();
+
+  beforeEach(() => {
+    fetchMock.mockReset();
+    vi.stubGlobal('fetch', fetchMock);
+  });
+
+  afterEach(() => {
+    vi.unstubAllGlobals();
+  });
+
+  it('posts the model and voice as JSON and resolves to the audio blob', async () => {
+    fetchMock.mockResolvedValueOnce(
+      new Response(new Uint8Array([1, 2, 3]), { status: 200, headers: { 'Content-Type': 'audio/mpeg' } }),
+    );
+
+    const blob = await previewVoice(PREVIEW);
+
+    expect(blob).toBeInstanceOf(Blob);
+    expect(blob.type).toBe('audio/mpeg');
+    expect(blob.size).toBe(3);
+    const [url, init] = fetchMock.mock.calls[0] as [string, RequestInit];
+    expect(url).toBe('/api/generation/voice-preview');
+    expect(init.method).toBe('POST');
+    expect(init.headers).toEqual({ 'Content-Type': 'application/json' });
+    expect(JSON.parse(init.body as string)).toEqual(PREVIEW);
+  });
+
+  it('rejects with the server error message and status', async () => {
+    fetchMock.mockResolvedValueOnce(
+      new Response(JSON.stringify({ error: 'Unknown voice' }), {
+        status: 400,
+        headers: { 'Content-Type': 'application/json' },
+      }),
+    );
+
+    const error = (await previewVoice(PREVIEW).catch((err: unknown) => err)) as GenerationApiError;
+    expect(error).toBeInstanceOf(GenerationApiError);
+    expect(error.message).toBe('Unknown voice');
+    expect(error.status).toBe(400);
+  });
+
+  it('falls back to the status when the error body is not JSON', async () => {
+    fetchMock.mockResolvedValueOnce(new Response('<html>Bad Gateway</html>', { status: 502 }));
+
+    await expect(previewVoice(PREVIEW)).rejects.toThrow('Error 502');
+  });
+
+  it('rejects with a connection message when the request cannot be sent', async () => {
+    fetchMock.mockRejectedValueOnce(new TypeError('fetch failed'));
+
+    await expect(previewVoice(PREVIEW)).rejects.toThrow('No se pudo conectar con el servidor.');
   });
 });

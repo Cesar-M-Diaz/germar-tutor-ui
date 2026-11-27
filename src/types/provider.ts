@@ -33,10 +33,16 @@ export interface AvailableProvider {
   source: KeySource;
 }
 
+/** Qué es una entrada del catálogo de Ajustes: un proveedor de IA o un servicio no LLM (p. ej. búsqueda web). */
+export type SettingsEntryKind = 'provider' | 'service';
+
 /** Entrada del catálogo de Ajustes. Nunca incluye la key, solo su pista (últimos 4 caracteres). */
 export interface ProviderSettingsEntry {
   id: string;
   name: string;
+  kind: SettingsEntryKind;
+  /** Para qué se usa, en una frase; null si no hay nada que añadir. */
+  description: string | null;
   configurable: boolean;
   hasKey: boolean;
   source: KeySource | null;

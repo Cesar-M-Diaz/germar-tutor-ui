@@ -60,7 +60,24 @@ export interface GenerationSettings {
   timezone: string;
   /** Nivel del alemán generado. */
   level: 'A2' | 'B1' | 'B1-B2' | 'B2' | 'C1';
+  /** Modelo de voz (Gemini TTS vía OpenRouter, endpoint /api/v1/audio/speech). */
+  ttsModel: TtsModel;
+  /** Voz de Gemini TTS (una de GEMINI_TTS_VOICES). */
+  ttsVoice: string;
 }
+
+/** Modelos de voz soportados (OpenRouter). flash-lite: más rápido y barato (~$2/mes). */
+export const TTS_MODELS = ['google/gemini-3.8-flash-lite-tts', 'google/gemini-3.8-flash-tts'] as const;
+export type TtsModel = (typeof TTS_MODELS)[number];
+
+/** Voces de Gemini TTS (las mismas que usa el proyecto narrator). */
+export const GEMINI_TTS_VOICES = [
+  'Zephyr', 'Puck', 'Charon', 'Kore', 'Fenrir', 'Leda', 'Orus', 'Aoede',
+  'Callirrhoe', 'Autonoe', 'Enceladus', 'Iapetus', 'Umbriel', 'Algieba',
+  'Despina', 'Erinome', 'Algenib', 'Rasalgethi', 'Laomedeia', 'Achernar',
+  'Alnilam', 'Schedar', 'Gacrux', 'Pulcherrima', 'Achird', 'Zubenelgenubi',
+  'Vindemiatrix', 'Sadachbia', 'Sadaltager', 'Sulafat',
+] as const;
 
 export const DEFAULT_GENERATION_SETTINGS: GenerationSettings = {
   providerId: 'opencode-go',
@@ -68,6 +85,8 @@ export const DEFAULT_GENERATION_SETTINGS: GenerationSettings = {
   runAt: '07:00',
   timezone: 'Europe/Berlin',
   level: 'B1-B2',
+  ttsModel: 'google/gemini-3.8-flash-lite-tts',
+  ttsVoice: 'Kore',
 };
 
 /**

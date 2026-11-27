@@ -16,7 +16,9 @@ import {
   resolveBingLink,
   searchNews,
   type NewsResult,
+  type SearchBackends,
 } from '../../../src/lib/generator/research';
+import { getProviderKey } from '../../../src/lib/providerCredentials';
 import type { GenerationTopic } from '../../../src/types/generation';
 
 vi.mock('node:dns/promises', () => ({ lookup: vi.fn() }));
@@ -24,6 +26,9 @@ vi.mock('ai', async (importOriginal) => {
   const actual = await importOriginal<typeof import('ai')>();
   return { ...actual, generateText: vi.fn() };
 });
+// Las pruebas no abren la base de datos: la clave de Tavily se controla con getProviderKey.
+vi.mock('../../../src/lib/database', () => ({ getDb: vi.fn(() => ({})) }));
+vi.mock('../../../src/lib/providerCredentials', () => ({ getProviderKey: vi.fn(() => null) }));
 
 const BING_XML = `<?xml version="1.0" encoding="utf-8" ?>
 <rss version="2.0" xmlns:News="https://www.bing.com:443/news/search?q=&amp;format=RSS">
@@ -91,10 +96,16 @@ function articleHtml(title = 'Titular de prueba'): string {
 beforeEach(() => {
   vi.mocked(lookup).mockReset();
   vi.mocked(lookup).mockResolvedValue([{ address: '93.184.216.34', family: 4 }] as never);
+  // Sin buscadores opcionales salvo que cada prueba los configure.
+  vi.stubEnv('TAVILY_API_KEY', '');
+  vi.stubEnv('SEARXNG_URL', '');
+  vi.mocked(getProviderKey).mockReset();
+  vi.mocked(getProviderKey).mockReturnValue(null);
 });
 
 afterEach(() => {
   vi.unstubAllGlobals();
+  vi.unstubAllEnvs();
   vi.mocked(generateText).mockReset();
 });
 
@@ -501,5 +512,467 @@ describe('RSS entity decoding (regression)', () => {
     expect(item.title).not.toMatch(/&#\d+;/);
     expect(item.title).toContain('beschließt');
     expect(item.outlet).toBe('Deutsches Ärzteblatt');
+  });
+});
+
+// ---------------------------------------------------------------------------
+// Tavily (búsqueda y Extract), SearXNG y registro de buscadores
+// ---------------------------------------------------------------------------
+
+const TAVILY_KEY = 'tvly-test-123';
+const TOOL_OPTIONS = { toolCallId: 'call', messages: [] };
+const TOPIC: GenerationTopic = {
+  id: 't1',
+  name: 'LLM Hardware',
+  slug: 'llm-hardware',
+  instructions: 'Enfoque en hardware de consumo.',
+  days: [5],
+  enabled: true,
+  created_at: 0,
+  updated_at: 0,
+};
+const SEARX_RECENT = {
+  results: [
+    {
+      title: 'Inkling 2 Mini llega a los portátiles',
+      url: 'https://www.example.com/noticia?id=1',
+      content: 'Resumen de prueba',
+      publishedDate: '2026-11-26T08:00:00Z',
+      engines: ['brave'],
+    },
+  ],
+};
+
+function jsonResponse(body: unknown, status = 200): Response {
+  return new Response(JSON.stringify(body), { status, headers: { 'content-type': 'application/json' } });
+}
+
+describe('Tavily Search', () => {
+  it('envía la petición documentada y mapea los resultados al formato de noticias', async () => {
+    const fetchMock = vi.fn().mockResolvedValueOnce(
+      jsonResponse({
+        results: [
+          {
+            title: 'Noticia reciente',
+            url: 'https://www.example.com/a?x=1',
+            content: 'Resumen A',
+            published_date: '2026-11-26T08:00:00Z',
+            score: 0.9,
+          },
+          {
+            title: 'Noticia antigua',
+            url: 'https://old.example.org/b',
+            content: 'Resumen B',
+            published_date: '2026-10-01T08:00:00Z',
+            score: 0.5,
+          },
+        ],
+      }),
+    );
+    vi.stubGlobal('fetch', fetchMock);
+
+    const logs: string[] = [];
+    const { results, provider } = await searchNews('LLM hardware', 'de', {
+      sessionDate: '2026-11-27',
+      log: (line) => logs.push(line),
+      backends: { tavilyKey: TAVILY_KEY, searxngUrl: null, tavilyDisabled: false },
+    });
+
+    expect(provider).toBe('tavily');
+    expect(results).toEqual([
+      {
+        title: 'Noticia reciente',
+        outlet: 'example.com',
+        publishedAt: '2026-11-26T08:00:00.000Z',
+        url: 'https://www.example.com/a?x=1',
+        snippet: 'Resumen A',
+      },
+    ]);
+    expect(logs).toEqual([]);
+
+    expect(fetchMock).toHaveBeenCalledTimes(1);
+    const [url, init] = fetchMock.mock.calls[0]!;
+    expect(url).toBe('https://api.tavily.com/search');
+    expect(init.method).toBe('POST');
+    expect(init.headers).toEqual({ Authorization: `Bearer ${TAVILY_KEY}`, 'Content-Type': 'application/json' });
+    expect(JSON.parse(init.body)).toEqual({
+      query: 'LLM hardware',
+      topic: 'news',
+      start_date: '2026-11-23',
+      max_results: 8,
+      search_depth: 'basic',
+      include_answer: false,
+      include_raw_content: false,
+    });
+  });
+
+  it('un 401 desactiva Tavily para toda la investigación, avisa una sola vez y cae a SearXNG', async () => {
+    vi.mocked(getProviderKey).mockReturnValue(TAVILY_KEY);
+    vi.stubEnv('SEARXNG_URL', 'http://localhost:8888');
+    const fetchMock = vi.fn(async (input: string | URL) => {
+      const url = String(input);
+      if (url.startsWith('https://api.tavily.com/')) {
+        return jsonResponse({ detail: { error: 'Unauthorized: missing or invalid API key.' } }, 401);
+      }
+      if (url.startsWith('http://localhost:8888/search')) return jsonResponse(SEARX_RECENT);
+      if (url.startsWith('https://www.example.com/')) return htmlResponse(articleHtml());
+      return new Response('nope', { status: 404 });
+    });
+    vi.stubGlobal('fetch', fetchMock);
+    vi.mocked(generateText).mockImplementationOnce(async (options: any) => {
+      await options.tools.searchNews.execute({ query: 'primera búsqueda', language: 'de' }, TOOL_OPTIONS);
+      await options.tools.searchNews.execute({ query: 'segunda búsqueda', language: 'de' }, TOOL_OPTIONS);
+      await options.tools.readArticle.execute({ url: 'https://www.example.com/noticia?id=1' }, TOOL_OPTIONS);
+      return { text: 'Notas.' } as never;
+    });
+
+    const logs: string[] = [];
+    const result = await researchTopic({
+      model: {} as never,
+      topic: TOPIC,
+      sessionDate: '2026-11-27',
+      log: (line) => logs.push(line),
+    });
+
+    const tavilyCalls = fetchMock.mock.calls.filter(([input]) => String(input).startsWith('https://api.tavily.com/'));
+    expect(tavilyCalls).toHaveLength(1);
+    expect(logs.filter((line) => line.startsWith('Tavily: key inválida o sin créditos'))).toHaveLength(1);
+    expect(logs).toContain('Búsqueda (searxng, de): "primera búsqueda" → 1 resultados');
+    expect(logs).toContain('Búsqueda (searxng, de): "segunda búsqueda" → 1 resultados');
+    expect(result.backends).toEqual({ search: ['searxng'], read: ['fetch'] });
+  });
+
+  it('un error transitorio (429) solo salta ese buscador: Tavily sigue activo para la siguiente búsqueda', async () => {
+    const fetchMock = vi
+      .fn()
+      .mockResolvedValueOnce(new Response('{"detail":"blocked"}', { status: 429 }))
+      .mockResolvedValueOnce(jsonResponse(SEARX_RECENT))
+      .mockResolvedValueOnce(
+        jsonResponse({
+          results: [
+            { title: 'Tavily OK', url: 'https://www.example.com/t', content: 'T', published_date: '2026-11-26T08:00:00Z' },
+          ],
+        }),
+      );
+    vi.stubGlobal('fetch', fetchMock);
+    const backends: SearchBackends = {
+      tavilyKey: TAVILY_KEY,
+      searxngUrl: 'http://localhost:8888',
+      tavilyDisabled: false,
+    };
+    const logs: string[] = [];
+    const log = (line: string) => logs.push(line);
+
+    const first = await searchNews('uno', 'es', { sessionDate: '2026-11-27', log, backends });
+    const second = await searchNews('dos', 'es', { sessionDate: '2026-11-27', log, backends });
+
+    expect(first.provider).toBe('searxng');
+    expect(second.provider).toBe('tavily');
+    expect(backends.tavilyDisabled).toBe(false);
+    expect(logs).toContain('Tavily falló (Tavily HTTP 429); probando el siguiente buscador');
+  });
+
+  it('la clave guardada en la base de datos tiene prioridad sobre TAVILY_API_KEY; si la consulta falla, se usa el entorno', async () => {
+    vi.stubEnv('TAVILY_API_KEY', 'tvly-desde-entorno');
+    const fetchMock = vi.fn(async (input: string | URL, _init?: any) =>
+      String(input).startsWith('https://api.tavily.com/') ? jsonResponse({ results: [] }) : feedResponse(EMPTY_XML),
+    );
+    vi.stubGlobal('fetch', fetchMock);
+
+    vi.mocked(getProviderKey).mockReturnValueOnce('tvly-desde-base-datos');
+    await searchNews('a', 'es', { sessionDate: '2026-11-27', log: () => {} });
+    expect(fetchMock.mock.calls[0]![1].headers.Authorization).toBe('Bearer tvly-desde-base-datos');
+
+    fetchMock.mockClear();
+    vi.mocked(getProviderKey).mockImplementationOnce(() => {
+      throw new Error('base de datos no disponible');
+    });
+    await searchNews('b', 'es', { sessionDate: '2026-11-27', log: () => {} });
+    expect(fetchMock.mock.calls[0]![1].headers.Authorization).toBe('Bearer tvly-desde-entorno');
+  });
+});
+
+describe('Tavily Extract en readArticle', () => {
+  it('usa Tavily Extract primero: nuestro servidor no descarga la URL', async () => {
+    vi.mocked(getProviderKey).mockReturnValue(TAVILY_KEY);
+    const fetchMock = vi.fn(async (input: string | URL, _init?: any) => {
+      if (String(input) === 'https://api.tavily.com/extract') {
+        return jsonResponse({
+          results: [{ url: 'https://www.example.com/noticia?id=1', raw_content: `${ARTICLE_BODY}\n\n${ARTICLE_BODY}` }],
+          failed_results: [],
+        });
+      }
+      return new Response('nope', { status: 404 });
+    });
+    vi.stubGlobal('fetch', fetchMock);
+    vi.mocked(generateText).mockImplementationOnce(async (options: any) => {
+      await options.tools.readArticle.execute({ url: 'https://www.example.com/noticia?id=1' }, TOOL_OPTIONS);
+      return { text: 'Notas.' } as never;
+    });
+
+    const logs: string[] = [];
+    const result = await researchTopic({
+      model: {} as never,
+      topic: TOPIC,
+      sessionDate: '2026-11-27',
+      log: (line) => logs.push(line),
+    });
+
+    expect(fetchMock).toHaveBeenCalledTimes(1);
+    const [url, init] = fetchMock.mock.calls[0];
+    expect(url).toBe('https://api.tavily.com/extract');
+    expect(init.headers).toEqual({ Authorization: `Bearer ${TAVILY_KEY}`, 'Content-Type': 'application/json' });
+    expect(JSON.parse(init.body)).toEqual({ urls: ['https://www.example.com/noticia?id=1'], extract_depth: 'basic' });
+    expect(result.backends).toEqual({ search: [], read: ['tavily-extract'] });
+    expect(result.sources).toEqual([
+      {
+        title: 'https://www.example.com/noticia?id=1',
+        outlet: 'example.com',
+        publishedAt: null,
+        url: 'https://www.example.com/noticia?id=1',
+      },
+    ]);
+    expect(logs.some((line) => line.startsWith('Leído: example.com') && line.endsWith('tavily-extract)'))).toBe(true);
+  });
+
+  it('si Tavily Extract falla para una URL, descarga directa con la guardia SSRF', async () => {
+    vi.mocked(getProviderKey).mockReturnValue(TAVILY_KEY);
+    const fetchMock = vi.fn(async (input: string | URL) => {
+      const url = String(input);
+      if (url.startsWith('https://api.tavily.com/extract')) return jsonResponse({ detail: 'error' }, 500);
+      if (url.startsWith('https://www.example.com/')) return htmlResponse(articleHtml());
+      return new Response('nope', { status: 404 });
+    });
+    vi.stubGlobal('fetch', fetchMock);
+    vi.mocked(generateText).mockImplementationOnce(async (options: any) => {
+      await options.tools.readArticle.execute({ url: 'https://www.example.com/noticia?id=1' }, TOOL_OPTIONS);
+      return { text: 'Notas.' } as never;
+    });
+
+    const logs: string[] = [];
+    const result = await researchTopic({
+      model: {} as never,
+      topic: TOPIC,
+      sessionDate: '2026-11-27',
+      log: (line) => logs.push(line),
+    });
+
+    expect(fetchMock.mock.calls.map(([input]) => String(input))).toEqual([
+      'https://api.tavily.com/extract',
+      'https://www.example.com/noticia?id=1',
+    ]);
+    expect(result.backends).toEqual({ search: [], read: ['fetch'] });
+    expect(logs).toContain('Tavily no pudo extraer example.com (Tavily HTTP 500); descarga directa');
+    expect(logs.some((line) => line.startsWith('Tavily: key inválida'))).toBe(false);
+  });
+
+  it('no envía a Tavily las URLs internas: la guardia SSRF responde antes', async () => {
+    vi.mocked(getProviderKey).mockReturnValue(TAVILY_KEY);
+    const fetchMock = vi.fn();
+    vi.stubGlobal('fetch', fetchMock);
+    let output: unknown;
+    vi.mocked(generateText).mockImplementationOnce(async (options: any) => {
+      output = await options.tools.readArticle.execute({ url: 'http://127.0.0.1/interno' }, TOOL_OPTIONS);
+      return { text: 'Notas.' } as never;
+    });
+
+    await expect(
+      researchTopic({ model: {} as never, topic: TOPIC, sessionDate: '2026-11-27', log: () => {} }),
+    ).rejects.toThrow('No se encontraron noticias recientes para el tema');
+    expect(fetchMock).not.toHaveBeenCalled();
+    expect(output).toEqual({ error: 'No se pudo leer el artículo: Host privado o interno no permitido' });
+  });
+});
+
+describe('Claves y registro de buscadores', () => {
+  it('la clave de Tavily no aparece en logs, resultados de herramientas ni en el registro', async () => {
+    const secret = 'tvly-CLAVE-SECRETA-987654';
+    vi.mocked(getProviderKey).mockReturnValue(secret);
+    const fetchMock = vi.fn(async (input: string | URL) => {
+      const url = String(input);
+      if (url.startsWith('https://api.tavily.com/search')) return new Response('{"detail":"Internal"}', { status: 500 });
+      if (url.startsWith('https://api.tavily.com/extract')) return jsonResponse({ detail: { error: 'limit' } }, 432);
+      if (url.includes('bing.com/news/search')) return feedResponse(BING_XML);
+      if (url.startsWith('https://www.example.com/')) return htmlResponse(articleHtml());
+      return new Response('nope', { status: 404 });
+    });
+    vi.stubGlobal('fetch', fetchMock);
+    const outputs: unknown[] = [];
+    vi.mocked(generateText).mockImplementationOnce(async (options: any) => {
+      outputs.push(await options.tools.searchNews.execute({ query: 'LLM hardware', language: 'es' }, TOOL_OPTIONS));
+      outputs.push(await options.tools.readArticle.execute({ url: 'https://www.example.com/noticia?id=1' }, TOOL_OPTIONS));
+      return { text: 'Notas.' } as never;
+    });
+
+    const logs: string[] = [];
+    const result = await researchTopic({
+      model: {} as never,
+      topic: TOPIC,
+      sessionDate: '2026-11-27',
+      log: (line) => logs.push(line),
+    });
+    const registro = renderResearchLog({
+      sessionDate: '2026-11-27',
+      topicName: TOPIC.name,
+      generatedAt: '2026-11-27T10:00:00.000Z',
+      research: result,
+    });
+
+    expect(logs.filter((line) => line.startsWith('Tavily: key inválida o sin créditos'))).toHaveLength(1);
+    expect(result.backends).toEqual({ search: ['bing'], read: ['fetch'] });
+    const everything = JSON.stringify([logs, outputs, registro]);
+    expect(everything).not.toContain(secret);
+    expect(everything).not.toContain('CLAVE-SECRETA');
+  });
+
+  it('el registro indica los buscadores que dieron resultados y la lectura usada', () => {
+    const log = renderResearchLog({
+      sessionDate: '2026-11-27',
+      topicName: 'LLM Hardware',
+      generatedAt: '2026-11-27T10:00:00.000Z',
+      research: {
+        notes: 'Notas.',
+        queries: ['LLM hardware'],
+        sources: [],
+        backends: { search: ['tavily', 'searxng'], read: ['tavily-extract', 'fetch'] },
+      },
+    });
+    expect(log).toContain('## Buscadores: tavily, searxng');
+    expect(log).toContain('## Lectura: tavily-extract, fetch');
+  });
+});
+
+describe('SearXNG', () => {
+  it('mapea los resultados, descarta URLs no http, deduplica con la copia fechada y no pide categorías', async () => {
+    const fetchMock = vi.fn().mockResolvedValueOnce(
+      jsonResponse({
+        query: 'LLM hardware',
+        results: [
+          {
+            title: 'Copia sin fecha',
+            url: 'https://www.example.com/a',
+            content: 'Sin fecha',
+            publishedDate: null,
+            engines: ['startpage'],
+          },
+          {
+            title: 'Inkling 2 Mini llega a los portátiles',
+            url: 'https://www.example.com/a',
+            content: 'Resumen &amp; más',
+            publishedDate: '2026-11-26T08:00:00Z',
+            engines: ['brave', 'startpage'],
+          },
+          { title: 'Sin fecha', url: 'https://news.example.org/b', content: 'B', publishedDate: null, engines: ['brave'] },
+          {
+            title: 'Interna',
+            url: 'javascript:alert(1)',
+            content: 'x',
+            publishedDate: '2026-11-26T08:00:00Z',
+            engines: ['brave'],
+          },
+          {
+            title: 'Antigua',
+            url: 'https://old.example.net/c',
+            content: 'C',
+            publishedDate: '2026-10-01T08:00:00Z',
+            engines: ['brave'],
+          },
+        ],
+      }),
+    );
+    vi.stubGlobal('fetch', fetchMock);
+
+    const { results, provider } = await searchNews('LLM hardware', 'de', {
+      sessionDate: '2026-11-27',
+      log: () => {},
+      backends: { tavilyKey: null, searxngUrl: 'http://localhost:8888', tavilyDisabled: false },
+    });
+
+    expect(provider).toBe('searxng');
+    expect(results).toEqual([
+      {
+        title: 'Inkling 2 Mini llega a los portátiles',
+        outlet: 'example.com',
+        publishedAt: '2026-11-26T08:00:00.000Z',
+        url: 'https://www.example.com/a',
+        snippet: 'Resumen & más',
+      },
+      { title: 'Sin fecha', outlet: 'news.example.org', publishedAt: null, url: 'https://news.example.org/b', snippet: 'B' },
+    ]);
+    expect(fetchMock).toHaveBeenCalledTimes(1);
+    const endpoint = new URL(String(fetchMock.mock.calls[0][0]));
+    expect(`${endpoint.origin}${endpoint.pathname}`).toBe('http://localhost:8888/search');
+    expect(endpoint.searchParams.get('q')).toBe('LLM hardware');
+    expect(endpoint.searchParams.get('format')).toBe('json');
+    expect(endpoint.searchParams.get('language')).toBe('de');
+    expect(endpoint.searchParams.get('time_range')).toBe('week');
+    expect(endpoint.searchParams.has('categories')).toBe(false);
+  });
+
+  it('si SearXNG no responde (conexión rechazada), cae a Bing News por RSS', async () => {
+    const fetchMock = vi
+      .fn()
+      .mockRejectedValueOnce(new TypeError('fetch failed'))
+      .mockResolvedValueOnce(feedResponse(BING_XML));
+    vi.stubGlobal('fetch', fetchMock);
+
+    const logs: string[] = [];
+    const { results, provider } = await searchNews('LLM hardware', 'es', {
+      sessionDate: '2026-11-27',
+      log: (line) => logs.push(line),
+      backends: { tavilyKey: null, searxngUrl: 'http://localhost:8888', tavilyDisabled: false },
+    });
+
+    expect(provider).toBe('bing');
+    expect(results).toHaveLength(1);
+    expect(logs).toContain('SearXNG falló (fetch failed); probando Bing News');
+    expect(String(fetchMock.mock.calls[1][0])).toContain('https://www.bing.com/news/search');
+  });
+
+  it('sin clave de Tavily, SearXNG va antes que Bing; Bing solo se consulta si SearXNG no aporta nada reciente', async () => {
+    const fetchMock = vi
+      .fn()
+      .mockResolvedValueOnce(jsonResponse({ results: [] }))
+      .mockResolvedValueOnce(feedResponse(BING_XML));
+    vi.stubGlobal('fetch', fetchMock);
+
+    const { provider } = await searchNews('LLM hardware', 'es', {
+      sessionDate: '2026-11-27',
+      log: () => {},
+      backends: { tavilyKey: null, searxngUrl: 'http://localhost:8888', tavilyDisabled: false },
+    });
+
+    expect(provider).toBe('bing');
+    expect(fetchMock.mock.calls.map(([input]) => new URL(String(input)).host)).toEqual([
+      'localhost:8888',
+      'www.bing.com',
+    ]);
+  });
+
+  it('sin SEARXNG_URL el buscador se omite por completo', async () => {
+    const fetchMock = vi.fn().mockResolvedValueOnce(feedResponse(BING_XML));
+    vi.stubGlobal('fetch', fetchMock);
+
+    const { provider } = await searchNews('LLM hardware', 'es', { sessionDate: '2026-11-27', log: () => {} });
+
+    expect(provider).toBe('bing');
+    expect(fetchMock).toHaveBeenCalledTimes(1);
+    expect(String(fetchMock.mock.calls[0][0])).toContain('https://www.bing.com/news/search');
+  });
+
+  it('una SEARXNG_URL que no es http(s) se ignora con un aviso', async () => {
+    vi.stubEnv('SEARXNG_URL', 'ftp://localhost:8888');
+    const fetchMock = vi.fn().mockResolvedValueOnce(feedResponse(BING_XML));
+    vi.stubGlobal('fetch', fetchMock);
+
+    const logs: string[] = [];
+    const { provider } = await searchNews('LLM hardware', 'es', {
+      sessionDate: '2026-11-27',
+      log: (line) => logs.push(line),
+    });
+
+    expect(provider).toBe('bing');
+    expect(logs).toContain('SEARXNG_URL no es una URL http(s) válida; se ignora');
+    expect(fetchMock).toHaveBeenCalledTimes(1);
   });
 });

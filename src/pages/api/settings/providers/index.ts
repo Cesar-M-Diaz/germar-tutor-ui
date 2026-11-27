@@ -2,7 +2,7 @@ import type { APIRoute } from 'astro';
 import { listProviderSettings } from '../../../../lib/providers';
 import { jsonError, methodNotAllowed } from '../../../../lib/api';
 
-/** Catálogo de proveedores con el estado de su key. Nunca devuelve la key. */
+/** Catálogo de Ajustes (proveedores de IA y servicios) con el estado de su key. Nunca devuelve la key. */
 export const GET: APIRoute = () => {
   try {
     return new Response(JSON.stringify({ providers: listProviderSettings() }), {

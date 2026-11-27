@@ -4,7 +4,7 @@ Esta guía despliega germar-tutor en Fly.io con **una sola máquina** (`shared-c
 
 ## Arquitectura
 
-- Un proceso Node (`node dist/server/entry.mjs`) sirve la web y la API. La imagen está en `Dockerfile` e incluye Python 3 con edge-tts para generar el audio.
+- Un proceso Node (`node dist/server/entry.mjs`) sirve la web y la API. La imagen está en `Dockerfile` e incluye `ffmpeg`, que codifica a MP3 el audio generado con Gemini TTS (vía OpenRouter).
 - Un volumen `germar_data` montado en `/data`:
   - `/data/feed`: el feed (`.md`, `.ogg`, `.cues.json`, `.last-session.json`). Variable `FEED_OUTPUT_DIR`.
   - `/data/db`: la base SQLite `vocab.db`. Variable `DATA_DIR`.
@@ -56,11 +56,13 @@ fly secrets set --stage -a germar-tutor \
 
 | Variable | Obligatoria | Para qué |
 |---|---|---|
-| `SECRETS_KEY` | Sí | Clave de 32 bytes en base64 que cifra las API keys guardadas en la base. **Si la cambias, las claves ya guardadas dejan de descifrarse** y tendrás que volver a introducirlas en `/settings`. |
+| `SECRETS_KEY` | Sí | Clave de 32 bytes en base64 que cifra las API keys guardadas en `/settings` (OpenRouter, OpenCode Go, Tavily). **Debe ser siempre la misma: si la cambias, las claves ya guardadas dejan de descifrarse** y tendrás que volver a introducirlas en `/settings`. |
 | `GOOGLE_CLIENT_ID`, `GOOGLE_CLIENT_SECRET` | Sí | Login con Google (sección 4). |
 | `ALLOWED_EMAILS` | Sí | Correos que pueden entrar, separados por comas. Con la lista vacía no entra nadie. |
 | `APP_URL` | Sí | URL pública sin barra final. Con ella se forma la URI de redirección de Google. |
-| `OPENROUTER_API_KEY`, `OPENCODE_GO_API_KEY` | No | Claves de IA. También se pueden guardar en `/settings`. Las demás de `providers.config.json` se añaden igual. |
+| `OPENROUTER_API_KEY` | No | Gemini TTS para el audio y los modelos de OpenRouter. **Sin ella no hay audio**: defínela aquí o guárdala en `/settings`. |
+| `TAVILY_API_KEY` | No | Búsqueda y extracción de noticias para la generación. También se puede guardar en `/settings`. Sin ella se usa SearXNG (si lo configuras) o el RSS. |
+| `OPENCODE_GO_API_KEY` | No | Clave de OpenCode Go. También se puede guardar en `/settings`. Las demás de `providers.config.json` se añaden igual. |
 
 `--stage` guarda los secretos sin desplegar. El primer `fly deploy` los aplica.
 
@@ -171,6 +173,13 @@ Empezaría a cobrarse si:
 
 Esta app no puede tener más de una máquina: SQLite y el volumen son de un solo proceso.
 
+### Coste de la IA (aparte de Fly)
+
+- **Audio:** Gemini TTS vía OpenRouter. Con el modelo por defecto, `google/gemini-3.8-flash-lite-tts`, cada sesión cuesta unos 0,08 USD, es decir, **unos 2 USD/mes**. Con `google/gemini-3.8-flash-tts` son **unos 3 USD/mes**.
+- **Noticias:** Tavily tiene un plan gratuito de unos 1.000 créditos al mes. Cada sesión consume unos 15, así que da para unas 65 sesiones al mes.
+- **Texto** (investigación, redacción en español y traducción): depende del modelo que elijas en la app y se factura por tokens en ese proveedor. Es la parte más variable.
+- **SearXNG** es opcional. Si quisieras ejecutarlo en Fly, sería otra VM y contaría dentro de las 3 VMs gratuitas, cupo que `vshorten` también usa.
+
 ## 7. Copias de seguridad
 
 Fly crea una copia (snapshot) diaria del volumen y la conserva 5 días por defecto.
@@ -209,3 +218,4 @@ fly apps restart germar-tutor     # reinicio
 - **Swap de 512 MB:** amortigua picos de memoria, por ejemplo durante la generación de contenido. No sustituye a la RAM.
 - **Memoria de Node:** `NODE_OPTIONS=--max-old-space-size=192` limita el heap de JavaScript para que quepa en 256 MB.
 - **Zona horaria:** `TZ=Europe/Berlin` (rachas y horarios en hora local).
+- **ffmpeg en la misma VM:** la codificación MP3 corre como proceso hijo dentro de la VM de 256 MB y comparte su memoria con Node. Por eso solo se genera una sesión a la vez.

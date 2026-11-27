@@ -9,9 +9,12 @@ import { isIP } from 'node:net';
 import { XMLParser } from 'fast-xml-parser';
 import type { GenerationTopic } from '../../types/generation';
 import { isRecord } from '../api';
+import { getDb } from '../database';
+import { getProviderKey } from '../providerCredentials';
 
 export type Logger = (line: string) => void;
 export type NewsLanguage = 'es' | 'de' | 'en';
+export type SearchProvider = 'tavily' | 'searxng' | 'bing' | 'google';
 
 export interface Source {
   title: string;
@@ -30,6 +33,8 @@ export interface ResearchResult {
   /** Solo artículos leídos con éxito. */
   sources: Source[];
   queries: string[];
+  /** Buscadores que atendieron alguna búsqueda y lectores que leyeron artículos, en orden de primer uso. */
+  backends?: { search: string[]; read: string[] };
 }
 
 export const USER_AGENT = 'germar-tutor/1.0 (+personal news reader)';
@@ -301,17 +306,18 @@ export function filterRecent(results: readonly NewsResult[], sessionDate: string
   });
 }
 
-/** Sin duplicados por URL, el más reciente primero, máximo 8. */
+/** Sin duplicados por URL (se conserva la copia con fecha), el más reciente primero, máximo 8. */
 function finalizeResults(results: readonly NewsResult[]): NewsResult[] {
-  const seen = new Set<string>();
-  const unique: NewsResult[] = [];
+  const byUrl = new Map<string, NewsResult>();
   for (const result of results) {
-    if (seen.has(result.url)) continue;
-    seen.add(result.url);
-    unique.push(result);
+    const previous = byUrl.get(result.url);
+    if (!previous || (previous.publishedAt === null && result.publishedAt !== null)) {
+      byUrl.set(result.url, result);
+    }
   }
-  unique.sort((a, b) => (b.publishedAt ?? '').localeCompare(a.publishedAt ?? ''));
-  return unique.slice(0, MAX_RESULTS);
+  return [...byUrl.values()]
+    .sort((a, b) => (b.publishedAt ?? '').localeCompare(a.publishedAt ?? ''))
+    .slice(0, MAX_RESULTS);
 }
 
 // ---------------------------------------------------------------------------
@@ -553,16 +559,261 @@ async function fetchFeed(url: string, signal: AbortSignal | undefined): Promise<
   return new TextDecoder('utf-8').decode(await readCapped(response, MAX_FEED_BYTES));
 }
 
+// ---------------------------------------------------------------------------
+// Buscadores propios y de pago: Tavily y SearXNG
+// ---------------------------------------------------------------------------
+
+/** Buscadores y lectores de una investigación. Se resuelven una vez por ejecución. */
+export interface SearchBackends {
+  /** Clave de Tavily (base de datos o TAVILY_API_KEY), o null si no hay. */
+  tavilyKey: string | null;
+  /** URL base de SearXNG (SEARXNG_URL). Es configuración del operador: no pasa por la guardia SSRF. */
+  searxngUrl: string | null;
+  /** Se activa tras un 401/403/432/433 de Tavily: no se vuelve a usar en esta ejecución. */
+  tavilyDisabled: boolean;
+}
+
+/** Clave de Tavily (base de datos, o TAVILY_API_KEY) y URL de SearXNG. Nunca registra la clave. */
+export function resolveBackends(log: Logger = () => {}): SearchBackends {
+  return { tavilyKey: resolveTavilyKey(), searxngUrl: resolveSearxngUrl(log), tavilyDisabled: false };
+}
+
+function resolveTavilyKey(): string | null {
+  try {
+    const stored = getProviderKey(getDb(), 'tavily')?.trim();
+    if (stored) return stored;
+  } catch {
+    // Sin base de datos o sin credencial de 'tavily': se prueba la variable de entorno.
+  }
+  return process.env.TAVILY_API_KEY?.trim() || null;
+}
+
+function resolveSearxngUrl(log: Logger): string | null {
+  const raw = process.env.SEARXNG_URL?.trim();
+  if (!raw) return null;
+  if (!isHttpUrl(raw)) {
+    log('SEARXNG_URL no es una URL http(s) válida; se ignora');
+    return null;
+  }
+  return raw.replace(/\/+$/, '');
+}
+
+/** Primer día (YYYY-MM-DD) de la ventana de noticias de la sesión; undefined si la fecha no es válida. */
+function recentWindowStart(sessionDate: string): string | undefined {
+  const day = Date.parse(`${sessionDate}T00:00:00Z`);
+  return Number.isNaN(day) ? undefined : new Date(day - RECENT_DAYS * DAY_MS).toISOString().slice(0, 10);
+}
+
+/** Tavily rechazó la clave o se agotaron los créditos: no se reintenta en esta ejecución. */
+class TavilyRejectedError extends Error {}
+
+/** 401/403: clave no válida. 432/433: límite del plan o de pago por uso agotado. */
+const TAVILY_REJECTED_STATUS = new Set([401, 403, 432, 433]);
+
+/** Desactiva Tavily en la ejecución; el motivo se registra una sola vez. */
+function disableTavily(backends: SearchBackends, log: Logger): void {
+  if (backends.tavilyDisabled) return;
+  backends.tavilyDisabled = true;
+  log('Tavily: key inválida o sin créditos; no se vuelve a usar en esta investigación');
+}
+
+function addUnique(list: string[], value: string): void {
+  if (!list.includes(value)) list.push(value);
+}
+
+function strOf(value: unknown): string {
+  return typeof value === 'string' ? value.trim() : '';
+}
+
+/** Objetos de un array de la respuesta JSON (ignora lo que no es objeto). */
+function recordsIn(body: unknown, key: string): Record<string, unknown>[] {
+  const list = isRecord(body) ? body[key] : undefined;
+  return Array.isArray(list) ? list.filter(isRecord) : [];
+}
+
+async function readJson(response: Response): Promise<unknown> {
+  try {
+    return JSON.parse(new TextDecoder('utf-8').decode(await readCapped(response, MAX_FEED_BYTES)));
+  } catch {
+    throw new Error('respuesta no válida');
+  }
+}
+
+async function tavilyPost(
+  path: 'search' | 'extract',
+  body: Record<string, unknown>,
+  key: string,
+  signal: AbortSignal | undefined,
+): Promise<unknown> {
+  const response = await fetch(`https://api.tavily.com/${path}`, {
+    method: 'POST',
+    headers: { Authorization: `Bearer ${key}`, 'Content-Type': 'application/json' },
+    body: JSON.stringify(body),
+    signal: combineSignals(signal),
+  });
+  if (!response.ok) {
+    await discardBody(response);
+    if (TAVILY_REJECTED_STATUS.has(response.status)) throw new TavilyRejectedError(`Tavily HTTP ${response.status}`);
+    throw new Error(`Tavily HTTP ${response.status}`);
+  }
+  return readJson(response);
+}
+
+/** Noticias con Tavily Search (tema news, desde el inicio de la ventana de la sesión). */
+async function tavilySearch(
+  query: string,
+  sessionDate: string,
+  key: string,
+  signal: AbortSignal | undefined,
+): Promise<NewsResult[]> {
+  const body = await tavilyPost(
+    'search',
+    {
+      query,
+      topic: 'news',
+      start_date: recentWindowStart(sessionDate),
+      max_results: MAX_RESULTS,
+      search_depth: 'basic',
+      include_answer: false,
+      include_raw_content: false,
+    },
+    key,
+    signal,
+  );
+  const results: NewsResult[] = [];
+  for (const item of recordsIn(body, 'results')) {
+    const url = strOf(item.url);
+    const result = toNewsResult({
+      title: textOf(item.title),
+      url,
+      outlet: hostOf(url),
+      pubDate: strOf(item.published_date),
+      description: strOf(item.content),
+    });
+    if (result) results.push(result);
+  }
+  return results;
+}
+
+/** Noticias de una instancia SearXNG del operador (categoría general; sin `categories`). */
+async function searxngSearch(
+  query: string,
+  language: NewsLanguage,
+  baseUrl: string,
+  signal: AbortSignal | undefined,
+): Promise<NewsResult[]> {
+  const endpoint = new URL(`${baseUrl}/search`);
+  endpoint.searchParams.set('q', query);
+  endpoint.searchParams.set('format', 'json');
+  endpoint.searchParams.set('language', language);
+  endpoint.searchParams.set('time_range', 'week');
+  const response = await fetch(endpoint.href, {
+    headers: { 'User-Agent': USER_AGENT, Accept: 'application/json' },
+    signal: combineSignals(signal),
+  });
+  if (!response.ok) {
+    await discardBody(response);
+    throw new Error(`SearXNG HTTP ${response.status}`);
+  }
+  const results: NewsResult[] = [];
+  for (const item of recordsIn(await readJson(response), 'results')) {
+    const url = strOf(item.url);
+    const result = toNewsResult({
+      title: textOf(item.title),
+      url,
+      outlet: hostOf(url),
+      pubDate: strOf(item.publishedDate),
+      description: strOf(item.content),
+    });
+    if (result) results.push(result);
+  }
+  return results;
+}
+
+/** Texto ya extraído (Markdown o texto plano): entidades decodificadas y líneas limpias. */
+function cleanText(raw: string): string {
+  return decodeEntities(raw)
+    .split('\n')
+    .map((line) => line.replace(/[ \t]+/g, ' ').trim())
+    .filter((line) => line.length > 0)
+    .join('\n');
+}
+
+/** Texto de un artículo con Tavily Extract; vacío si Tavily no devuelve contenido para la URL. */
+async function tavilyExtract(url: string, key: string, signal: AbortSignal | undefined): Promise<string> {
+  const body = await tavilyPost('extract', { urls: [url], extract_depth: 'basic' }, key, signal);
+  const raw = recordsIn(body, 'results')[0]?.raw_content;
+  return truncate(cleanText(typeof raw === 'string' ? raw : ''), MAX_ARTICLE_CHARS);
+}
+
+interface PageText extends ArticleText {
+  backend: 'tavily-extract' | 'fetch';
+}
+
 /**
- * Busca en Bing News y, si falla o no devuelve nada reciente, en Google News.
- * `sessionDate` define la ventana de fechas.
+ * Texto de un artículo. Con clave de Tavily va primero Tavily Extract: así nuestro servidor no
+ * descarga la URL. Si Tavily no da texto para esa URL, descarga directa con la guardia SSRF.
+ * Las URLs internas se rechazan antes de enviarlas a Tavily.
+ */
+async function readPage(
+  url: string,
+  backends: SearchBackends,
+  log: Logger,
+  signal: AbortSignal | undefined,
+): Promise<PageText> {
+  if (backends.tavilyKey && !backends.tavilyDisabled) {
+    await assertSafeUrl(url);
+    try {
+      const text = await tavilyExtract(url, backends.tavilyKey, signal);
+      if (text.length >= MIN_ARTICLE_CHARS) return { url, title: '', text, backend: 'tavily-extract' };
+      log(`Tavily no extrajo texto de ${hostOf(url)}; descarga directa`);
+    } catch (err) {
+      if (signal?.aborted) throw err;
+      if (err instanceof TavilyRejectedError) disableTavily(backends, log);
+      else log(`Tavily no pudo extraer ${hostOf(url)} (${messageOf(err)}); descarga directa`);
+    }
+  }
+  return { ...(await fetchArticle(url, { signal })), backend: 'fetch' };
+}
+
+/**
+ * Busca noticias por la cadena Tavily → SearXNG → Bing News → Google News. Pasa al siguiente
+ * buscador si uno falla, supera el tiempo límite o no devuelve nada reciente. Tavily y SearXNG
+ * se omiten si no están configurados. `sessionDate` define la ventana de fechas.
  */
 export async function searchNews(
   query: string,
   language: NewsLanguage,
-  options: { sessionDate: string; log: Logger; signal?: AbortSignal },
-): Promise<{ results: NewsResult[]; provider: 'bing' | 'google' }> {
+  options: { sessionDate: string; log: Logger; signal?: AbortSignal; backends?: SearchBackends },
+): Promise<{ results: NewsResult[]; provider: SearchProvider }> {
   const { sessionDate, log, signal } = options;
+  const backends = options.backends ?? resolveBackends(log);
+
+  if (backends.tavilyKey && !backends.tavilyDisabled) {
+    try {
+      const found = await tavilySearch(query, sessionDate, backends.tavilyKey, signal);
+      const results = finalizeResults(filterRecent(found, sessionDate));
+      if (results.length > 0) return { results, provider: 'tavily' };
+      log('Tavily sin resultados recientes; probando el siguiente buscador');
+    } catch (err) {
+      if (signal?.aborted) throw err;
+      if (err instanceof TavilyRejectedError) disableTavily(backends, log);
+      else log(`Tavily falló (${messageOf(err)}); probando el siguiente buscador`);
+    }
+  }
+
+  if (backends.searxngUrl) {
+    try {
+      const found = await searxngSearch(query, language, backends.searxngUrl, signal);
+      const results = finalizeResults(filterRecent(found, sessionDate));
+      if (results.length > 0) return { results, provider: 'searxng' };
+      log('SearXNG sin resultados recientes; probando Bing News');
+    } catch (err) {
+      if (signal?.aborted) throw err;
+      log(`SearXNG falló (${messageOf(err)}); probando Bing News`);
+    }
+  }
+
   const bingUrl = `https://www.bing.com/news/search?q=${encodeURIComponent(query)}&format=rss&setlang=${language}`;
   try {
     const bing = finalizeResults(filterRecent(parseBingNewsRss(await fetchFeed(bingUrl, signal)), sessionDate));
@@ -601,12 +852,15 @@ interface Collector {
   seen: Map<string, NewsResult>;
   /** Artículos leídos con éxito, por URL final. */
   read: Map<string, { source: Source; text: string }>;
+  /** Buscadores que atendieron alguna búsqueda y lectores que leyeron artículos, en orden de primer uso. */
+  backends: { search: string[]; read: string[] };
 }
 
 interface ToolContext {
   sessionDate: string;
   log: Logger;
   collector: Collector;
+  backends: SearchBackends;
 }
 
 interface SearchInput {
@@ -622,7 +876,7 @@ function isNewsLanguage(value: unknown): value is NewsLanguage {
   return value === 'es' || value === 'de' || value === 'en';
 }
 
-function createTools({ sessionDate, log, collector }: ToolContext) {
+function createTools({ sessionDate, log, collector, backends }: ToolContext) {
   const searchNewsTool = tool({
     description:
       'Busca noticias recientes (últimos 3-4 días) sobre una consulta. Devuelve hasta 8 resultados con título, medio, fecha, URL y resumen. Los resultados no son el artículo completo: usa readArticle para leerlo.',
@@ -645,8 +899,10 @@ function createTools({ sessionDate, log, collector }: ToolContext) {
           sessionDate,
           log,
           signal: options.abortSignal,
+          backends,
         });
         for (const result of results) collector.seen.set(result.url, result);
+        addUnique(collector.backends.search, provider);
         log(`Búsqueda (${provider}, ${language}): "${query}" → ${results.length} resultados`);
         return { results };
       } catch (err) {
@@ -669,7 +925,7 @@ function createTools({ sessionDate, log, collector }: ToolContext) {
       const url = isRecord(input) && typeof input.url === 'string' ? input.url.trim() : '';
       if (!url) return { error: 'Falta la URL.' };
       try {
-        const article = await fetchArticle(url, { signal: options.abortSignal });
+        const article = await readPage(url, backends, log, options.abortSignal);
         if (article.text.length < MIN_ARTICLE_CHARS) {
           return { error: 'Sin texto suficiente (portada, muro de pago o contenido dinámico).' };
         }
@@ -681,7 +937,8 @@ function createTools({ sessionDate, log, collector }: ToolContext) {
           url: article.url,
         };
         collector.read.set(article.url, { source, text: article.text });
-        log(`Leído: ${source.outlet} (${article.text.length} caracteres)`);
+        addUnique(collector.backends.read, article.backend);
+        log(`Leído: ${source.outlet} (${article.text.length} caracteres, ${article.backend})`);
         return { url: article.url, title: article.title, text: article.text };
       } catch (err) {
         log(`No se pudo leer ${hostOf(url)}: ${messageOf(err)}`);
@@ -731,8 +988,9 @@ export async function researchTopic(input: {
   signal?: AbortSignal;
 }): Promise<ResearchResult> {
   const { model, topic, sessionDate, log, signal } = input;
-  const collector: Collector = { queries: [], seen: new Map(), read: new Map() };
-  const tools = createTools({ sessionDate, log, collector });
+  const collector: Collector = { queries: [], seen: new Map(), read: new Map(), backends: { search: [], read: [] } };
+  const backends = resolveBackends(log);
+  const tools = createTools({ sessionDate, log, collector, backends });
 
   log(`Investigando "${topic.name}"`);
   const result = await generateText({
@@ -753,7 +1011,12 @@ export async function researchTopic(input: {
     modelNotes ||
     reads.map((r) => `- ${r.source.title} (${r.source.outlet}, ${r.source.url}):\n${r.text}`).join('\n\n');
   log(`Investigación lista: ${reads.length} fuentes leídas, ${collector.queries.length} búsquedas`);
-  return { notes, sources: reads.map((r) => r.source), queries: [...collector.queries] };
+  return {
+    notes,
+    sources: reads.map((r) => r.source),
+    queries: [...collector.queries],
+    backends: { search: [...collector.backends.search], read: [...collector.backends.read] },
+  };
 }
 
 /** Registro de investigación (`<fecha>-<slug>-research.md`): consultas, fuentes y notas. */
@@ -775,10 +1038,17 @@ export function renderResearchLog(input: {
       })
     : ['(ninguna)'];
 
+  const backendLines = research.backends
+    ? [
+        `## Buscadores: ${research.backends.search.join(', ') || '(ninguno)'}`,
+        `## Lectura: ${research.backends.read.join(', ') || '(ninguno)'}`,
+      ]
+    : [];
   return [
     `# 🔍 Research Log — ${sessionDate}`,
     `## Tema: ${topicName}`,
     `## Rango de búsqueda: ${from} a ${sessionDate}`,
+    ...backendLines,
     `## Timestamp: ${generatedAt}`,
     '',
     '### Consultas',

@@ -1,5 +1,11 @@
 import type { Database as DatabaseType } from 'better-sqlite3';
-import { DEFAULT_GENERATION_SETTINGS, type GenerationSettings } from '../../types/generation';
+import {
+  DEFAULT_GENERATION_SETTINGS,
+  GEMINI_TTS_VOICES,
+  TTS_MODELS,
+  type GenerationSettings,
+  type TtsModel,
+} from '../../types/generation';
 import { getProviderConfig } from '../providers';
 import { isRecord } from '../api';
 
@@ -8,6 +14,7 @@ const SETTINGS_KEY = 'generation';
 const RUN_AT_PATTERN = /^([01]\d|2[0-3]):[0-5]\d$/;
 export const MODEL_ID_MAX = 200;
 const LEVELS: readonly GenerationSettings['level'][] = ['A2', 'B1', 'B1-B2', 'B2', 'C1'];
+const TTS_VOICES: readonly string[] = GEMINI_TTS_VOICES;
 const SETTING_KEYS = Object.keys(DEFAULT_GENERATION_SETTINGS) as (keyof GenerationSettings)[];
 
 /** Error de validación de un ajuste (la API responde 400 con `field`). */
@@ -83,6 +90,22 @@ function parseLevel(value: unknown): GenerationSettings['level'] {
   return value as GenerationSettings['level'];
 }
 
+/** Distingue mayúsculas: el valor debe coincidir exactamente con uno de TTS_MODELS. */
+function parseTtsModel(value: unknown): TtsModel {
+  if (!TTS_MODELS.includes(value as TtsModel)) {
+    throw new SettingsValidationError('ttsModel', `ttsModel must be one of ${TTS_MODELS.join(', ')}`);
+  }
+  return value as TtsModel;
+}
+
+/** Distingue mayúsculas: el valor debe coincidir exactamente con una de GEMINI_TTS_VOICES (p. ej. "Kore"). */
+function parseTtsVoice(value: unknown): string {
+  if (typeof value !== 'string' || !TTS_VOICES.includes(value)) {
+    throw new SettingsValidationError('ttsVoice', `ttsVoice must be one of ${TTS_VOICES.join(', ')}`);
+  }
+  return value;
+}
+
 type Parsers = { [K in keyof GenerationSettings]: (value: unknown) => GenerationSettings[K] };
 
 /** Validación de forma de cada campo (sin comprobar que el proveedor exista). */
@@ -92,6 +115,8 @@ const PARSERS: Parsers = {
   runAt: parseRunAt,
   timezone: parseTimezone,
   level: parseLevel,
+  ttsModel: parseTtsModel,
+  ttsVoice: parseTtsVoice,
 };
 
 function parseInto<K extends keyof GenerationSettings>(

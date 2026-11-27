@@ -4,7 +4,7 @@ Guidance for agents working in this repo.
 
 ## What this is
 
-Astro SSR app for a **German-learning feed**. The feed (bilingual `.md` + audio `.ogg` + `.cues.json`) lives on disk; historically a separate system (hermes) produced it, and now **the app can generate it itself** (`/generation`: research → Spanish text → German translation → edge-tts audio + cues, scheduled per topic/weekday). It is deployed to Fly.io as a single-user app behind Google sign-in (see `DEPLOY.md`). The feed lives at `$FEED_OUTPUT_DIR` (default `~/.hermes/cron/output/german-news-feed`); point elsewhere (e.g. `tests/fixtures/output/`) when developing without hermes.
+Astro SSR app for a **German-learning feed**. The feed (bilingual `.md` + audio `.ogg` + `.cues.json`) lives on disk; historically a separate system (hermes) produced it, and now **the app can generate it itself** (`/generation`: research → Spanish text → German translation → Gemini TTS audio + cues, scheduled per topic/weekday). It is deployed to Fly.io as a single-user app behind Google sign-in (see `DEPLOY.md`). The feed lives at `$FEED_OUTPUT_DIR` (default `~/.hermes/cron/output/german-news-feed`); point elsewhere (e.g. `tests/fixtures/output/`) when developing without hermes.
 
 On top of the feed reader, the app is a full study environment: bilingual reader, AI chat tutor, vocabulary notebook (SQLite), spaced-repetition practice, shadowing, and daily-activity tracking.
 
@@ -16,7 +16,7 @@ On top of the feed reader, the app is a full study environment: bilingual reader
 - remark / remark-html / **remark-gfm** for markdown → HTML (GFM tables enabled)
 - Vercel AI SDK (`ai`, `@ai-sdk/react`, `@ai-sdk/openai-compatible`) for streaming chat
 - better-sqlite3 for vocabulary + practice state
-- edge-tts (in hermes, not here) produces audio + `.cues.json` alignment sidecars
+- Gemini TTS via OpenRouter for audio (`src/lib/generator/tts.ts`), ffmpeg for MP3 encoding, silence-based alignment for `.cues.json` sidecars (`align.ts`). edge-tts is legacy: only hermes used it.
 - Vitest (unit/api), Playwright (e2e)
 - Node >= 22.12.0
 
@@ -64,21 +64,28 @@ Run a single test file: `npx vitest run tests/lib/srs.test.ts`.
 - The middleware also starts the daily generation scheduler (`ensureSchedulerStarted`, idempotent, no-op under VITEST or `DISABLE_SCHEDULER=1`).
 
 ### Provider credentials & settings
-- `src/lib/secrets.ts` — AES-256-GCM with `SECRETS_KEY` (required in production). `src/lib/providerCredentials.ts` — encrypted API keys per provider (`provider_credentials`). Key resolution in `providers.ts`: DB first, then the env var. Only `CONFIGURABLE_PROVIDERS` (`opencode-go` for now) are editable in `/settings`.
+- `src/lib/secrets.ts` — AES-256-GCM with `SECRETS_KEY` (required in production). `src/lib/providerCredentials.ts` — encrypted API keys per provider (`provider_credentials`). Key resolution in `providers.ts`: DB first, then the env var. `/settings` manages the `opencode-go`, `openrouter` and `tavily` keys (encrypted; env var as fallback). OpenRouter's "Probar conexión" uses `GET /api/v1/key` (free, validates the key) instead of a completion.
 - `getModel(providerId, modelId, { sessionId })` sends the provider's `sessionHeader` (OpenCode Go **requires** `x-opencode-session`, a stable id per conversation; chat uses the useChat id, other calls a uuid) and a `germar-tutor/<version>` User-Agent.
 
 ### Generation (`src/lib/generator/`, contract in `src/types/generation.ts`)
-- `pipeline.ts` `runGeneration` — research (`research.ts`: the model calls `searchNews` (Bing News RSS → Google News RSS fallback) and `readArticle` (SSRF-guarded fetch, readable-text extraction)) → `writer.ts` Spanish markdown + German translation with a validated `## 📐 GRAMMATIK DEUTSCH` section (JSON output, one retry) → `speech.ts` markdown→speech text (headings end with ".", grammar section dropped) split into 2000–2500-char parts on sentence boundaries → `tts.ts` spawns `scripts/tts_edge.py` (`TTS_PYTHON`, edge-tts, text on stdin) per part → `feedFiles.ts` writes everything under `.tmp-<runId>-*` and renames into place at the end (`.md` last) + `.last-session.json`. Output follows the exact hermes file contract (the `.ogg` files contain MP3 bytes — keep the extension).
+- `pipeline.ts` `runGeneration` — research → writer → speech → audio → feed files:
+  - `research.ts`: news search chain **Tavily → SearXNG (`SEARXNG_URL`) → Bing / Google News RSS**. Tavily Extract is preferred for reading articles: when Tavily is available, the server does not fetch model-chosen URLs itself (without Tavily, `readArticle` keeps the SSRF-guarded fetch).
+  - `writer.ts`: Spanish markdown + German translation with a validated `## 📐 GRAMMATIK DEUTSCH` section (JSON output, one retry).
+  - `speech.ts`: markdown → speech text (headings end with ".", grammar section dropped), split into 2000–2500-char parts on sentence boundaries.
+  - `tts.ts`: **Gemini TTS via OpenRouter** (`POST https://openrouter.ai/api/v1/audio/speech`), one request per part (~2.5 min of audio). Raw PCM (s16le 24 kHz mono) is encoded to MP3 48 kbps by **ffmpeg** (spawned by Node). Default model `google/gemini-3.8-flash-lite-tts` (~0.08 USD per session); `google/gemini-3.8-flash-tts` is the alternative. Voice selectable, default `Kore`.
+  - `align.ts`: silence-based aligner v2 for the `.cues.json` sidecars. DP over silence pairs explaining per-sentence duration ∝ characters, bonus for long pauses, confidence check → retry → sentence-by-sentence fallback.
+  - `feedFiles.ts`: writes everything under `.tmp-<runId>-*` and renames into place at the end (`.md` last) + `.last-session.json`. Output follows the exact hermes file contract (the `.ogg` files contain MP3 bytes — keep the extension; the audio route sniffs the real type).
 - `topics.ts` (slug fixed at creation), `settings.ts` (`app_settings['generation']`), `runs.ts`, `queue.ts` (one generation at a time — the Fly VM has 256 MB), `scheduler.ts` (`computeDueTopics`: enabled topic, today's weekday in settings.timezone, local time ≥ runAt, not already covered today by a scheduled run or a successful/running manual one; catches up later the same day, never back-fills).
 
 ### API (`src/pages/api/**`, plain `.ts` GET/POST/DELETE returning `Response`)
-- `audio/[date]/[topic]/[part].ts` — serves `.ogg` as a byte-range stream (206 + `Content-Range`, 304 via ETag, `Accept-Ranges`) so the browser can seek and cache; `.../[part]/cues.ts` serves the alignment sidecar. Both enforce path-traversal protection against `getAllowedAudioDir()`.
+- `audio/[date]/[topic]/[part].ts` — serves `.ogg` as a byte-range stream (206 + `Content-Range`, 304 via ETag, `Accept-Ranges`) so the browser can seek and cache. The files are really MP3 (legacy and new), so `Content-Type` is sniffed from the first 12 bytes (`ID3` or MPEG frame sync → `audio/mpeg`, `OggS` → `audio/ogg`, `RIFF….WAVE` → `audio/wav`, anything else → `audio/ogg`), cached per (path, mtime, size). `.../[part]/cues.ts` serves the alignment sidecar. Both enforce path-traversal protection against `getAllowedAudioDir()`.
 - `chat.ts` — streaming chat via `streamText` (Vercel AI SDK `toUIMessageStreamResponse`); accepts `reasoningEffort` (`low|medium|high|null`) and maps it to `providerOptions`. `messages` must be a non-empty array (≤ 200); `abortSignal: request.signal` cancels the upstream call when the client stops.
 - `comprehension/generate-questions.ts`, `comprehension/evaluate-answer.ts` — LLM-generated listening exercises (open questions + true/false with correction). Both take `date/topic/part` and load the German text **server-side** from the `.cues.json` sidecar (never trust client-supplied source text); LLM calls get a 60 s timeout via `llmAbortSignal`. Shared helpers (`jsonError`, `methodNotAllowed`, `isRecord`, `extractJson`, `llmAbortSignal`) live in `src/lib/api.ts`; every route exports `ALL` → 405.
 - `providers/` — available providers + models.
 - `admin/feed.ts` — GET the feed report (incomplete runs + leftovers), DELETE a list of file names permanently. Destructive: gated behind `confirm` in the UI and re-validated server-side.
 - `vocabulary/index.ts` (POST validates every field + max lengths), `vocabulary/[id].ts` (DELETE, review POST, `PATCH {word?, translation?, context?}` → `updateWord`), `vocabulary/due.ts`.
 - `stats.ts`.
+- `GET|POST /api/generation/voice-preview` — short sample of the chosen TTS voice, cached under `DATA_DIR/voice-previews`. The UI plays the **GET** URL in an `<audio>` created inside the click (iOS Safari needs play() in the gesture; the CSP `media-src 'self'` blocks `blob:` URLs).
 
 ### UI (`src/components/**`)
 - `.astro` = server-rendered; `.tsx` = React islands (interactive state). Keep interactive state in islands.
@@ -102,8 +109,8 @@ Run a single test file: `npx vitest run tests/lib/srs.test.ts`.
 - `/practice` — SM-2 review + stats dashboard.
 - `/vocab` — vocabulary manager.
 - `/comprehension` — listening comprehension (3 modes).
-- `/generation` — topics (name, instructions, weekdays), "Generar ahora", live run history, generation settings (model, time, timezone, level).
-- `/settings` — AI provider tokens (encrypted), with "Probar conexión".
+- `/generation` — topics (name, instructions, weekdays), "Generar ahora", live run history, generation settings (model, voice, time, timezone, level).
+- `/settings` — AI keys (encrypted): OpenCode Go, OpenRouter and Tavily, with "Probar conexión".
 - `/login` — Google sign-in.
 - `/admin` — feed janitor: detects and permanently deletes aborted hermes runs and accumulated junk. Reached from a muted `Admin` link in the header.
 - `/404`.
@@ -127,7 +134,7 @@ Run a single test file: `npx vitest run tests/lib/srs.test.ts`.
 
 ## External: hermes audio pipeline (legacy — the in-app generator replaces it once deployed)
 
-Audio + alignment are produced by hermes (separate system), not here:
+Audio + alignment were produced by hermes (separate system, using edge-tts). The app now generates them itself with Gemini TTS (see Generation). The legacy hermes pipeline, kept as history:
 - `~/.hermes/scripts/generate_german_audio_cued.py` — edge-tts streaming that emits a `.cues.json` sidecar with `SentenceBoundary` alignment (granularity: per sentence; edge-tts 7.2.7 dropped per-word events). Offsets in seconds (ticks ÷ 10,000,000).
 - `~/.hermes/scripts/regenerate_audio_cues.py` — backfills `.cues.json` for historical sessions from the `.md` text (multipart, ~2200 chars/part, backups as `.ogg.bak`). Idempotent (skips parts that already have cues). Runs automatically every day at 12:30 via the user's crontab (log: `~/.hermes/logs/cues-backfill.log`) — it is the safety net when the cron agent omits cues.
 - The cron prompt (`~/.hermes/scripts/german-news-feed-prompt.md`, Paso 5) instructs the agent to use the cued script for new sessions and now includes a mandatory check that every `partN.ogg` has its `partN.cues.json` before finishing.

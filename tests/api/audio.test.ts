@@ -1,6 +1,7 @@
-import { describe, it, expect } from 'vitest';
+import { describe, it, expect, beforeAll, afterAll, vi } from 'vitest';
 import { GET } from '../../src/pages/api/audio/[date]/[topic]/[part]';
 import fs from 'node:fs';
+import os from 'node:os';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 
@@ -174,5 +175,128 @@ describe('GET /api/audio/[date]/[topic]/[part]', () => {
       params: {},
     } as any);
     expect(response.status).toBe(400);
+  });
+});
+
+describe('GET /api/audio: tipo de contenido según los bytes reales', () => {
+  // Todos los casos miden lo mismo y comparten relleno, así que solo cambia la cabecera.
+  const SIZE = 2004;
+  const DATE = '2026-06-13';
+  const TOPIC = 'sniff';
+  let dir: string;
+
+  beforeAll(() => {
+    dir = fs.mkdtempSync(path.join(os.tmpdir(), 'audio-sniff-'));
+  });
+  afterAll(() => {
+    fs.rmSync(dir, { recursive: true, force: true });
+  });
+
+  const padded = (head: string | number[]): Buffer => {
+    const bytes = typeof head === 'string' ? Buffer.from(head, 'latin1') : Buffer.from(head);
+    return Buffer.concat([bytes, Buffer.alloc(SIZE - bytes.length, 7)]);
+  };
+
+  const wav = (): Buffer => {
+    const riffSize = Buffer.alloc(4);
+    riffSize.writeUInt32LE(SIZE - 8, 0);
+    return Buffer.concat([Buffer.from('RIFF'), riffSize, Buffer.from('WAVE'), Buffer.alloc(SIZE - 12, 7)]);
+  };
+
+  function writePart(part: string, bytes: Buffer, mtime = new Date('2026-06-13T10:00:00Z')): string {
+    const file = path.join(dir, `${DATE}-${TOPIC}-${part}.ogg`);
+    fs.writeFileSync(file, bytes);
+    fs.utimesSync(file, mtime, mtime);
+    return file;
+  }
+
+  async function fetchPart(part: string, headers: Record<string, string> = {}) {
+    process.env.FEED_OUTPUT_DIR = dir;
+    try {
+      return await GET({
+        request: new Request(`http://localhost/api/audio/${DATE}/${TOPIC}/${part}`, { headers }),
+        params: { date: DATE, topic: TOPIC, part },
+      } as any);
+    } finally {
+      delete process.env.FEED_OUTPUT_DIR;
+    }
+  }
+
+  /** Devuelve solo el Content-Type y descarta el cuerpo para no dejar streams abiertos. */
+  async function typeOf(part: string): Promise<string | null> {
+    const response = await fetchPart(part);
+    await response.body?.cancel();
+    return response.headers.get('Content-Type');
+  }
+
+  const cases = [
+    { name: 'MP3 con etiqueta ID3', part: 'id3', bytes: padded('ID3'), type: 'audio/mpeg' },
+    { name: 'MP3 solo con frame sync MPEG', part: 'frame', bytes: padded([0xff, 0xfb, 0x90, 0x64]), type: 'audio/mpeg' },
+    { name: 'Ogg (OggS)', part: 'ogg', bytes: padded('OggS'), type: 'audio/ogg' },
+    { name: 'WAV (RIFF....WAVE)', part: 'wav', bytes: wav(), type: 'audio/wav' },
+    { name: 'bytes desconocidos', part: 'unknown', bytes: padded('not audio'), type: 'audio/ogg' },
+    { name: 'RIFF que no es WAVE', part: 'avi', bytes: padded('RIFF....AVI '), type: 'audio/ogg' },
+    { name: 'FF sin byte de frame sync', part: 'ff00', bytes: padded([0xff, 0x00]), type: 'audio/ogg' },
+    { name: 'fichero más corto que cualquier firma', part: 'tiny', bytes: Buffer.from('ID'), type: 'audio/ogg' },
+  ];
+
+  it.each(cases)('serves $name as $type', async ({ part, bytes, type }) => {
+    writePart(part, bytes);
+    const response = await fetchPart(part);
+    expect(response.status).toBe(200);
+    expect(response.headers.get('Content-Type')).toBe(type);
+    expect(Number(response.headers.get('Content-Length'))).toBe(bytes.length);
+    expect(Buffer.from(await response.arrayBuffer()).equals(bytes)).toBe(true);
+  });
+
+  it('keeps Range working for sniffed MP3: 206 with the detected Content-Type', async () => {
+    writePart('range', padded('ID3'));
+    const response = await fetchPart('range', { Range: 'bytes=0-9' });
+    expect(response.status).toBe(206);
+    expect(response.headers.get('Content-Type')).toBe('audio/mpeg');
+    expect(response.headers.get('Content-Range')).toBe(`bytes 0-9/${SIZE}`);
+    expect(Number(response.headers.get('Content-Length'))).toBe(10);
+    expect((await response.arrayBuffer()).byteLength).toBe(10);
+  });
+
+  it('keeps ETag and 304 working for sniffed files', async () => {
+    writePart('etag', wav());
+    const full = await fetchPart('etag');
+    const etag = full.headers.get('ETag') ?? '';
+    await full.arrayBuffer();
+    expect(etag).not.toBe('');
+    const revalidated = await fetchPart('etag', { 'If-None-Match': etag });
+    expect(revalidated.status).toBe(304);
+    expect(await revalidated.text()).toBe('');
+  });
+
+  it('reads the header once per (path, mtime, size): range requests reuse the cached type', async () => {
+    writePart('cached', padded('ID3'));
+    const open = vi.spyOn(fs.promises, 'open');
+    try {
+      for (const range of ['bytes=0-9', 'bytes=10-19', 'bytes=20-29']) {
+        const response = await fetchPart('cached', { Range: range });
+        expect(response.headers.get('Content-Type')).toBe('audio/mpeg');
+        await response.body?.cancel();
+      }
+      const sniffs = open.mock.calls.filter(([file]) => String(file).endsWith(`${DATE}-${TOPIC}-cached.ogg`));
+      expect(sniffs).toHaveLength(1);
+    } finally {
+      open.mockRestore();
+    }
+  });
+
+  it('sniffs again when the file changes: new mtime (same size) or new size (same mtime)', async () => {
+    const file = writePart('swap', padded('ID3'), new Date('2026-06-13T10:00:00Z'));
+    expect(await typeOf('swap')).toBe('audio/mpeg');
+
+    fs.writeFileSync(file, padded('OggS'));
+    const later = new Date('2026-06-13T10:05:00Z');
+    fs.utimesSync(file, later, later);
+    expect(await typeOf('swap')).toBe('audio/ogg');
+
+    fs.writeFileSync(file, Buffer.concat([padded('ID3'), Buffer.from('extra')]));
+    fs.utimesSync(file, later, later);
+    expect(await typeOf('swap')).toBe('audio/mpeg');
   });
 });

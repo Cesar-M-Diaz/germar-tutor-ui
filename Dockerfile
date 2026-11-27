@@ -26,18 +26,16 @@ RUN npm run build \
 # ---------------------------------------------------------------------------
 FROM node:22-bookworm-slim AS runtime
 
-# Python is only needed by scripts/tts_edge.py (edge-tts). It lives in a venv so
-# pip never touches the system interpreter. --no-install-recommends keeps it small.
+# ffmpeg encodes the generated audio (Node spawns it: raw PCM -> MP3). ca-certificates
+# is installed explicitly rather than relying on the base image. --no-install-recommends
+# keeps the image small; the apt lists are dropped in the same layer.
 RUN apt-get update \
- && apt-get install -y --no-install-recommends python3 python3-venv \
- && rm -rf /var/lib/apt/lists/* \
- && python3 -m venv /opt/venv \
- && /opt/venv/bin/pip install --no-cache-dir edge-tts==7.3.1
+ && apt-get install -y --no-install-recommends ffmpeg ca-certificates \
+ && rm -rf /var/lib/apt/lists/*
 
 ENV NODE_ENV=production \
     HOST=0.0.0.0 \
-    PORT=8080 \
-    TTS_PYTHON=/opt/venv/bin/python
+    PORT=8080
 
 # The data volume is mounted here on Fly. Owning the mount point lets a local
 # named volume start out writable; the entrypoint fixes ownership either way.
@@ -48,7 +46,7 @@ COPY --from=build /app/package.json ./
 COPY --from=build /app/node_modules ./node_modules
 COPY --from=build /app/dist ./dist
 COPY --from=build /app/providers.config.json ./
-COPY --from=build /app/scripts ./scripts
+# scripts/ is not copied: it only holds developer-side tooling (migrate-feed-to-fly.sh runs on your machine).
 
 # Entrypoint. Fly mounts the volume at /data owned by root, so this runs as root
 # only to create the folders and fix ownership, then permanently drops to the

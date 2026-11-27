@@ -9,7 +9,7 @@ import {
   sessionDateFor,
   updateGenerationSettings,
 } from '../../../src/lib/generator/settings';
-import { DEFAULT_GENERATION_SETTINGS } from '../../../src/types/generation';
+import { DEFAULT_GENERATION_SETTINGS, GEMINI_TTS_VOICES, TTS_MODELS } from '../../../src/types/generation';
 
 // Solo 'opencode-go' y 'other' existen en el config de proveedores de este test.
 vi.mock('../../../src/lib/providers', () => ({
@@ -61,6 +61,33 @@ describe('getGenerationSettings', () => {
     storeRaw('{not json');
     expect(getGenerationSettings(db)).toEqual(DEFAULT_GENERATION_SETTINGS);
   });
+
+  it('gives legacy stored JSON without voice fields the default voice', () => {
+    storeRaw(JSON.stringify({ runAt: '06:30', level: 'C1' }));
+    expect(getGenerationSettings(db)).toMatchObject({
+      runAt: '06:30',
+      level: 'C1',
+      ttsModel: DEFAULT_GENERATION_SETTINGS.ttsModel,
+      ttsVoice: DEFAULT_GENERATION_SETTINGS.ttsVoice,
+    });
+  });
+
+  it('keeps valid stored voice fields', () => {
+    storeRaw(JSON.stringify({ ttsModel: 'google/gemini-3.8-flash-tts', ttsVoice: 'Zephyr' }));
+    expect(getGenerationSettings(db)).toMatchObject({
+      ttsModel: 'google/gemini-3.8-flash-tts',
+      ttsVoice: 'Zephyr',
+    });
+  });
+
+  it('falls back to the default voice for stored voice values that are no longer valid', () => {
+    storeRaw(JSON.stringify({ ttsModel: 'openai/tts-1', ttsVoice: 'kore', runAt: '06:30' }));
+    expect(getGenerationSettings(db)).toMatchObject({
+      runAt: '06:30',
+      ttsModel: DEFAULT_GENERATION_SETTINGS.ttsModel,
+      ttsVoice: DEFAULT_GENERATION_SETTINGS.ttsVoice,
+    });
+  });
 });
 
 describe('updateGenerationSettings', () => {
@@ -101,6 +128,14 @@ describe('updateGenerationSettings', () => {
     [{ timezone: 42 }, 'timezone'],
     [{ level: 'C2' }, 'level'],
     [{ level: 'b1' }, 'level'],
+    [{ ttsModel: 'openai/tts-1' }, 'ttsModel'],
+    [{ ttsModel: 'Google/gemini-3.8-flash-tts' }, 'ttsModel'],
+    [{ ttsModel: '' }, 'ttsModel'],
+    [{ ttsModel: null }, 'ttsModel'],
+    [{ ttsVoice: 'kore' }, 'ttsVoice'],
+    [{ ttsVoice: 'Narrator' }, 'ttsVoice'],
+    [{ ttsVoice: '' }, 'ttsVoice'],
+    [{ ttsVoice: 42 }, 'ttsVoice'],
   ])('rejects %j with a field error on %s', (patch, field) => {
     expect(() => updateGenerationSettings(db, patch)).toThrow(SettingsValidationError);
     try {
@@ -115,6 +150,38 @@ describe('updateGenerationSettings', () => {
 
     expect(() => updateGenerationSettings(db, { runAt: '08:00', level: 'C2' })).toThrow(SettingsValidationError);
     expect(getGenerationSettings(db).runAt).toBe('06:30');
+  });
+
+  it('accepts both voice models', () => {
+    for (const ttsModel of TTS_MODELS) {
+      expect(updateGenerationSettings(db, { ttsModel }).ttsModel).toBe(ttsModel);
+    }
+  });
+
+  it('accepts every Gemini voice exactly as listed', () => {
+    for (const ttsVoice of GEMINI_TTS_VOICES) {
+      expect(updateGenerationSettings(db, { ttsVoice }).ttsVoice).toBe(ttsVoice);
+    }
+  });
+
+  it('writes nothing when only the voice is invalid', () => {
+    updateGenerationSettings(db, { ttsVoice: 'Puck' });
+
+    expect(() => updateGenerationSettings(db, { runAt: '08:00', ttsVoice: 'puck' })).toThrow(SettingsValidationError);
+    expect(getGenerationSettings(db)).toMatchObject({ runAt: '07:00', ttsVoice: 'Puck' });
+  });
+
+  it('persists the voice fields when saving over legacy stored JSON', () => {
+    storeRaw(JSON.stringify({ runAt: '06:30' }));
+    updateGenerationSettings(db, { level: 'B2' });
+
+    const row = db.prepare("SELECT value FROM app_settings WHERE key = 'generation'").get() as { value: string };
+    expect(JSON.parse(row.value)).toMatchObject({
+      runAt: '06:30',
+      level: 'B2',
+      ttsModel: DEFAULT_GENERATION_SETTINGS.ttsModel,
+      ttsVoice: DEFAULT_GENERATION_SETTINGS.ttsVoice,
+    });
   });
 
   it('ignores unknown keys', () => {

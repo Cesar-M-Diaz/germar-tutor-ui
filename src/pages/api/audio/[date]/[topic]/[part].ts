@@ -4,7 +4,14 @@ import path from 'node:path';
 import { Readable } from 'node:stream';
 import { getOutputDir, getAllowedAudioDir } from '../../../../../lib/config';
 
-const CONTENT_TYPE = 'audio/ogg';
+// Los `.ogg` del feed contienen MP3, tanto los legados de edge-tts como los del generador.
+// Chrome sniffa el contenido, pero Safari/iOS puede rechazar `audio/ogg` con bytes MP3,
+// así que el tipo se detecta de los primeros bytes (ver `sniffContentType`).
+const FALLBACK_CONTENT_TYPE = 'audio/ogg';
+/** WAV necesita 12 bytes: `RIFF` + tamaño + `WAVE`. */
+const SNIFF_BYTES = 12;
+/** Tope del caché de detección: el feed crece con las sesiones, no hace falta guardar todo. */
+const SNIFF_CACHE_MAX = 256;
 // `no-cache` (sin max-age): el navegador guarda la copia pero revalida en cada uso.
 // Con max-age=86400 reutilizaba el .ogg 24 h sin preguntar; al regenerarlo (backfill
 // de cues) el highlight del shadowing, que sigue al sidecar .cues.json (max-age=300),
@@ -56,9 +63,64 @@ function weakEtagEqual(a: string, b: string): boolean {
   return strip(a) === strip(b);
 }
 
-function baseHeaders(size: number, mtimeMs: number): Headers {
+const ascii = (text: string): Uint8Array => Uint8Array.from(text, (ch) => ch.charCodeAt(0));
+
+function startsWithBytes(head: Uint8Array, signature: Uint8Array, offset = 0): boolean {
+  if (head.length < offset + signature.length) return false;
+  return signature.every((byte, i) => head[offset + i] === byte);
+}
+
+/** Tipo MIME según la cabecera. Lo no reconocido conserva `audio/ogg` (comportamiento previo). */
+function sniffContentType(head: Uint8Array): string {
+  if (startsWithBytes(head, ascii('OggS'))) return 'audio/ogg';
+  if (startsWithBytes(head, ascii('ID3'))) return 'audio/mpeg';
+  // Frame sync MPEG: 11 bits a 1, es decir, 0xFF seguido de un byte con los 3 bits altos a 1.
+  if (head.length >= 2 && head[0] === 0xff && ((head[1] ?? 0) & 0xe0) === 0xe0) return 'audio/mpeg';
+  if (startsWithBytes(head, ascii('RIFF')) && startsWithBytes(head, ascii('WAVE'), 8)) return 'audio/wav';
+  return FALLBACK_CONTENT_TYPE;
+}
+
+type SniffEntry = { mtimeMs: number; size: number; contentType: string };
+/** Caché por ruta. Cada entrada solo vale para el mtime y el tamaño con los que se leyó. */
+const sniffCache = new Map<string, SniffEntry>();
+
+/** Lee solo la cabecera del fichero, nunca el cuerpo. */
+async function sniffFile(filePath: string): Promise<string> {
+  const handle = await fs.promises.open(filePath, 'r');
+  try {
+    const head = Buffer.alloc(SNIFF_BYTES);
+    const { bytesRead } = await handle.read(head, 0, SNIFF_BYTES, 0);
+    return sniffContentType(head.subarray(0, bytesRead));
+  } finally {
+    await handle.close();
+  }
+}
+
+async function contentTypeFor(filePath: string, stat: fs.Stats): Promise<string> {
+  const cached = sniffCache.get(filePath);
+  if (cached && cached.mtimeMs === stat.mtimeMs && cached.size === stat.size) {
+    return cached.contentType;
+  }
+  let contentType: string;
+  try {
+    contentType = await sniffFile(filePath);
+  } catch {
+    // Es un mejor esfuerzo: si la cabecera no se puede leer, se sirve con el tipo por
+    // defecto y no se cachea, así que la siguiente petición vuelve a intentarlo.
+    return FALLBACK_CONTENT_TYPE;
+  }
+  sniffCache.delete(filePath); // al reinsertar, la entrada pasa al final del orden de inserción
+  sniffCache.set(filePath, { mtimeMs: stat.mtimeMs, size: stat.size, contentType });
+  if (sniffCache.size > SNIFF_CACHE_MAX) {
+    const oldest = sniffCache.keys().next();
+    if (!oldest.done) sniffCache.delete(oldest.value);
+  }
+  return contentType;
+}
+
+function baseHeaders(size: number, mtimeMs: number, contentType: string): Headers {
   const headers = new Headers();
-  headers.set('Content-Type', CONTENT_TYPE);
+  headers.set('Content-Type', contentType);
   headers.set('Accept-Ranges', 'bytes');
   headers.set('Cache-Control', CACHE_CONTROL);
   headers.set('ETag', etagFor(size, mtimeMs));
@@ -90,7 +152,8 @@ export const GET: APIRoute = async ({ request, params }) => {
     return new Response('Not found', { status: 404 });
   }
 
-  const headers = baseHeaders(stat.size, stat.mtimeMs);
+  const contentType = await contentTypeFor(filePath, stat);
+  const headers = baseHeaders(stat.size, stat.mtimeMs, contentType);
 
   // Revalidación condicional: 304 si el cliente ya tiene esta versión.
   const ifNoneMatch = request.headers.get('if-none-match');

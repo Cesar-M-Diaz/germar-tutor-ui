@@ -2,7 +2,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
-import { getModel } from '../../../src/lib/providers';
+import { getModel, getProviderApiKey } from '../../../src/lib/providers';
 import { researchTopic } from '../../../src/lib/generator/research';
 import { runGeneration } from '../../../src/lib/generator/pipeline';
 import { markdownToSpeechText } from '../../../src/lib/generator/speech';
@@ -15,7 +15,10 @@ import {
   type RunGenerationInput,
 } from '../../../src/types/generation';
 
-vi.mock('../../../src/lib/providers', () => ({ getModel: vi.fn(() => ({ provider: 'fake' })) }));
+vi.mock('../../../src/lib/providers', () => ({
+  getModel: vi.fn(() => ({ provider: 'fake' })),
+  getProviderApiKey: vi.fn(() => 'sk-or-test-key'),
+}));
 vi.mock('../../../src/lib/generator/research', async (importOriginal) => ({
   ...(await importOriginal<typeof import('../../../src/lib/generator/research')>()),
   researchTopic: vi.fn(),
@@ -89,13 +92,13 @@ const germanMd = [
   ...grammar.map((item, i) => `${i + 1}. "${item.example}"\n   → ${item.explanation}\n`),
 ].join('\n');
 
-/** Escribe los archivos que escribiría edge-tts para una parte. */
+/** Escribe los archivos que escribe synthesizePart para una parte. */
 function fakeSynthesis({ audioPath, cuesPath, text }: { audioPath: string; cuesPath: string; text: string }): void {
   fs.writeFileSync(audioPath, Buffer.from('ID3-fake-mp3'));
   fs.writeFileSync(
     cuesPath,
     JSON.stringify({
-      voice: 'de-DE-KatjaNeural',
+      voice: `${DEFAULT_GENERATION_SETTINGS.ttsModel}:${DEFAULT_GENERATION_SETTINGS.ttsVoice}`,
       text,
       cues: [{ offset: 0.1, duration: 2.5, text: text.slice(0, 30) }],
     }),
@@ -163,8 +166,9 @@ describe('runGeneration', () => {
     for (const file of result.files) expect(names).toContain(file);
 
     expect(steps).toEqual(['research', 'write', 'translate', 'files', 'audio', 'done']);
-    expect(logs).toContain(`Audio: parte 1/${parts.length}`);
-    expect(logs).toContain(`Audio: parte ${parts.length}/${parts.length}`);
+    const voice = DEFAULT_GENERATION_SETTINGS.ttsVoice;
+    expect(logs).toContain(`Audio: parte 1/${parts.length} (Gemini, ${voice})`);
+    expect(logs).toContain(`Audio: parte ${parts.length}/${parts.length} (Gemini, ${voice})`);
     expect(getModel).toHaveBeenCalledWith(DEFAULT_GENERATION_SETTINGS.providerId, DEFAULT_GENERATION_SETTINGS.modelId, {
       sessionId: 'run-abc-123',
     });
@@ -271,12 +275,14 @@ describe('runGeneration', () => {
     let call = 0;
     vi.mocked(synthesizePart).mockImplementation(async (options) => {
       call += 1;
-      if (call === 2) throw new Error('edge-tts no responde');
+      if (call === 2) throw new Error('OpenRouter no responde (HTTP 503).');
       fakeSynthesis(options);
     });
     const { input, steps, logs } = makeInput();
 
-    await expect(runGeneration(input)).rejects.toThrow('Generación fallida (audio): edge-tts no responde');
+    await expect(runGeneration(input)).rejects.toThrow(
+      'Generación fallida (audio): OpenRouter no responde (HTTP 503).',
+    );
     expect(feedNames()).toEqual([]);
     expect(steps.at(-1)).toBe('audio');
     expect(logs.some((line) => line.startsWith('Generación fallida (audio)'))).toBe(true);
@@ -346,5 +352,34 @@ describe('runGeneration', () => {
   it('rechaza una fecha de sesión mal formada', async () => {
     const { input } = makeInput({ sessionDate: '27/11/2026' });
     await expect(runGeneration(input)).rejects.toThrow(/Fecha de sesión no válida/);
+  });
+
+  it('pasa el modelo y la voz de los ajustes a cada parte, con el log de la parte', async () => {
+    const settings = { ...DEFAULT_GENERATION_SETTINGS, ttsModel: 'google/gemini-3.8-flash-tts' as const, ttsVoice: 'Puck' };
+    const { input } = makeInput({ settings });
+    await runGeneration(input);
+
+    const calls = vi.mocked(synthesizePart).mock.calls.map((call) => call[0]);
+    expect(calls.length).toBeGreaterThanOrEqual(11);
+    for (const call of calls) {
+      expect(call.model).toBe('google/gemini-3.8-flash-tts');
+      expect(call.voice).toBe('Puck');
+      expect(call.log).toEqual(expect.any(Function));
+    }
+  });
+
+  it('sin key de OpenRouter falla antes de investigar, redactar o sintetizar', async () => {
+    vi.mocked(getProviderApiKey).mockReturnValueOnce(null);
+    const { input, logs } = makeInput();
+
+    await expect(runGeneration(input)).rejects.toThrow(
+      'Falta la API key de OpenRouter (configúrala en /settings)',
+    );
+    expect(getProviderApiKey).toHaveBeenCalledWith('openrouter');
+    expect(researchTopic).not.toHaveBeenCalled();
+    expect(writeSpanish).not.toHaveBeenCalled();
+    expect(synthesizePart).not.toHaveBeenCalled();
+    expect(feedNames()).toEqual([]);
+    expect(logs).toEqual(['Falta la API key de OpenRouter (configúrala en /settings)']);
   });
 });

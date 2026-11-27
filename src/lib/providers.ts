@@ -4,7 +4,14 @@ import { randomUUID } from 'node:crypto';
 import { createOpenAICompatible } from '@ai-sdk/openai-compatible';
 import type { LanguageModel } from 'ai';
 import { getDb } from './database';
-import { getProviderKey, listProviderCredentials } from './providerCredentials';
+import {
+  getProviderKey,
+  getServiceDefinition,
+  listProviderCredentials,
+  resolveServiceKey,
+  SERVICE_CATALOG,
+} from './providerCredentials';
+import type { ServiceDefinition } from './providerCredentials';
 import { REASONING_EFFORTS } from '../types/provider';
 import type {
   AvailableProvider,
@@ -14,8 +21,10 @@ import type {
   ProviderCredentialSummary,
   ProviderErrorCategory,
   ProviderSettingsEntry,
+  ProviderTestResult,
   ProvidersConfigFile,
   ReasoningEffort,
+  SettingsEntryKind,
 } from '../types/provider';
 
 const CONFIG_PATH = process.env.PROVIDERS_CONFIG_PATH
@@ -26,10 +35,16 @@ const CONFIG_PATH = process.env.PROVIDERS_CONFIG_PATH
 const EMPTY_CONFIG: ProvidersConfigFile = { providers: [], defaultProvider: '' };
 
 /**
- * Proveedores cuya API key se gestiona desde Ajustes. Añadir un id aquí lo habilita
- * en la UI y en la API de ajustes.
+ * Proveedores de IA cuya API key se gestiona desde Ajustes. Añadir un id aquí lo habilita
+ * en la UI y en la API de ajustes. Los servicios del catálogo (búsqueda web…) son siempre
+ * configurables y no pasan por esta lista.
  */
-export const CONFIGURABLE_PROVIDERS: readonly string[] = ['opencode-go'];
+export const CONFIGURABLE_PROVIDERS: readonly string[] = ['opencode-go', 'openrouter'];
+
+/** Para qué se usa cada proveedor, mostrado en su tarjeta de Ajustes. */
+const PROVIDER_DESCRIPTIONS: Readonly<Partial<Record<string, string>>> = {
+  openrouter: 'Se usa para la voz (Gemini TTS) y, opcionalmente, como modelo de texto.',
+};
 
 let _config: ProvidersConfigFile | null = null;
 const _modelCache = new Map<string, { data: ModelInfo[]; expires: number }>();
@@ -120,16 +135,27 @@ export function getAvailableProviders(): AvailableProvider[] {
   return available;
 }
 
+/** Lo que describe una entrada del catálogo de Ajustes, sea proveedor de IA o servicio. */
+interface SettingsTarget {
+  id: string;
+  name: string;
+  kind: SettingsEntryKind;
+  configurable: boolean;
+  description: string | null;
+}
+
 function toSettingsEntry(
-  config: ProviderConfig,
+  target: SettingsTarget,
+  resolved: ResolvedKey | null,
   credential: ProviderCredentialSummary | undefined,
 ): ProviderSettingsEntry {
-  const resolved = resolveProviderKey(config);
   const fromDb = resolved?.source === 'db';
   return {
-    id: config.id,
-    name: config.name,
-    configurable: CONFIGURABLE_PROVIDERS.includes(config.id),
+    id: target.id,
+    name: target.name,
+    kind: target.kind,
+    description: target.description,
+    configurable: target.configurable,
     hasKey: resolved !== null,
     source: resolved?.source ?? null,
     keyHint: fromDb ? (credential?.key_hint ?? null) : null,
@@ -137,18 +163,59 @@ function toSettingsEntry(
   };
 }
 
-/** Catálogo de Ajustes: todos los providers del config con el estado de su key (sin secretos). */
-export function listProviderSettings(): ProviderSettingsEntry[] {
-  const credentials = new Map(listProviderCredentials(getDb()).map((c) => [c.provider_id, c]));
-  return loadProvidersConfig().providers.map((p) => toSettingsEntry(p, credentials.get(p.id)));
+function providerEntry(
+  config: ProviderConfig,
+  credentials: ReadonlyMap<string, ProviderCredentialSummary>,
+): ProviderSettingsEntry {
+  return toSettingsEntry(
+    {
+      id: config.id,
+      name: config.name,
+      kind: 'provider',
+      configurable: CONFIGURABLE_PROVIDERS.includes(config.id),
+      description: PROVIDER_DESCRIPTIONS[config.id] ?? null,
+    },
+    resolveProviderKey(config),
+    credentials.get(config.id),
+  );
 }
 
-/** Estado de un proveedor del catálogo, o null si el id no existe en el config. */
+function serviceEntry(
+  service: ServiceDefinition,
+  credentials: ReadonlyMap<string, ProviderCredentialSummary>,
+): ProviderSettingsEntry {
+  return toSettingsEntry(
+    {
+      id: service.id,
+      name: service.name,
+      kind: 'service',
+      configurable: true,
+      description: service.description,
+    },
+    resolveServiceKey(getDb(), service.id),
+    credentials.get(service.id),
+  );
+}
+
+/**
+ * Catálogo de Ajustes: los proveedores de IA del config seguidos de los servicios, con el
+ * estado de cada key (sin secretos).
+ */
+export function listProviderSettings(): ProviderSettingsEntry[] {
+  const credentials = new Map(listProviderCredentials(getDb()).map((c) => [c.provider_id, c]));
+  return [
+    ...loadProvidersConfig().providers.map((p) => providerEntry(p, credentials)),
+    ...SERVICE_CATALOG.map((s) => serviceEntry(s, credentials)),
+  ];
+}
+
+/** Estado de una entrada del catálogo (proveedor o servicio), o null si el id no existe. */
 export function getProviderSettingsEntry(providerId: string): ProviderSettingsEntry | null {
+  const credentials = new Map(listProviderCredentials(getDb()).map((c) => [c.provider_id, c]));
   const config = getProviderConfig(providerId);
-  if (!config) return null;
-  const credential = listProviderCredentials(getDb()).find((c) => c.provider_id === providerId);
-  return toSettingsEntry(config, credential);
+  if (config) return providerEntry(config, credentials);
+  const service = getServiceDefinition(providerId);
+  return service ? serviceEntry(service, credentials) : null;
 }
 
 /** Invalida la lista de modelos cacheada de un proveedor (o de todos si no se indica). */
@@ -238,6 +305,13 @@ export function getModel(
   return provider(modelId);
 }
 
+/** Id de una entrada de la lista de modelos, o null si no es un id de texto. */
+function modelIdOf(item: unknown): string | null {
+  if (typeof item !== 'object' || item === null) return null;
+  const id = (item as { id?: unknown }).id;
+  return typeof id === 'string' && id !== '' ? id : null;
+}
+
 export async function fetchProviderModels(
   providerId: string,
   opts: { bypassCache?: boolean } = {},
@@ -272,11 +346,14 @@ export async function fetchProviderModels(
     );
   }
 
-  const data = await response.json();
-  const models: ModelInfo[] = (data.data ?? []).map((m: { id: string; owned_by?: string }) => ({
-    id: m.id,
-    name: m.id,
-  }));
+  // Formato `{ data: [{ id, ... }] }`. OpenRouter añade campos (name, pricing…) que no se usan:
+  // solo se toma el id, y se descartan las entradas sin id de texto.
+  const data = (await response.json()) as { data?: unknown };
+  const items: unknown[] = Array.isArray(data.data) ? data.data : [];
+  const models: ModelInfo[] = items.flatMap((item) => {
+    const id = modelIdOf(item);
+    return id ? [{ id, name: id }] : [];
+  });
 
   _modelCache.set(providerId, { data: models, expires: Date.now() + CACHE_TTL_MS });
   return models;
@@ -314,4 +391,77 @@ export function classifyProviderError(err: unknown): ProviderErrorCategory {
   if (status === 429) return 'rate_limit';
   if (status !== undefined) return 'unknown';
   return isNetworkError(err) ? 'network' : 'unknown';
+}
+
+const TAVILY_SEARCH_URL = 'https://api.tavily.com/search';
+const TAVILY_TIMEOUT_MS = 15_000;
+
+/**
+ * Categoría de un status de Tavily. 432 (límite del plan agotado) y 433 (límite de pago por
+ * uso) se tratan como 429.
+ */
+function tavilyStatusCategory(status: number): ProviderErrorCategory {
+  if (status === 401 || status === 403) return 'auth';
+  if (status === 429 || status === 432 || status === 433) return 'rate_limit';
+  return 'unknown';
+}
+
+const OPENROUTER_KEY_URL = 'https://openrouter.ai/api/v1/key';
+
+/**
+ * Prueba de la key de OpenRouter sin coste: GET /api/v1/key (autenticado) en vez de una
+ * completion contra un modelo cualquiera, que puede no estar disponible para la cuenta y
+ * daría un falso "unknown". 401/403 → auth; 402 (sin créditos) → rate_limit.
+ */
+export async function probeOpenRouterKey(apiKey: string): Promise<ProviderTestResult> {
+  try {
+    const res = await fetch(OPENROUTER_KEY_URL, {
+      headers: { Authorization: `Bearer ${apiKey}` },
+      signal: AbortSignal.timeout(TAVILY_TIMEOUT_MS),
+    });
+    void res.body?.cancel().catch(() => {});
+    if (res.ok) return { ok: true };
+    if (res.status === 401 || res.status === 403) return { ok: false, error: 'auth' };
+    if (res.status === 402 || res.status === 429) return { ok: false, error: 'rate_limit' };
+    return { ok: false, error: 'unknown' };
+  } catch {
+    return { ok: false, error: 'network' };
+  }
+}
+
+/**
+ * Prueba de Tavily: una búsqueda mínima (consume un crédito). Solo sale la categoría del
+ * fallo; el cuerpo de la respuesta nunca se devuelve ni se registra.
+ */
+async function probeTavily(apiKey: string): Promise<ProviderTestResult> {
+  try {
+    const response = await fetch(TAVILY_SEARCH_URL, {
+      method: 'POST',
+      headers: {
+        Authorization: `Bearer ${apiKey}`,
+        'Content-Type': 'application/json',
+        'User-Agent': USER_AGENT,
+      },
+      body: JSON.stringify({ query: 'Bundestag', max_results: 1, search_depth: 'basic' }),
+      signal: AbortSignal.timeout(TAVILY_TIMEOUT_MS),
+    });
+    // El cuerpo no interesa: se descarta para liberar la conexión.
+    void response.body?.cancel().catch(() => undefined);
+    if (response.ok) return { ok: true };
+    return { ok: false, error: tavilyStatusCategory(response.status) };
+  } catch (err) {
+    return { ok: false, error: isNetworkError(err) ? 'network' : 'unknown' };
+  }
+}
+
+/** Prueba de conexión de cada servicio del catálogo, por id. */
+const SERVICE_PROBES: Readonly<Partial<Record<string, (apiKey: string) => Promise<ProviderTestResult>>>> = {
+  tavily: probeTavily,
+};
+
+/** Prueba un servicio con su key efectiva. Un servicio sin prueba responde `unknown`. */
+export async function probeService(serviceId: string, apiKey: string): Promise<ProviderTestResult> {
+  const probe = SERVICE_PROBES[serviceId];
+  if (!probe) return { ok: false, error: 'unknown' };
+  return probe(apiKey);
 }

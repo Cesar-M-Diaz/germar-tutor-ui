@@ -1,222 +1,427 @@
-import { afterEach, beforeEach, describe, expect, it, vi, type Mock } from 'vitest';
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { spawn } from 'node:child_process';
 import { EventEmitter } from 'node:events';
 import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
 import { PassThrough, Writable } from 'node:stream';
-import { synthesizePart, ttsScriptPath } from '../../../src/lib/generator/tts';
+import { getProviderApiKey } from '../../../src/lib/providers';
+import { MP3_DELAY_SECONDS, synthesizePart, synthesizePreview } from '../../../src/lib/generator/tts';
 
 vi.mock('node:child_process', () => ({ spawn: vi.fn() }));
+vi.mock('../../../src/lib/providers', () => ({ getProviderApiKey: vi.fn(() => 'sk-or-test-key') }));
 
-interface Behavior {
-  /** Código de salida (por defecto 0). */
-  code?: number;
-  stderr?: string;
-  /** Con código 0: escribir (o no) el audio. Por defecto sí. */
-  writeAudio?: boolean;
-  /** Con código 0: contenido del sidecar. Por defecto una alineación válida. */
-  cues?: 'valid' | 'empty' | 'none' | 'invalid';
-  /** No termina nunca (solo cierra si se mata). */
-  hang?: boolean;
-  /** Error de arranque (p. ej. ejecutable inexistente). */
-  spawnError?: boolean;
+const KEY = 'sk-or-test-key';
+const MODEL = 'google/gemini-3.8-flash-lite-tts' as const;
+const VOICE = 'Kore';
+const RATE = 24_000;
+const FAKE_MP3 = Buffer.from('ID3-fake-mp3');
+const LEAD_IN = 0.08;
+const GAP = 0.35;
+const FAST_RETRY = { backoffMs: [0, 0] };
+const SENTENCES = [
+  'Das ist der erste Satz.',
+  'Hier kommt der zweite Satz.',
+  'Und hier der dritte.',
+  'Zum Schluss noch einer.',
+];
+const TEXT = SENTENCES.join(' ');
+
+function toneSamples(seconds: number): number[] {
+  const count = Math.round(seconds * RATE);
+  const out = new Array<number>(count);
+  for (let i = 0; i < count; i += 1) {
+    out[i] = Math.round(6000 * Math.sin((2 * Math.PI * 170 * i) / RATE));
+  }
+  return out;
 }
 
-interface SpawnRecord {
-  command: string;
+function silenceSamples(seconds: number): number[] {
+  return new Array<number>(Math.round(seconds * RATE)).fill(0);
+}
+
+function appendAll(target: number[], source: number[]): void {
+  for (const value of source) target.push(value);
+}
+
+function pcmOf(samples: number[]): Buffer {
+  const buffer = Buffer.alloc(samples.length * 2);
+  samples.forEach((value, i) => buffer.writeInt16LE(value, i * 2));
+  return buffer;
+}
+
+/** PCM de una frase suelta: 0,07 s por carácter. */
+function sentencePcm(sentence: string): Buffer {
+  return pcmOf(toneSamples(sentence.length * 0.07));
+}
+
+interface Speech {
+  pcm: Buffer;
+  /** Inicio real de cada frase (s). */
+  onsets: number[];
+  /** Fin real de la voz (s). */
+  speechEnd: number;
+}
+
+/** Audio de la parte completa: frases con las pausas dadas (s) entre ellas. */
+function speech(sentences: string[], pauses: number[]): Speech {
+  const samples: number[] = [];
+  appendAll(samples, silenceSamples(0.3));
+  const onsets: number[] = [];
+  sentences.forEach((sentence, k) => {
+    if (k > 0) appendAll(samples, silenceSamples(pauses[k - 1]));
+    onsets.push(samples.length / RATE);
+    appendAll(samples, toneSamples(sentence.length * 0.07));
+  });
+  const speechEnd = samples.length / RATE;
+  appendAll(samples, silenceSamples(0.3));
+  return { pcm: pcmOf(samples), onsets, speechEnd };
+}
+
+function pcmResponse(pcm: Buffer, contentType = 'audio/pcm'): Response {
+  return new Response(new Uint8Array(pcm), { status: 200, headers: { 'Content-Type': contentType } });
+}
+
+function errorResponse(status: number, body = ''): Response {
+  return new Response(body, { status });
+}
+
+const fetchMock = vi.fn<(input: string | URL | Request, init?: RequestInit) => Promise<Response>>();
+
+interface Encode {
   args: string[];
-  stdin: string;
-  kill: Mock<(signal?: string) => void>;
+  stdin: Buffer;
 }
 
-let behaviors: Behavior[] = [];
-let records: SpawnRecord[] = [];
-let dir: string;
-let audioPath: string;
-let cuesPath: string;
-const savedPython = process.env.TTS_PYTHON;
+let encodes: Encode[] = [];
+let ffmpegMissing = false;
+let dir = '';
+let audioPath = '';
+let cuesPath = '';
 
-function fakeSpawn(command: string, args: string[]) {
-  const behavior = behaviors.shift() ?? { code: 0 };
-  const child = new EventEmitter() as EventEmitter & Record<string, unknown>;
-  const record: SpawnRecord = { command, args: [...args], stdin: '', kill: vi.fn<(signal?: string) => void>() };
-  records.push(record);
-
-  child.stdout = new PassThrough();
-  child.stderr = new PassThrough();
+/** ffmpeg falso: recoge el PCM de stdin y devuelve un MP3 de prueba por stdout. */
+function fakeFfmpeg(command: string, args: string[]) {
+  const child = new EventEmitter() as EventEmitter & {
+    stdin: Writable;
+    stdout: PassThrough;
+    stderr: PassThrough;
+    kill: () => boolean;
+  };
+  const chunks: Buffer[] = [];
   child.stdin = new Writable({
     write(chunk, _encoding, callback) {
-      record.stdin += chunk.toString('utf-8');
+      chunks.push(Buffer.from(chunk));
       callback();
     },
   });
-  child.kill = (signal?: string) => {
-    record.kill(signal);
-    setImmediate(() => child.emit('close', null, signal ?? 'SIGTERM'));
-    return true;
-  };
+  child.stdout = new PassThrough();
+  child.stderr = new PassThrough();
+  child.kill = () => true;
 
-  if (behavior.spawnError) {
-    setImmediate(() => child.emit('error', Object.assign(new Error(`spawn ${command} ENOENT`), { code: 'ENOENT' })));
+  if (ffmpegMissing) {
+    setImmediate(() =>
+      child.emit('error', Object.assign(new Error(`spawn ${command} ENOENT`), { code: 'ENOENT' })),
+    );
     return child;
   }
-
-  (child.stdin as Writable).on('finish', () => {
-    if (behavior.hang) return;
-    setImmediate(() => {
-      if (behavior.stderr) (child.stderr as PassThrough).write(behavior.stderr);
-      const code = behavior.code ?? 0;
-      if (code === 0) {
-        if (behavior.writeAudio !== false) fs.writeFileSync(args[1], Buffer.from('ID3-fake-mp3'));
-        const cues = behavior.cues ?? 'valid';
-        if (cues === 'valid') {
-          fs.writeFileSync(
-            args[2],
-            JSON.stringify({ voice: 'de-DE-KatjaNeural', text: record.stdin, cues: [{ offset: 0.1, duration: 1.2, text: 'Hallo.' }] }),
-          );
-        } else if (cues === 'empty') {
-          fs.writeFileSync(args[2], JSON.stringify({ voice: 'de-DE-KatjaNeural', text: record.stdin, cues: [] }));
-        } else if (cues === 'invalid') {
-          fs.writeFileSync(args[2], '{no es json');
-        }
-      }
-      setImmediate(() => child.emit('close', code, null));
-    });
+  child.stdin.on('finish', () => {
+    encodes.push({ args: [...args], stdin: Buffer.concat(chunks) });
+    child.stdout.once('end', () => child.emit('close', 0, null));
+    child.stdout.end(FAKE_MP3);
+    child.stderr.end();
   });
   return child;
 }
 
 beforeEach(() => {
-  behaviors = [];
-  records = [];
-  delete process.env.TTS_PYTHON;
   dir = fs.mkdtempSync(path.join(os.tmpdir(), 'tts-test-'));
   audioPath = path.join(dir, 'x-part1.ogg');
   cuesPath = path.join(dir, 'x-part1.cues.json');
+  encodes = [];
+  ffmpegMissing = false;
+  fetchMock.mockReset();
+  vi.stubGlobal('fetch', fetchMock);
   vi.mocked(spawn).mockReset();
-  vi.mocked(spawn).mockImplementation(((command: string, args: string[]) => fakeSpawn(command, args)) as never);
+  vi.mocked(spawn).mockImplementation(((command: string, args: string[]) => fakeFfmpeg(command, args)) as never);
+  vi.mocked(getProviderApiKey).mockReset();
+  vi.mocked(getProviderApiKey).mockReturnValue(KEY);
 });
 
 afterEach(() => {
-  if (savedPython === undefined) delete process.env.TTS_PYTHON;
-  else process.env.TTS_PYTHON = savedPython;
+  vi.unstubAllGlobals();
   fs.rmSync(dir, { recursive: true, force: true });
 });
 
-describe('synthesizePart', () => {
-  it('pasa el texto por stdin y solo las rutas como argumentos', async () => {
-    behaviors = [{ code: 0 }];
-    await synthesizePart({ text: 'Hallo Welt. Das ist ein Test.', audioPath, cuesPath, backoffMs: [] });
-
-    expect(records).toHaveLength(1);
-    expect(records[0].command).toBe('python3');
-    expect(records[0].args).toEqual([ttsScriptPath(), audioPath, cuesPath]);
-    expect(ttsScriptPath()).toMatch(/scripts[\\/]tts_edge\.py$/);
-    expect(records[0].args.join(' ')).not.toContain('Hallo');
-    expect(records[0].stdin).toBe('Hallo Welt. Das ist ein Test.');
-    expect(fs.existsSync(audioPath)).toBe(true);
-    expect(fs.existsSync(cuesPath)).toBe(true);
+function run(extra: Partial<Parameters<typeof synthesizePart>[0]> = {}) {
+  return synthesizePart({
+    text: TEXT,
+    audioPath,
+    cuesPath,
+    model: MODEL,
+    voice: VOICE,
+    transport: FAST_RETRY,
+    ...extra,
   });
+}
 
-  it('usa TTS_PYTHON como intérprete cuando está definido', async () => {
-    process.env.TTS_PYTHON = '/opt/hermes/venv/bin/python';
-    behaviors = [{ code: 0 }];
-    await synthesizePart({ text: 'Hallo.', audioPath, cuesPath, backoffMs: [] });
-    expect(records[0].command).toBe('/opt/hermes/venv/bin/python');
-  });
+function readSidecar(): { voice: string; text: string; cues: Array<{ offset: number; duration: number; text: string }> } {
+  return JSON.parse(fs.readFileSync(cuesPath, 'utf-8'));
+}
 
-  it('reintenta tras un fallo del proceso y acepta el segundo intento', async () => {
-    behaviors = [{ code: 1, stderr: 'error de red transitorio' }, { code: 0 }];
-    await synthesizePart({ text: 'Hallo.', audioPath, cuesPath, backoffMs: [0, 0] });
-    expect(records).toHaveLength(2);
-    expect(fs.existsSync(audioPath)).toBe(true);
-  });
+async function errorOf(promise: Promise<unknown>): Promise<Error> {
+  const err = await promise.then(
+    () => {
+      throw new Error('se esperaba un error');
+    },
+    (caught: unknown) => caught,
+  );
+  return err as Error;
+}
 
-  it('tras agotar los reintentos informa del último stderr', async () => {
-    behaviors = [
-      { code: 1, stderr: 'primer fallo' },
-      { code: 1, stderr: 'segundo fallo' },
-      { code: 1, stderr: 'tercer fallo' },
-    ];
-    const err = await synthesizePart({ text: 'Hallo.', audioPath, cuesPath, backoffMs: [0, 0] }).catch((e: unknown) => e);
-    expect(err).toBeInstanceOf(Error);
-    expect((err as Error).message).toContain('3 intentos');
-    expect((err as Error).message).toContain('tercer fallo');
-    expect(records).toHaveLength(3);
-  });
+describe('synthesizePart: camino normal', () => {
+  it('una sola petición por parte, el PCM tal cual a ffmpeg y cues alineados', async () => {
+    const whole = speech(SENTENCES, [0.6, 0.6, 0.6]);
+    fetchMock.mockResolvedValueOnce(pcmResponse(whole.pcm));
+    const logs: string[] = [];
 
-  it('trunca el stderr del mensaje a 500 caracteres conservando el final', async () => {
-    behaviors = [{ code: 1, stderr: `${'a'.repeat(1500)}FIN DEL ERROR` }];
-    const err = await synthesizePart({ text: 'Hallo.', audioPath, cuesPath, backoffMs: [] }).catch((e: unknown) => e);
-    const message = (err as Error).message;
-    expect(message).toContain('FIN DEL ERROR');
-    const run = message.match(/a+/)?.[0] ?? '';
-    expect(run.length).toBeLessThanOrEqual(500);
-  });
+    await run({ log: (line) => logs.push(line) });
 
-  it('si el proceso termina con código 0 pero no hay cues, falla sin reintentar', async () => {
-    behaviors = [{ code: 0, cues: 'none' }];
-    await expect(
-      synthesizePart({ text: 'Hallo.', audioPath, cuesPath, backoffMs: [0, 0] }),
-    ).rejects.toThrow(/cues/);
-    expect(records).toHaveLength(1);
-  });
-
-  it('cues con lista vacía o JSON inválido es un error de alineación', async () => {
-    behaviors = [{ code: 0, cues: 'empty' }];
-    await expect(synthesizePart({ text: 'Hallo.', audioPath, cuesPath, backoffMs: [] })).rejects.toThrow(/alineación/);
-
-    behaviors = [{ code: 0, cues: 'invalid' }];
-    await expect(synthesizePart({ text: 'Hallo.', audioPath, cuesPath, backoffMs: [] })).rejects.toThrow(/JSON/);
-  });
-
-  it('sin audio tras código 0 falla', async () => {
-    behaviors = [{ code: 0, writeAudio: false }];
-    await expect(synthesizePart({ text: 'Hallo.', audioPath, cuesPath, backoffMs: [] })).rejects.toThrow(/sin escribir el audio/);
-  });
-
-  it('mata el proceso al superar el tiempo máximo y reintenta', async () => {
-    behaviors = [{ hang: true }, { code: 0 }];
-    await synthesizePart({ text: 'Hallo.', audioPath, cuesPath, timeoutMs: 30, backoffMs: [0] });
-    expect(records).toHaveLength(2);
-    expect(records[0].kill).toHaveBeenCalledWith('SIGKILL');
-  });
-
-  it('con el tiempo agotado en todos los intentos informa del timeout', async () => {
-    behaviors = [{ hang: true }];
-    await expect(
-      synthesizePart({ text: 'Hallo.', audioPath, cuesPath, timeoutMs: 20, backoffMs: [] }),
-    ).rejects.toThrow(/tiempo de espera agotado/);
-  });
-
-  it('una cancelación mata el proceso, no reintenta y lanza un error de cancelación', async () => {
-    behaviors = [{ hang: true }, { code: 0 }];
-    const controller = new AbortController();
-    const promise = synthesizePart({
-      text: 'Hallo.',
-      audioPath,
-      cuesPath,
-      signal: controller.signal,
-      timeoutMs: 60_000,
-      backoffMs: [0],
+    expect(fetchMock).toHaveBeenCalledTimes(1);
+    const [url, init] = fetchMock.mock.calls[0];
+    expect(url).toBe('https://openrouter.ai/api/v1/audio/speech');
+    expect(init?.method).toBe('POST');
+    expect((init?.headers as Record<string, string>).Authorization).toBe(`Bearer ${KEY}`);
+    expect((init?.headers as Record<string, string>).Accept).toBe('audio/pcm');
+    expect(JSON.parse(String(init?.body))).toEqual({
+      model: MODEL,
+      input: TEXT,
+      voice: VOICE,
+      response_format: 'pcm',
     });
+
+    expect(encodes).toHaveLength(1);
+    expect(encodes[0].args).toEqual(
+      expect.arrayContaining(['-f', 's16le', '-ar', '24000', '-ac', '1', '-i', 'pipe:0', '-b:a', '48k', 'pipe:1']),
+    );
+    expect(encodes[0].stdin.equals(whole.pcm)).toBe(true);
+    expect(fs.readFileSync(audioPath)).toEqual(FAKE_MP3);
+    expect(logs).toEqual(['Audio: parte alineada']);
+
+    const sidecar = readSidecar();
+    expect(sidecar.voice).toBe(`${MODEL}:${VOICE}`);
+    expect(sidecar.text).toBe(TEXT);
+    expect(sidecar.cues.map((cue) => cue.text)).toEqual(SENTENCES);
+    sidecar.cues.forEach((cue, k) => {
+      expect(Math.abs(cue.offset - Math.max(0, whole.onsets[k] + MP3_DELAY_SECONDS - LEAD_IN))).toBeLessThan(0.03);
+    });
+    const last = sidecar.cues[sidecar.cues.length - 1];
+    expect(Math.abs(last.offset + last.duration - (whole.speechEnd + MP3_DELAY_SECONDS))).toBeLessThan(0.03);
+  });
+
+  it('compensa el retardo fijo del MP3 (1105 muestras a 24 kHz ≈ 46 ms) en los cues', () => {
+    expect(MP3_DELAY_SECONDS).toBeCloseTo(0.046, 3);
+  });
+
+  it('reintenta la parte entera una vez si la primera síntesis no cuadra', async () => {
+    const merged = speech(SENTENCES, [0, 0, 0]);
+    const good = speech(SENTENCES, [0.6, 0.6, 0.6]);
+    fetchMock.mockResolvedValueOnce(pcmResponse(merged.pcm)).mockResolvedValueOnce(pcmResponse(good.pcm));
+    const logs: string[] = [];
+
+    await run({ log: (line) => logs.push(line) });
+
+    expect(fetchMock).toHaveBeenCalledTimes(2);
+    expect(encodes[0].stdin.equals(good.pcm)).toBe(true);
+    expect(logs).toHaveLength(1);
+    expect(logs[0]).toMatch(/^Audio: reintento \(la primera síntesis no cuadró: faltan pausas/);
+    const sidecar = readSidecar();
+    sidecar.cues.forEach((cue, k) => {
+      expect(Math.abs(cue.offset - Math.max(0, good.onsets[k] + MP3_DELAY_SECONDS - LEAD_IN))).toBeLessThan(0.03);
+    });
+  });
+
+  it('si el reintento tampoco cuadra, sintetiza frase a frase con 350 ms de silencio y cues exactos', async () => {
+    const merged = speech(SENTENCES, [0, 0, 0]);
+    fetchMock
+      .mockResolvedValueOnce(pcmResponse(merged.pcm))
+      .mockResolvedValueOnce(pcmResponse(merged.pcm));
+    fetchMock.mockImplementation(async (_url, init) => {
+      const { input } = JSON.parse(String(init?.body)) as { input: string };
+      return pcmResponse(sentencePcm(input));
+    });
+    const logs: string[] = [];
+
+    await run({ log: (line) => logs.push(line) });
+
+    expect(fetchMock).toHaveBeenCalledTimes(2 + SENTENCES.length);
+    expect(logs).toHaveLength(1);
+    expect(logs[0]).toMatch(/^Audio: frase a frase/);
+
+    const pieces = SENTENCES.map(sentencePcm);
+    const gap = pcmOf(silenceSamples(GAP));
+    const expectedPcm = Buffer.concat(pieces.flatMap((piece, k) => (k === 0 ? [piece] : [gap, piece])));
+    expect(encodes[0].stdin.equals(expectedPcm)).toBe(true);
+
+    let cursor = 0;
+    const starts: number[] = [];
+    pieces.forEach((piece, k) => {
+      if (k > 0) cursor += GAP;
+      starts.push(cursor);
+      cursor += piece.length / (RATE * 2);
+    });
+    const round3 = (value: number): number => Math.round(value * 1000) / 1000;
+    const offsets = starts.map((start) => round3(Math.max(0, start + MP3_DELAY_SECONDS - LEAD_IN)));
+
+    const sidecar = readSidecar();
+    expect(sidecar.cues.map((cue) => cue.offset)).toEqual(offsets);
+    expect(sidecar.cues.map((cue) => cue.text)).toEqual(SENTENCES);
+    sidecar.cues.forEach((cue, k) => {
+      const next = k + 1 < offsets.length ? offsets[k + 1] : round3(cursor + MP3_DELAY_SECONDS);
+      expect(cue.duration).toBeCloseTo(next - cue.offset, 3);
+    });
+  });
+});
+
+describe('synthesizePart: errores y reintentos de red', () => {
+  it('401: mensaje de API key en español, sin reintento y sin eco de la respuesta', async () => {
+    fetchMock.mockResolvedValue(errorResponse(401, `clave inválida ${KEY}`));
+
+    const err = await errorOf(run());
+
+    expect(err.message).toBe('OpenRouter rechazó la API key (HTTP 401). Revísala en /settings.');
+    expect(fetchMock).toHaveBeenCalledTimes(1);
+    expect(String(err)).not.toContain(KEY);
+    expect(err.message).not.toContain('clave inválida');
+  });
+
+  it('400: error de petición sin reintento', async () => {
+    fetchMock.mockResolvedValue(errorResponse(400, 'bad request'));
+    const err = await errorOf(run());
+    expect(err.message).toBe('OpenRouter rechazó la petición de audio (HTTP 400).');
+    expect(fetchMock).toHaveBeenCalledTimes(1);
+  });
+
+  it('5xx se reintenta dos veces y después informa', async () => {
+    fetchMock.mockImplementation(async () => errorResponse(500));
+    const err = await errorOf(run());
+    expect(err.message).toBe('OpenRouter no responde (HTTP 500).');
+    expect(fetchMock).toHaveBeenCalledTimes(3);
+  });
+
+  it('un 429 seguido de éxito se resuelve con el reintento', async () => {
+    const good = speech(SENTENCES, [0.6, 0.6, 0.6]);
+    fetchMock.mockResolvedValueOnce(errorResponse(429)).mockResolvedValueOnce(pcmResponse(good.pcm));
+
+    await run();
+
+    expect(fetchMock).toHaveBeenCalledTimes(2);
+    expect(encodes[0].stdin.equals(good.pcm)).toBe(true);
+  });
+
+  it('fallo de red: se reintenta y luego informa de la conexión', async () => {
+    fetchMock.mockRejectedValue(new TypeError('fetch failed'));
+    const err = await errorOf(run());
+    expect(err.message).toBe('No se pudo conectar con OpenRouter.');
+    expect(fetchMock).toHaveBeenCalledTimes(3);
+  });
+
+  it('una petición que supera el tiempo máximo se reintenta y luego informa', async () => {
+    fetchMock.mockImplementation(
+      (_url, init) =>
+        new Promise<Response>((_resolve, reject) => {
+          const signal = init?.signal;
+          signal?.addEventListener('abort', () => reject(signal.reason));
+        }),
+    );
+
+    const err = await errorOf(run({ transport: { requestTimeoutMs: 20, backoffMs: [0] } }));
+
+    expect(err.message).toBe('OpenRouter tardó demasiado en responder.');
+    expect(fetchMock).toHaveBeenCalledTimes(2);
+  });
+
+  it('un Content-Type que no es audio/pcm falla sin reintento', async () => {
+    fetchMock.mockResolvedValueOnce(pcmResponse(speech(SENTENCES, [0.6, 0.6, 0.6]).pcm, 'audio/mpeg'));
+    const err = await errorOf(run());
+    expect(err.message).toMatch(/formato de audio inesperado/);
+    expect(fetchMock).toHaveBeenCalledTimes(1);
+  });
+
+  it('un PCM de longitud impar o vacío falla sin reintento', async () => {
+    fetchMock.mockResolvedValueOnce(new Response(new Uint8Array(3), { headers: { 'Content-Type': 'audio/pcm' } }));
+    const err = await errorOf(run());
+    expect(err.message).toMatch(/audio vacío, incompleto o demasiado grande/);
+    expect(fetchMock).toHaveBeenCalledTimes(1);
+  });
+
+  it('un audio declarado por encima de 32 MB se rechaza sin descargarlo', async () => {
+    fetchMock.mockResolvedValueOnce(
+      new Response(new Uint8Array(4), {
+        headers: { 'Content-Type': 'audio/pcm', 'Content-Length': String(33 * 1024 * 1024) },
+      }),
+    );
+    const err = await errorOf(run());
+    expect(err.message).toMatch(/audio vacío, incompleto o demasiado grande/);
+    expect(fetchMock).toHaveBeenCalledTimes(1);
+  });
+
+  it('sin key de OpenRouter falla antes de cualquier petición', async () => {
+    vi.mocked(getProviderApiKey).mockReturnValueOnce(null);
+    const err = await errorOf(run());
+    expect(err.message).toBe('Falta la API key de OpenRouter (configúrala en /settings)');
+    expect(getProviderApiKey).toHaveBeenCalledWith('openrouter');
+    expect(fetchMock).not.toHaveBeenCalled();
+  });
+
+  it('sin ffmpeg falla con un mensaje claro y no deja archivos', async () => {
+    ffmpegMissing = true;
+    fetchMock.mockResolvedValueOnce(pcmResponse(speech(SENTENCES, [0.6, 0.6, 0.6]).pcm));
+    const err = await errorOf(run());
+    expect(err.message).toBe('ffmpeg no está instalado');
+    expect(fs.existsSync(audioPath)).toBe(false);
+    expect(fs.existsSync(cuesPath)).toBe(false);
+  });
+
+  it('una cancelación antes de empezar no hace ninguna petición', async () => {
+    const controller = new AbortController();
+    controller.abort();
+    const err = await errorOf(run({ signal: controller.signal }));
+    expect(err.message).toBe('Generación cancelada');
+    expect(fetchMock).not.toHaveBeenCalled();
+  });
+
+  it('una cancelación durante la espera del reintento no vuelve a llamar a OpenRouter', async () => {
+    fetchMock.mockImplementation(async () => errorResponse(503));
+    const controller = new AbortController();
     setTimeout(() => controller.abort(), 20);
-    await expect(promise).rejects.toThrow('Generación cancelada');
-    expect(records).toHaveLength(1);
-    expect(records[0].kill).toHaveBeenCalled();
+
+    const err = await errorOf(run({ signal: controller.signal, transport: { backoffMs: [10_000] } }));
+
+    expect(err.message).toBe('Generación cancelada');
+    expect(fetchMock).toHaveBeenCalledTimes(1);
   });
 
-  it('un ejecutable inexistente falla de inmediato con un mensaje claro, sin reintentar', async () => {
-    behaviors = [{ spawnError: true }, { code: 0 }];
-    await expect(
-      synthesizePart({ text: 'Hallo.', audioPath, cuesPath, backoffMs: [0, 0] }),
-    ).rejects.toThrow(/No se pudo ejecutar python3/);
-    expect(records).toHaveLength(1);
+  it('un texto vacío se rechaza sin tocar la red', async () => {
+    const err = await errorOf(run({ text: '  \n ' }));
+    expect(err.message).toMatch(/vacío/);
+    expect(fetchMock).not.toHaveBeenCalled();
   });
+});
 
-  it('un texto vacío falla sin lanzar el proceso', async () => {
-    await expect(synthesizePart({ text: '  \n ', audioPath, cuesPath })).rejects.toThrow(/vacío/);
-    expect(records).toHaveLength(0);
+describe('synthesizePreview', () => {
+  it('una petición sin alineación y el MP3 de ffmpeg', async () => {
+    fetchMock.mockResolvedValueOnce(pcmResponse(sentencePcm('Hallo! So klingt diese Stimme.')));
+
+    const mp3 = await synthesizePreview({ model: MODEL, voice: VOICE, text: 'Hallo! So klingt diese Stimme.' });
+
+    expect(mp3.equals(FAKE_MP3)).toBe(true);
+    expect(fetchMock).toHaveBeenCalledTimes(1);
+    expect(JSON.parse(String(fetchMock.mock.calls[0][1]?.body))).toEqual({
+      model: MODEL,
+      input: 'Hallo! So klingt diese Stimme.',
+      voice: VOICE,
+      response_format: 'pcm',
+    });
+    expect(encodes).toHaveLength(1);
   });
 });

@@ -28,7 +28,7 @@ import {
 } from './feedFiles';
 import { renderResearchLog, researchTopic } from './research';
 import { markdownToSpeechText, splitIntoParts } from './speech';
-import { synthesizePart } from './tts';
+import { openRouterApiKey, synthesizePart } from './tts';
 import { countWords, translateToGerman, writeSpanish } from './writer';
 
 const PART_MIN_CHARS = 2000;
@@ -76,12 +76,26 @@ function removeTempsQuietly(outputDir: string, runId: string): void {
 }
 
 /**
+ * Sin key de OpenRouter no hay audio: se avisa antes de gastar en investigación, redacción y
+ * traducción. El error es el mensaje en español tal cual, sin prefijo de paso.
+ */
+function requireTtsKey(log: (line: string) => void): void {
+  try {
+    openRouterApiKey();
+  } catch (err) {
+    log(messageOf(err));
+    throw err;
+  }
+}
+
+/**
  * Genera una sesión completa y la deja en el feed (`<date>-<slug>-{es,de,research}.md`,
  * `-partN.ogg` + `-partN.cues.json`, y `.last-session.json`).
  */
 export async function runGeneration(input: RunGenerationInput): Promise<RunGenerationResult> {
   validateInput(input);
   const { runId, topic, settings, sessionDate, onStep, log, signal } = input;
+  requireTtsKey(log);
   const outputDir = getOutputDir();
   fs.mkdirSync(outputDir, { recursive: true });
 
@@ -137,12 +151,15 @@ export async function runGeneration(input: RunGenerationInput): Promise<RunGener
     enter('audio');
     for (let i = 0; i < parts.length; i += 1) {
       assertNotCancelled(signal);
-      log(`Audio: parte ${i + 1}/${parts.length}`);
+      log(`Audio: parte ${i + 1}/${parts.length} (Gemini, ${settings.ttsVoice})`);
       await synthesizePart({
         text: parts[i],
         audioPath: path.join(outputDir, tempName(runId, audioFiles[i])),
         cuesPath: path.join(outputDir, tempName(runId, cuesFiles[i])),
+        model: settings.ttsModel,
+        voice: settings.ttsVoice,
         signal,
+        log,
       });
     }
 

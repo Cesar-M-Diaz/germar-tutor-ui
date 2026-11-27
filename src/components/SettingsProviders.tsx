@@ -21,6 +21,13 @@ const CARD_CLASS =
 
 const BADGE_BASE = 'rounded-full px-2 py-0.5 text-xs font-medium';
 
+const SECTION_TITLE_CLASS = 'text-sm font-medium uppercase tracking-wide text-zinc-500 light:text-zinc-600';
+
+/** Ayuda de cada servicio, bajo su descripción. */
+const SERVICE_HINTS: Readonly<Partial<Record<string, string>>> = {
+  tavily: 'Plan gratuito: ~1.000 créditos/mes (≈15 por sesión generada)',
+};
+
 const STATUS_BADGE = {
   db: {
     label: 'Configurado (UI)',
@@ -61,7 +68,9 @@ async function errorMessage(res: Response, fallback: string): Promise<string> {
 
 function describeTest(result: ProviderTestResult): TestOutcome {
   if (result.ok) {
-    const models = result.models ?? 0;
+    // Los servicios no listan modelos: su prueba correcta no trae recuento.
+    if (result.models === undefined) return { ok: true, text: 'Conexión correcta' };
+    const models = result.models;
     return {
       ok: true,
       text: `Conexión correcta · ${models} ${models === 1 ? 'modelo' : 'modelos'}`,
@@ -84,9 +93,11 @@ function formatDate(timestamp: number): string {
 interface CardProps {
   provider: ProviderSettingsEntry;
   onChanged: () => Promise<void>;
+  /** Línea de ayuda bajo la descripción (p. ej. el plan gratuito de un servicio). */
+  hint?: string;
 }
 
-function ConfigurableProviderCard({ provider, onChanged }: CardProps) {
+function ConfigurableProviderCard({ provider, onChanged, hint }: CardProps) {
   const inputId = useId();
   const hintId = useId();
   const [draft, setDraft] = useState('');
@@ -172,11 +183,15 @@ function ConfigurableProviderCard({ provider, onChanged }: CardProps) {
   return (
     <section aria-labelledby={`${inputId}-title`} className={CARD_CLASS}>
       <header className="flex flex-wrap items-center justify-between gap-2">
-        <h2 id={`${inputId}-title`} className="text-lg font-semibold">
+        <h3 id={`${inputId}-title`} className="text-lg font-semibold">
           {provider.name}
-        </h2>
+        </h3>
         <span className={`${BADGE_BASE} ${STATUS_BADGE[status].className}`}>{STATUS_BADGE[status].label}</span>
       </header>
+      {provider.description && (
+        <p className="mt-1 text-sm text-zinc-400 light:text-zinc-600">{provider.description}</p>
+      )}
+      {hint && <p className="mt-1 text-xs text-zinc-500">{hint}</p>}
 
       {hasUiKey && provider.keyHint && (
         <p className="mt-2 text-sm text-zinc-400 light:text-zinc-600">
@@ -281,9 +296,9 @@ function UpcomingProviderCard({ provider }: { provider: ProviderSettingsEntry })
   return (
     <section aria-labelledby={`upcoming-${provider.id}`} className="rounded-xl border border-zinc-800 p-4 opacity-60 light:border-zinc-200">
       <header className="flex flex-wrap items-center justify-between gap-2">
-        <h2 id={`upcoming-${provider.id}`} className="text-base font-semibold text-zinc-300 light:text-zinc-700">
+        <h4 id={`upcoming-${provider.id}`} className="text-base font-semibold text-zinc-300 light:text-zinc-700">
           {provider.name}
-        </h2>
+        </h4>
         <div className="flex flex-wrap gap-2">
           {provider.source === 'env' && (
             <span className={`${BADGE_BASE} ${STATUS_BADGE.env.className}`}>{STATUS_BADGE.env.label}</span>
@@ -338,14 +353,16 @@ export function SettingsProviders() {
     );
   }
 
-  const configurable = providers.filter((p) => p.configurable);
-  const upcoming = providers.filter((p) => !p.configurable);
+  const aiProviders = providers.filter((p) => p.kind === 'provider');
+  const configurable = aiProviders.filter((p) => p.configurable);
+  const upcoming = aiProviders.filter((p) => !p.configurable);
+  const services = providers.filter((p) => p.kind === 'service');
 
   return (
     <div className="space-y-8">
       <p className="text-sm text-zinc-400 light:text-zinc-600">
         Los tokens se guardan cifrados en el servidor. Un token guardado aquí tiene prioridad sobre la variable de
-        entorno del proveedor.
+        entorno correspondiente.
       </p>
 
       {providers.length === 0 && (
@@ -354,23 +371,47 @@ export function SettingsProviders() {
         </p>
       )}
 
-      {configurable.length > 0 && (
-        <div className="grid gap-4">
-          {configurable.map((provider) => (
-            <ConfigurableProviderCard key={provider.id} provider={provider} onChanged={load} />
-          ))}
-        </div>
+      {aiProviders.length > 0 && (
+        <section aria-labelledby="settings-ai-title" className="space-y-4">
+          <h2 id="settings-ai-title" className={SECTION_TITLE_CLASS}>
+            Modelos de IA
+          </h2>
+          {configurable.length > 0 && (
+            <div className="grid gap-4">
+              {configurable.map((provider) => (
+                <ConfigurableProviderCard key={provider.id} provider={provider} onChanged={load} />
+              ))}
+            </div>
+          )}
+          {upcoming.length > 0 && (
+            <div className="space-y-3">
+              <h3 className={SECTION_TITLE_CLASS}>Otros proveedores</h3>
+              <div className="grid gap-3">
+                {upcoming.map((provider) => (
+                  <UpcomingProviderCard key={provider.id} provider={provider} />
+                ))}
+              </div>
+            </div>
+          )}
+        </section>
       )}
 
-      {upcoming.length > 0 && (
-        <div className="space-y-3">
-          <h2 className="text-sm font-medium uppercase tracking-wide text-zinc-500">Otros proveedores</h2>
-          <div className="grid gap-3">
-            {upcoming.map((provider) => (
-              <UpcomingProviderCard key={provider.id} provider={provider} />
+      {services.length > 0 && (
+        <section aria-labelledby="settings-search-title" className="space-y-4">
+          <h2 id="settings-search-title" className={SECTION_TITLE_CLASS}>
+            Búsqueda web
+          </h2>
+          <div className="grid gap-4">
+            {services.map((service) => (
+              <ConfigurableProviderCard
+                key={service.id}
+                provider={service}
+                onChanged={load}
+                hint={SERVICE_HINTS[service.id]}
+              />
             ))}
           </div>
-        </div>
+        </section>
       )}
     </div>
   );

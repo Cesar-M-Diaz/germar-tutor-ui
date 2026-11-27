@@ -1,11 +1,21 @@
 import { useCallback, useEffect, useId, useRef, useState, type SyntheticEvent } from 'react';
-import type { GenerationSettings } from '../../types/generation';
-import { errorMessage, getSettings, saveSettings } from '../../lib/generationClient';
+import {
+  DEFAULT_GENERATION_SETTINGS,
+  GEMINI_TTS_VOICES,
+  TTS_MODELS,
+  type GenerationSettings,
+  type TtsModel,
+} from '../../types/generation';
+import { errorMessage, getSettings, previewVoice, saveSettings } from '../../lib/generationClient';
 import { ModelSelector } from '../ModelSelector';
 
 type Level = GenerationSettings['level'];
 
 const LEVELS: Level[] = ['A2', 'B1', 'B1-B2', 'B2', 'C1'];
+const TTS_MODEL_LABELS: Record<TtsModel, string> = {
+  'google/gemini-3.8-flash-lite-tts': 'Gemini Flash Lite (recomendado · ~$2/mes)',
+  'google/gemini-3.8-flash-tts': 'Gemini Flash (algo más natural · ~$3/mes)',
+};
 const TIMEZONES = ['Europe/Berlin', 'Europe/Madrid', 'America/Bogota', 'America/Mexico_City', 'UTC'];
 const TIME_PATTERN = /^([01]\d|2[0-3]):[0-5]\d$/;
 
@@ -17,6 +27,8 @@ const FOCUS =
   'focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-indigo-500';
 const PRIMARY = `inline-flex items-center justify-center rounded-md bg-indigo-500 px-4 py-2 text-sm font-semibold text-white transition hover:bg-indigo-600 disabled:cursor-not-allowed disabled:bg-zinc-700 disabled:text-zinc-400 light:disabled:bg-zinc-200 light:disabled:text-zinc-500 ${FOCUS}`;
 const GHOST = `inline-flex items-center justify-center rounded-md border border-zinc-700 px-3 py-1.5 text-xs font-medium text-zinc-200 transition hover:bg-zinc-800 light:border-zinc-300 light:text-zinc-800 light:hover:bg-zinc-100 ${FOCUS}`;
+const SECONDARY = `inline-flex items-center justify-center rounded-md border border-zinc-700 px-4 py-2 text-sm font-medium text-zinc-200 transition hover:bg-zinc-800 disabled:cursor-not-allowed disabled:opacity-50 light:border-zinc-300 light:text-zinc-800 light:hover:bg-zinc-100 ${FOCUS}`;
+const LINK = `font-medium text-indigo-400 underline underline-offset-2 transition hover:text-indigo-300 light:text-indigo-600 light:hover:text-indigo-500 ${FOCUS}`;
 
 interface FieldErrors {
   runAt?: string;
@@ -54,6 +66,10 @@ export function GenerationSettingsForm() {
   const [fieldErrors, setFieldErrors] = useState<FieldErrors>({});
   const [saving, setSaving] = useState(false);
   const [status, setStatus] = useState<{ tone: 'ok' | 'error'; text: string } | null>(null);
+  const [previewing, setPreviewing] = useState(false);
+  const [previewError, setPreviewError] = useState<string | null>(null);
+  const previewRef = useRef<{ audio: HTMLAudioElement; url: string } | null>(null);
+  const mountedRef = useRef(false);
 
   const loadSettings = useCallback(async () => {
     setLoadError(null);
@@ -88,7 +104,9 @@ export function GenerationSettingsForm() {
       draft.modelId !== saved.modelId ||
       draft.runAt !== saved.runAt ||
       draft.timezone.trim() !== saved.timezone ||
-      draft.level !== saved.level);
+      draft.level !== saved.level ||
+      draft.ttsModel !== saved.ttsModel ||
+      draft.ttsVoice !== saved.ttsVoice);
 
   const handleSubmit = async (e: SyntheticEvent<HTMLFormElement>) => {
     e.preventDefault();
@@ -118,6 +136,59 @@ export function GenerationSettingsForm() {
     }
   };
 
+  // Corta la muestra en curso y libera su URL de objeto.
+  const stopPreview = useCallback(() => {
+    const current = previewRef.current;
+    if (!current) return;
+    previewRef.current = null;
+    current.audio.pause();
+    current.audio.removeAttribute('src');
+    if (current.url) URL.revokeObjectURL(current.url);
+  }, []);
+
+  useEffect(() => {
+    mountedRef.current = true;
+    return () => {
+      mountedRef.current = false;
+      stopPreview();
+    };
+  }, [stopPreview]);
+
+  // El <audio> se crea y arranca DENTRO del clic, apuntando al GET del endpoint (no a una
+  // URL blob: tras un fetch). Así iOS Safari lo deja sonar (exige play() en el gesto) y la
+  // CSP de producción lo acepta (media-src 'self' no permite blob:).
+  const handlePreview = () => {
+    if (!draft) return;
+    stopPreview();
+    setPreviewing(true);
+    setPreviewError(null);
+    const url = `/api/generation/voice-preview?${new URLSearchParams({ model: draft.ttsModel, voice: draft.ttsVoice })}`;
+    const audio = new Audio(url);
+    const current = { audio, url: '' };
+    previewRef.current = current;
+    const isCurrent = () => mountedRef.current && previewRef.current === current;
+    audio.addEventListener('playing', () => {
+      if (isCurrent()) setPreviewing(false);
+    });
+    audio.addEventListener('ended', () => {
+      if (previewRef.current === current) stopPreview();
+    });
+    audio.addEventListener('error', async () => {
+      if (!isCurrent()) return;
+      stopPreview();
+      setPreviewing(false);
+      // El elemento <audio> no expone el motivo: se pide el detalle al mismo endpoint (ya cacheado
+      // si el audio existe; si no, devuelve el JSON de error sin volver a cobrar).
+      const detail = await previewVoice({ model: draft.ttsModel, voice: draft.ttsVoice })
+        .then(() => 'el navegador no pudo reproducir el audio')
+        .catch((err) => errorMessage(err));
+      if (mountedRef.current) setPreviewError(`No se pudo generar la muestra: ${detail}`);
+    });
+    audio.play().catch(() => {
+      // El fallo real llega por el evento 'error'; aquí solo se evita un rechazo sin capturar.
+    });
+  };
+
   if (draft === null) {
     return loadError ? (
       <div
@@ -143,6 +214,10 @@ export function GenerationSettingsForm() {
   const timezoneErrorId = `${uid}-timezone-error`;
   const timezoneListId = `${uid}-timezones`;
   const levelId = `${uid}-level`;
+  const ttsTitleId = `${uid}-tts-title`;
+  const ttsHintId = `${uid}-tts-hint`;
+  const ttsModelId = `${uid}-tts-model`;
+  const ttsVoiceId = `${uid}-tts-voice`;
 
   return (
     <form
@@ -245,6 +320,91 @@ export function GenerationSettingsForm() {
       <p className="rounded-md border border-zinc-800 px-3 py-2 text-sm text-zinc-400 sm:col-span-2 light:border-zinc-200 light:text-zinc-600">
         Cada día, a partir de esta hora, se generan los temas que tengan marcado ese día.
       </p>
+
+      <div
+        role="group"
+        aria-labelledby={ttsTitleId}
+        aria-describedby={ttsHintId}
+        className="grid gap-4 border-t border-zinc-800 pt-5 sm:col-span-2 sm:grid-cols-2 light:border-zinc-200"
+      >
+        <h3 id={ttsTitleId} className="text-sm font-semibold text-zinc-100 sm:col-span-2 light:text-zinc-900">
+          Voz
+        </h3>
+
+        <div>
+          <label htmlFor={ttsModelId} className={LABEL}>
+            Modelo de voz
+          </label>
+          <select
+            id={ttsModelId}
+            value={draft.ttsModel}
+            onChange={(e) => {
+              const model = TTS_MODELS.find((m) => m === e.target.value);
+              if (model) {
+                patchDraft({ ttsModel: model });
+                setPreviewError(null);
+              }
+            }}
+            className={FIELD}
+          >
+            {TTS_MODELS.map((model) => (
+              <option key={model} value={model}>
+                {TTS_MODEL_LABELS[model]}
+              </option>
+            ))}
+          </select>
+        </div>
+
+        <div>
+          <label htmlFor={ttsVoiceId} className={LABEL}>
+            Voz
+          </label>
+          <select
+            id={ttsVoiceId}
+            value={draft.ttsVoice}
+            onChange={(e) => {
+              patchDraft({ ttsVoice: e.target.value });
+              setPreviewError(null);
+            }}
+            className={FIELD}
+          >
+            {GEMINI_TTS_VOICES.map((voice) => (
+              <option key={voice} value={voice}>
+                {voice === DEFAULT_GENERATION_SETTINGS.ttsVoice ? `${voice} (predeterminada)` : voice}
+              </option>
+            ))}
+          </select>
+        </div>
+
+        <div className="flex flex-wrap items-center gap-3 sm:col-span-2">
+          <button
+            type="button"
+            onClick={() => void handlePreview()}
+            disabled={previewing}
+            className={SECONDARY}
+          >
+            Escuchar muestra
+          </button>
+          {previewing && (
+            <p role="status" className="text-xs text-zinc-400 light:text-zinc-600">
+              Generando muestra…
+            </p>
+          )}
+          {previewError && (
+            <p role="alert" className="text-sm text-red-400 light:text-red-600">
+              {previewError}
+            </p>
+          )}
+        </div>
+
+        <p id={ttsHintId} className={`${HINT} sm:col-span-2`}>
+          La voz se genera con Gemini a través de tu cuenta de OpenRouter (configura la key en{' '}
+          <a href="/settings" className={LINK}>
+            Configuración
+          </a>
+          ).
+        </p>
+      </div>
 
       <div className="flex flex-wrap items-center gap-3 sm:col-span-2">
         <button type="submit" disabled={!dirty || saving} className={PRIMARY}>

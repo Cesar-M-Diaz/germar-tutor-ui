@@ -26,6 +26,7 @@ beforeEach(() => {
   process.env.SECRETS_KEY = 'settings-providers-test-key';
   process.env.NODE_ENV = 'test';
   for (const env of PROVIDER_KEY_ENVS) delete process.env[env];
+  delete process.env.TAVILY_API_KEY;
   clearModelCache();
   vi.spyOn(console, 'warn').mockImplementation(() => {});
   vi.spyOn(console, 'error').mockImplementation(() => {});
@@ -81,11 +82,12 @@ interface Call {
 }
 
 /** Simula el proveedor: cada endpoint responde con su handler, y se registran las llamadas. */
-function mockProvider(handlers: { models?: () => Response; chat?: () => Response } = {}): Call[] {
+function mockProvider(handlers: { models?: () => Response; chat?: () => Response; key?: () => Response } = {}): Call[] {
   const calls: Call[] = [];
   vi.spyOn(globalThis, 'fetch').mockImplementation(async (input, init) => {
     const url = String(input);
     calls.push({ url, init: init ?? {} });
+    if (url === 'https://openrouter.ai/api/v1/key') return (handlers.key ?? (() => json(200, { data: { usage: 0 } })))();
     if (url.endsWith('/chat/completions')) return (handlers.chat ?? chatOk)();
     if (url.endsWith('/models')) return (handlers.models ?? modelsOk(['model-a']))();
     throw new Error(`unexpected request: ${url}`);
@@ -109,16 +111,21 @@ async function listEntry(providerId: string) {
 }
 
 describe('GET /api/settings/providers', () => {
-  it('lists the whole catalog, with only opencode-go configurable', async () => {
+  it('lists the AI providers, then the services, with opencode-go, openrouter and tavily configurable', async () => {
     const res = await listProviders(ctx(new Request(BASE)));
 
     expect(res.status).toBe(200);
-    const { providers } = (await res.json()) as { providers: Array<{ id: string; configurable: boolean }> };
-    expect(providers.map((p) => p.id)).toEqual(loadProvidersConfig().providers.map((p) => p.id));
-    expect(providers.filter((p) => p.configurable).map((p) => p.id)).toEqual(['opencode-go']);
+    const { providers } = (await res.json()) as {
+      providers: Array<{ id: string; kind: string; configurable: boolean }>;
+    };
+    expect(providers.map((p) => p.id)).toEqual([...loadProvidersConfig().providers.map((p) => p.id), 'tavily']);
+    expect(providers.filter((p) => p.kind === 'service').map((p) => p.id)).toEqual(['tavily']);
+    expect(providers.filter((p) => p.configurable).map((p) => p.id)).toEqual(['opencode-go', 'openrouter', 'tavily']);
     expect(await listEntry('opencode-go')).toEqual({
       id: 'opencode-go',
       name: 'OpenCode Go',
+      kind: 'provider',
+      description: null,
       configurable: true,
       hasKey: false,
       source: null,
@@ -133,6 +140,8 @@ describe('GET /api/settings/providers', () => {
     expect(await listEntry('opencode-go')).toEqual({
       id: 'opencode-go',
       name: 'OpenCode Go',
+      kind: 'provider',
+      description: null,
       configurable: true,
       hasKey: true,
       source: 'env',
@@ -150,6 +159,8 @@ describe('GET /api/settings/providers', () => {
     expect(JSON.parse(text).providers.find((p: { id: string }) => p.id === 'opencode-go')).toEqual({
       id: 'opencode-go',
       name: 'OpenCode Go',
+      kind: 'provider',
+      description: null,
       configurable: true,
       hasKey: true,
       source: 'db',
@@ -169,6 +180,8 @@ describe('PUT /api/settings/providers/:providerId', () => {
     expect(JSON.parse(text)).toEqual({
       id: 'opencode-go',
       name: 'OpenCode Go',
+      kind: 'provider',
+      description: null,
       configurable: true,
       hasKey: true,
       source: 'db',
@@ -483,5 +496,219 @@ describe('settings endpoints: method guards', () => {
     expect(item.headers.get('Allow')).toBe('PUT, DELETE');
     expect(test.status).toBe(405);
     expect(test.headers.get('Allow')).toBe('POST');
+  });
+});
+
+const TAVILY_KEY = 'tvly-test-0123456789abcdefwxyz';
+const TAVILY_URL = 'https://api.tavily.com/search';
+const TAVILY_DESCRIPTION = 'Búsqueda web de noticias para la generación';
+
+/** Simula Tavily: registra cada llamada y responde con `respond`. */
+function mockTavily(respond: () => Response): Call[] {
+  const calls: Call[] = [];
+  vi.spyOn(globalThis, 'fetch').mockImplementation(async (input, init) => {
+    calls.push({ url: String(input), init: init ?? {} });
+    return respond();
+  });
+  return calls;
+}
+
+describe('services: Tavily key (PUT, DELETE, list)', () => {
+  it('lists Tavily as a configurable service with its kind and description, no key by default', async () => {
+    expect(await listEntry('tavily')).toEqual({
+      id: 'tavily',
+      name: 'Tavily',
+      kind: 'service',
+      description: TAVILY_DESCRIPTION,
+      configurable: true,
+      hasKey: false,
+      source: null,
+      keyHint: null,
+      updatedAt: null,
+    });
+  });
+
+  it('stores a Tavily key with PUT, returns the entry without the key, and lists it as db', async () => {
+    const res = await putKey('tavily', `  ${TAVILY_KEY}  `);
+
+    expect(res.status).toBe(200);
+    const text = await res.text();
+    expect(JSON.parse(text)).toEqual({
+      id: 'tavily',
+      name: 'Tavily',
+      kind: 'service',
+      description: TAVILY_DESCRIPTION,
+      configurable: true,
+      hasKey: true,
+      source: 'db',
+      keyHint: '…wxyz',
+      updatedAt: expect.any(Number),
+    });
+    expect(text).not.toContain(TAVILY_KEY);
+    expect(getProviderKey(getDb(), 'tavily')).toBe(TAVILY_KEY);
+
+    const listing = await (await listProviders(ctx(new Request(BASE)))).text();
+    expect(listing).not.toContain(TAVILY_KEY);
+    expect(await listEntry('tavily')).toMatchObject({ hasKey: true, source: 'db', keyHint: '…wxyz' });
+  });
+
+  it('accepts Tavily keys of 10 and 200 characters and rejects other lengths and whitespace', async () => {
+    expect((await putKey('tavily', 'x'.repeat(10))).status).toBe(200);
+    expect((await putKey('tavily', 'x'.repeat(200))).status).toBe(200);
+    expect((await putKey('tavily', 'x'.repeat(9))).status).toBe(400);
+    expect((await putKey('tavily', 'x'.repeat(201))).status).toBe(400);
+    expect((await putKey('tavily', 'tvly-with space-0123456')).status).toBe(400);
+    expect(getProviderKey(getDb(), 'tavily')).toBe('x'.repeat(200));
+  });
+
+  it('keeps the 500-character limit for AI provider keys', async () => {
+    expect((await putKey('openrouter', 'x'.repeat(500))).status).toBe(200);
+    expect((await putKey('openrouter', 'x'.repeat(501))).status).toBe(400);
+  });
+
+  it('deletes the saved Tavily key with 204 and falls back to TAVILY_API_KEY', async () => {
+    process.env.TAVILY_API_KEY = 'tvly-env-0000000000';
+    await putKey('tavily', TAVILY_KEY);
+
+    const res = await DELETE(ctx(new Request(`${BASE}/tavily`, { method: 'DELETE' }), 'tavily'));
+
+    expect(res.status).toBe(204);
+    expect(getProviderKey(getDb(), 'tavily')).toBeNull();
+    expect(await listEntry('tavily')).toMatchObject({ hasKey: true, source: 'env', keyHint: null });
+  });
+});
+
+describe('POST /api/settings/providers/tavily/test', () => {
+  const tavilyTest = () => testProvider(ctx(jsonRequest('POST', {}), 'tavily'));
+
+  it('reports ok after one minimal Tavily search sent with the saved key', async () => {
+    await putKey('tavily', TAVILY_KEY);
+    const calls = mockTavily(() => json(200, { results: [] }));
+
+    const res = await tavilyTest();
+
+    expect(res.status).toBe(200);
+    expect(await res.json()).toEqual({ ok: true });
+    expect(calls).toHaveLength(1);
+    expect(calls[0].url).toBe(TAVILY_URL);
+    expect(calls[0].init.method).toBe('POST');
+    expect((calls[0].init.headers as Record<string, string>).Authorization).toBe(`Bearer ${TAVILY_KEY}`);
+    expect(JSON.parse(String(calls[0].init.body))).toEqual({
+      query: 'Bundestag',
+      max_results: 1,
+      search_depth: 'basic',
+    });
+  });
+
+  it('tests the TAVILY_API_KEY env var when nothing is saved in the UI', async () => {
+    process.env.TAVILY_API_KEY = 'tvly-env-0000000000';
+    const calls = mockTavily(() => json(200, { results: [] }));
+
+    expect(await (await tavilyTest()).json()).toEqual({ ok: true });
+    expect((calls[0].init.headers as Record<string, string>).Authorization).toBe('Bearer tvly-env-0000000000');
+  });
+
+  it.each([
+    [401, 'auth'],
+    [403, 'auth'],
+    [429, 'rate_limit'],
+    [432, 'rate_limit'],
+    [500, 'unknown'],
+  ])('maps Tavily HTTP %i to %s without echoing the response body', async (status, error) => {
+    await putKey('tavily', TAVILY_KEY);
+    mockTavily(() => new Response(JSON.stringify({ detail: { error: `bad key ${TAVILY_KEY}` } }), { status }));
+
+    const res = await tavilyTest();
+    const text = await res.text();
+
+    expect(res.status).toBe(200);
+    expect(JSON.parse(text)).toEqual({ ok: false, error });
+    expect(text).not.toContain(TAVILY_KEY);
+  });
+
+  it('reports network when Tavily is unreachable or times out', async () => {
+    await putKey('tavily', TAVILY_KEY);
+    vi.spyOn(globalThis, 'fetch').mockRejectedValue(new TypeError('fetch failed'));
+    expect(await (await tavilyTest()).json()).toEqual({ ok: false, error: 'network' });
+
+    vi.spyOn(globalThis, 'fetch').mockRejectedValue(Object.assign(new Error('timeout'), { name: 'TimeoutError' }));
+    expect(await (await tavilyTest()).json()).toEqual({ ok: false, error: 'network' });
+  });
+
+  it('answers 400 without calling Tavily when no Tavily key is configured', async () => {
+    const fetchSpy = vi.spyOn(globalThis, 'fetch');
+
+    const res = await tavilyTest();
+
+    expect(res.status).toBe(400);
+    expect(fetchSpy).not.toHaveBeenCalled();
+  });
+
+  it('answers 415 unless the request is declared as JSON', async () => {
+    await putKey('tavily', TAVILY_KEY);
+
+    const res = await testProvider(ctx(new Request(`${BASE}/tavily/test`, { method: 'POST', body: '{}' }), 'tavily'));
+
+    expect(res.status).toBe(415);
+  });
+});
+
+describe('OpenRouter: configurable voice provider', () => {
+  const OPENROUTER_DESCRIPTION = 'Se usa para la voz (Gemini TTS) y, opcionalmente, como modelo de texto.';
+
+  it('stores an OpenRouter key from the UI and describes the provider, never the key', async () => {
+    const res = await putKey('openrouter', KEY);
+
+    expect(res.status).toBe(200);
+    const text = await res.text();
+    expect(JSON.parse(text)).toEqual({
+      id: 'openrouter',
+      name: 'OpenRouter',
+      kind: 'provider',
+      description: OPENROUTER_DESCRIPTION,
+      configurable: true,
+      hasKey: true,
+      source: 'db',
+      keyHint: KEY_HINT,
+      updatedAt: expect.any(Number),
+    });
+    expectNoKey(text);
+  });
+
+  it('removes an OpenRouter key from the UI with 204', async () => {
+    await putKey('openrouter', KEY);
+
+    const res = await DELETE(ctx(new Request(`${BASE}/openrouter`, { method: 'DELETE' }), 'openrouter'));
+
+    expect(res.status).toBe(204);
+    expect(await listEntry('openrouter')).toMatchObject({ hasKey: false, source: null });
+  });
+
+  it('validates the key for free with GET /api/v1/key instead of a completion against a random model', async () => {
+    await putKey('openrouter', KEY);
+    const calls = mockProvider({
+      models: () =>
+        json(200, { data: [{ id: 'google/gemini-2.5-flash', name: 'Google: Gemini 2.5 Flash', pricing: { prompt: '0' } }] }),
+    });
+
+    const res = await testProvider(ctx(jsonRequest('POST', {}), 'openrouter'));
+
+    expect(await res.json()).toEqual({ ok: true, models: 1 });
+    expect(calls.map((c) => c.url)).toEqual(['https://openrouter.ai/api/v1/models', 'https://openrouter.ai/api/v1/key']);
+    expect(new Headers(calls[1].init.headers as HeadersInit).get('authorization')).toBe(`Bearer ${KEY}`);
+  });
+
+  it('reports auth when OpenRouter rejects the key, and rate_limit on 402 (no credits)', async () => {
+    await putKey('openrouter', KEY);
+    mockProvider({ key: () => json(401, { error: { message: 'No auth credentials found' } }) });
+    const res = await testProvider(ctx(jsonRequest('POST', {}), 'openrouter'));
+    const text = await res.text();
+    expect(JSON.parse(text)).toEqual({ ok: false, error: 'auth' });
+    expectNoKey(text);
+
+    vi.restoreAllMocks();
+    mockProvider({ key: () => json(402, { error: { message: 'Insufficient credits' } }) });
+    const res2 = await testProvider(ctx(jsonRequest('POST', {}), 'openrouter'));
+    expect(await res2.json()).toEqual({ ok: false, error: 'rate_limit' });
   });
 });

@@ -1,5 +1,6 @@
 # Keeps the build context small and secrets out of the image.
-# scripts/ and providers.config.json are needed at runtime: do NOT exclude them.
+# providers.config.json is needed at runtime: do NOT exclude it.
+# scripts/ (migrate-feed-to-fly.sh) runs on the developer machine, not in the image.
 .git
 .github
 .env
