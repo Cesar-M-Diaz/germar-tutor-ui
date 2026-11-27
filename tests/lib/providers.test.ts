@@ -1,13 +1,85 @@
-import { describe, it, expect, vi, afterEach } from 'vitest';
+import { describe, it, expect, vi, afterEach, beforeEach } from 'vitest';
+import fs from 'node:fs';
+import os from 'node:os';
+import path from 'node:path';
 import { generateText } from 'ai';
+import { createOpenAICompatible } from '@ai-sdk/openai-compatible';
 import {
   loadProvidersConfig,
   getAvailableProviders,
   getProviderConfig,
+  getProviderApiKey,
   getModel,
   buildReasoningProviderOptions,
   fetchProviderModels,
+  clearModelCache,
+  classifyProviderError,
+  listProviderSettings,
+  ProviderRequestError,
 } from '../../src/lib/providers';
+import { getDb, resetDb } from '../../src/lib/database';
+import { setProviderKey } from '../../src/lib/providerCredentials';
+
+// Envolvemos createOpenAICompatible con un espía que sigue usando la implementación real.
+vi.mock('@ai-sdk/openai-compatible', async (importOriginal) => {
+  const actual = await importOriginal<typeof import('@ai-sdk/openai-compatible')>();
+  return { ...actual, createOpenAICompatible: vi.fn(actual.createOpenAICompatible) };
+});
+
+const UUID_RE = /^[0-9a-f]{8}-[0-9a-f]{4}-4[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/i;
+const PROVIDER_KEY_ENVS = loadProvidersConfig().providers.map((p) => p.apiKeyEnv);
+const ORIGINAL_FETCH = globalThis.fetch;
+
+let dataDir: string;
+
+beforeEach(() => {
+  // La BD de proveedores vive en un directorio temporal: nunca tocar la BD real.
+  dataDir = fs.mkdtempSync(path.join(os.tmpdir(), 'providers-lib-'));
+  process.env.DATA_DIR = dataDir;
+  process.env.SECRETS_KEY = 'providers-lib-test-key';
+  for (const env of PROVIDER_KEY_ENVS) delete process.env[env];
+  clearModelCache();
+  vi.mocked(createOpenAICompatible).mockClear();
+});
+
+afterEach(() => {
+  resetDb();
+  fs.rmSync(dataDir, { recursive: true, force: true });
+  // Algunos tests sustituyen fetch a mano: restaurarlo evita que las llamadas se acumulen entre tests.
+  globalThis.fetch = ORIGINAL_FETCH;
+  vi.restoreAllMocks();
+});
+
+function lastCreateOptions(): { baseURL: string; headers?: Record<string, string> } {
+  const calls = vi.mocked(createOpenAICompatible).mock.calls;
+  return calls[calls.length - 1][0] as { baseURL: string; headers?: Record<string, string> };
+}
+
+function mockFetch(respond: (url: string, init: RequestInit) => Response) {
+  return vi.spyOn(globalThis, 'fetch').mockImplementation(async (input, init) =>
+    respond(String(input), init ?? {}),
+  );
+}
+
+function modelsResponse(ids: string[]): Response {
+  return new Response(JSON.stringify({ data: ids.map((id) => ({ id })) }), {
+    status: 200,
+    headers: { 'Content-Type': 'application/json' },
+  });
+}
+
+function chatCompletionResponse(): Response {
+  return new Response(
+    JSON.stringify({
+      id: 'chatcmpl-1',
+      created: 0,
+      model: 'test-model',
+      choices: [{ index: 0, message: { role: 'assistant', content: 'ok' }, finish_reason: 'stop' }],
+      usage: { prompt_tokens: 1, completion_tokens: 1, total_tokens: 2 },
+    }),
+    { status: 200, headers: { 'Content-Type': 'application/json' } },
+  );
+}
 
 describe('loadProvidersConfig', () => {
   it('loads the config file with providers array', () => {
@@ -75,6 +147,67 @@ describe('getProviderConfig', () => {
   it('returns null for unknown provider', () => {
     expect(getProviderConfig('nonexistent')).toBeNull();
   });
+
+  it('declares OpenCode Go with its documented base URL and session header', () => {
+    expect(getProviderConfig('opencode-go')).toMatchObject({
+      baseURL: 'https://opencode.ai/inference/go/v1',
+      sessionHeader: 'x-opencode-session',
+    });
+  });
+
+  it('declares no session header for providers that do not need one', () => {
+    expect(getProviderConfig('kimi')!.sessionHeader).toBeUndefined();
+  });
+});
+
+describe('API key resolution: saved key before env var', () => {
+  it('uses the key saved from the UI over the env var', () => {
+    process.env.KIMI_API_KEY = 'env-key-0000000000';
+    setProviderKey(getDb(), 'kimi', 'ui-key-1111111111');
+
+    expect(getProviderApiKey('kimi')).toBe('ui-key-1111111111');
+    expect(getAvailableProviders()).toEqual([{ id: 'kimi', name: expect.any(String), source: 'db' }]);
+  });
+
+  it('falls back to the env var when nothing is saved and reports source env', () => {
+    process.env.KIMI_API_KEY = 'env-key-0000000000';
+
+    expect(getProviderApiKey('kimi')).toBe('env-key-0000000000');
+    expect(getAvailableProviders()).toEqual([expect.objectContaining({ id: 'kimi', source: 'env' })]);
+  });
+
+  it('returns null and no provider when neither source has a key', () => {
+    expect(getProviderApiKey('kimi')).toBeNull();
+    expect(getProviderApiKey('nonexistent')).toBeNull();
+    expect(getAvailableProviders()).toEqual([]);
+  });
+
+  it('uses the env var when the saved key cannot be decrypted, without logging the key', () => {
+    setProviderKey(getDb(), 'kimi', 'ui-key-1111111111');
+    process.env.SECRETS_KEY = 'rotated-key-without-the-old-one';
+    process.env.KIMI_API_KEY = 'env-key-0000000000';
+    const error = vi.spyOn(console, 'error').mockImplementation(() => {});
+
+    expect(getProviderApiKey('kimi')).toBe('env-key-0000000000');
+    expect(error).toHaveBeenCalled();
+    expect(JSON.stringify(error.mock.calls)).not.toContain('ui-key-1111111111');
+  });
+
+  it('describes the settings catalog with source, hint and timestamp, never the key', () => {
+    process.env.KIMI_API_KEY = 'env-key-0000000000';
+    setProviderKey(getDb(), 'opencode-go', 'sk-opencode-test-1234567890abcd');
+
+    const entries = listProviderSettings();
+    const opencode = entries.find((e) => e.id === 'opencode-go')!;
+    expect(opencode).toMatchObject({ configurable: true, hasKey: true, source: 'db', keyHint: '…abcd' });
+    expect(typeof opencode.updatedAt).toBe('number');
+
+    const kimi = entries.find((e) => e.id === 'kimi')!;
+    expect(kimi).toMatchObject({ configurable: false, hasKey: true, source: 'env', keyHint: null, updatedAt: null });
+
+    expect(JSON.stringify(entries)).not.toContain('sk-opencode-test-1234567890abcd');
+    expect(JSON.stringify(entries)).not.toContain('env-key-0000000000');
+  });
 });
 
 describe('getModel error sanitization', () => {
@@ -106,6 +239,166 @@ describe('getModel error sanitization', () => {
 
     expect(capturedSignal).toBeInstanceOf(AbortSignal);
     expect((capturedSignal as AbortSignal).aborted).toBe(false);
+  });
+});
+
+describe('getModel request headers', () => {
+  it('passes the chat session id as the OpenCode session header', () => {
+    process.env.OPENCODE_GO_API_KEY = 'sk-opencode-test-1234567890abcd';
+
+    getModel('opencode-go', 'model-x', { sessionId: 'chat-abc' });
+
+    const options = lastCreateOptions();
+    expect(options.baseURL).toBe('https://opencode.ai/inference/go/v1');
+    expect(options.headers).toMatchObject({ 'x-opencode-session': 'chat-abc' });
+  });
+
+  it('keeps the two-argument form working, with a fresh session id', () => {
+    process.env.OPENCODE_GO_API_KEY = 'sk-opencode-test-1234567890abcd';
+
+    getModel('opencode-go', 'model-x');
+
+    expect(lastCreateOptions().headers!['x-opencode-session']).toMatch(UUID_RE);
+  });
+
+  it('adds no session header for providers that do not require one', () => {
+    process.env.KIMI_API_KEY = 'kimi-test-key-0000000000';
+
+    getModel('kimi', 'moonshot-v1-8k', { sessionId: 'chat-abc' });
+
+    expect(lastCreateOptions().headers).not.toHaveProperty('x-opencode-session');
+  });
+
+  it('identifies the app as germar-tutor/<package version> for every provider', () => {
+    const { version } = JSON.parse(fs.readFileSync(path.resolve('package.json'), 'utf-8')) as { version: string };
+    process.env.KIMI_API_KEY = 'kimi-test-key-0000000000';
+
+    getModel('kimi', 'moonshot-v1-8k');
+
+    expect(lastCreateOptions().headers!['User-Agent']).toBe(`germar-tutor/${version}`);
+  });
+
+  it('puts the session id and the User-Agent on the wire', async () => {
+    process.env.OPENCODE_GO_API_KEY = 'sk-opencode-test-1234567890abcd';
+    const fetchSpy = mockFetch(() => chatCompletionResponse());
+
+    await generateText({
+      model: getModel('opencode-go', 'model-x', { sessionId: 'chat-wire' }),
+      prompt: 'Hallo',
+    });
+
+    const headers = new Headers(fetchSpy.mock.calls[0][1]?.headers);
+    expect(headers.get('x-opencode-session')).toBe('chat-wire');
+    expect(headers.get('user-agent')).toMatch(/^germar-tutor\/\S+/);
+  });
+
+  it('authenticates with the saved UI key when no env var is set', async () => {
+    setProviderKey(getDb(), 'kimi', 'ui-key-1111111111');
+    const fetchSpy = mockFetch(() => chatCompletionResponse());
+
+    await generateText({ model: getModel('kimi', 'moonshot-v1-8k'), prompt: 'Hallo' });
+
+    expect(new Headers(fetchSpy.mock.calls[0][1]?.headers).get('authorization')).toBe(
+      'Bearer ui-key-1111111111',
+    );
+  });
+});
+
+describe('fetchProviderModels', () => {
+  it('authenticates with the saved UI key when no env var is set', async () => {
+    setProviderKey(getDb(), 'kimi', 'ui-key-1111111111');
+    const fetchSpy = mockFetch(() => modelsResponse(['moonshot-v1-8k']));
+
+    const models = await fetchProviderModels('kimi');
+
+    expect(models.map((m) => m.id)).toEqual(['moonshot-v1-8k']);
+    const headers = fetchSpy.mock.calls[0][1]!.headers as Record<string, string>;
+    expect(headers.Authorization).toBe('Bearer ui-key-1111111111');
+    expect(headers['User-Agent']).toMatch(/^germar-tutor\//);
+  });
+
+  it('sends a session header to providers that require one', async () => {
+    process.env.OPENCODE_GO_API_KEY = 'sk-opencode-test-1234567890abcd';
+    const fetchSpy = mockFetch(() => modelsResponse(['model-x']));
+
+    await fetchProviderModels('opencode-go');
+
+    const headers = fetchSpy.mock.calls[0][1]!.headers as Record<string, string>;
+    expect(headers['x-opencode-session']).toMatch(UUID_RE);
+  });
+
+  it('serves the cache until it is bypassed or cleared', async () => {
+    process.env.KIMI_API_KEY = 'kimi-test-key-0000000000';
+    const fetchSpy = mockFetch(() => modelsResponse(['moonshot-v1-8k']));
+
+    await fetchProviderModels('kimi');
+    await fetchProviderModels('kimi');
+    expect(fetchSpy).toHaveBeenCalledTimes(1);
+
+    await fetchProviderModels('kimi', { bypassCache: true });
+    expect(fetchSpy).toHaveBeenCalledTimes(2);
+
+    clearModelCache('kimi');
+    await fetchProviderModels('kimi');
+    expect(fetchSpy).toHaveBeenCalledTimes(3);
+  });
+
+  it('throws a ProviderRequestError with the status but without the body in the message', async () => {
+    process.env.KIMI_API_KEY = 'kimi-test-key-0000000000';
+    mockFetch(() => new Response('{"error":"secret-provider-detail"}', { status: 401 }));
+
+    const err = await fetchProviderModels('kimi').catch((e: unknown) => e);
+
+    expect(err).toBeInstanceOf(ProviderRequestError);
+    expect((err as ProviderRequestError).status).toBe(401);
+    expect((err as Error).message).not.toContain('secret-provider-detail');
+  });
+});
+
+describe('classifyProviderError', () => {
+  it('maps 401 and 403 to auth', () => {
+    expect(classifyProviderError(new ProviderRequestError(401, '', 'x'))).toBe('auth');
+    expect(classifyProviderError(new ProviderRequestError(403, '', 'x'))).toBe('auth');
+  });
+
+  it('maps OpenCode api_key_expired bodies to auth whatever the status', () => {
+    const err = new ProviderRequestError(400, '{"error":{"code":"api_key_expired"}}', 'x');
+    expect(classifyProviderError(err)).toBe('auth');
+  });
+
+  it('maps AI SDK APICallError status codes the same way', () => {
+    expect(classifyProviderError(Object.assign(new Error('x'), { statusCode: 401 }))).toBe('auth');
+    expect(classifyProviderError(Object.assign(new Error('x'), { statusCode: 429 }))).toBe('rate_limit');
+  });
+
+  it('maps 429 to rate_limit and other statuses to unknown', () => {
+    expect(classifyProviderError(new ProviderRequestError(429, '', 'x'))).toBe('rate_limit');
+    expect(classifyProviderError(new ProviderRequestError(500, '', 'x'))).toBe('unknown');
+    expect(classifyProviderError(new ProviderRequestError(400, 'MissingSessionID', 'x'))).toBe('unknown');
+  });
+
+  it('maps fetch failures, timeouts and AI SDK connection errors to network', () => {
+    expect(classifyProviderError(new TypeError('fetch failed'))).toBe('network');
+
+    const timeout = new Error('The operation was aborted due to timeout');
+    timeout.name = 'TimeoutError';
+    expect(classifyProviderError(timeout)).toBe('network');
+
+    const wrapped = Object.assign(new Error('Cannot connect to API: fetch failed'), { name: 'AI_APICallError' });
+    expect(classifyProviderError(wrapped)).toBe('network');
+  });
+
+  it('maps anything else to unknown', () => {
+    expect(classifyProviderError(new Error('boom'))).toBe('unknown');
+    expect(classifyProviderError('not an error')).toBe('unknown');
+  });
+});
+
+describe('getModel reasoning and provider options (unchanged contract)', () => {
+  it('builds the openaiCompatible reasoning option by default', () => {
+    expect(buildReasoningProviderOptions('kimi', 'low')).toEqual({
+      openaiCompatible: { reasoningEffort: 'low' },
+    });
   });
 });
 

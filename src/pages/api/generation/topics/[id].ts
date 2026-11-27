@@ -1,0 +1,75 @@
+import type { APIRoute } from 'astro';
+import { getDb } from '../../../../lib/database';
+import { deleteTopic, TopicValidationError, updateTopic } from '../../../../lib/generator/topics';
+import { isRecord, jsonError, methodNotAllowed } from '../../../../lib/api';
+
+const TOPIC_FIELDS = ['name', 'instructions', 'days', 'enabled'];
+
+function json(body: unknown, status = 200): Response {
+  return new Response(JSON.stringify(body), { status, headers: { 'Content-Type': 'application/json' } });
+}
+
+function fieldError(err: { message: string; field: string }): Response {
+  return json({ error: err.message, field: err.field }, 400);
+}
+
+type JsonBody = { ok: true; body: Record<string, unknown> } | { ok: false; response: Response };
+
+/** Cuerpo JSON: 415 sin Content-Type application/json, 400 si no es un objeto. */
+async function readJsonObject(request: Request): Promise<JsonBody> {
+  const mediaType = (request.headers.get('content-type') ?? '').split(';')[0].trim().toLowerCase();
+  if (mediaType !== 'application/json') {
+    return { ok: false, response: jsonError(415, 'Content-Type must be application/json') };
+  }
+  let body: unknown;
+  try {
+    body = await request.json();
+  } catch {
+    return { ok: false, response: jsonError(400, 'Invalid JSON') };
+  }
+  if (!isRecord(body)) {
+    return { ok: false, response: jsonError(400, 'Body must be a JSON object') };
+  }
+  return { ok: true, body };
+}
+
+/**
+ * PATCH /api/generation/topics/:id → topic. Solo se leen name, instructions, days y
+ * enabled; el slug no cambia. 404 si el tema no existe.
+ */
+export const PATCH: APIRoute = async ({ params, request }) => {
+  const { id } = params;
+  if (!id) return jsonError(400, 'Missing id');
+
+  const parsed = await readJsonObject(request);
+  if (!parsed.ok) return parsed.response;
+  if (!TOPIC_FIELDS.some((field) => field in parsed.body)) {
+    return jsonError(400, 'No updatable fields: send name, instructions, days and/or enabled');
+  }
+
+  try {
+    const topic = updateTopic(getDb(), id, parsed.body);
+    if (!topic) return jsonError(404, 'Not found');
+    return json(topic);
+  } catch (err) {
+    if (err instanceof TopicValidationError) return fieldError(err);
+    console.error('[generation] PATCH /api/generation/topics/:id error:', err);
+    return jsonError(500, 'Internal error');
+  }
+};
+
+/** DELETE /api/generation/topics/:id → 204. Sus runs conservan topic_name. */
+export const DELETE: APIRoute = ({ params }) => {
+  const { id } = params;
+  if (!id) return jsonError(400, 'Missing id');
+
+  try {
+    if (!deleteTopic(getDb(), id)) return jsonError(404, 'Not found');
+    return new Response(null, { status: 204 });
+  } catch (err) {
+    console.error('[generation] DELETE /api/generation/topics/:id error:', err);
+    return jsonError(500, 'Internal error');
+  }
+};
+
+export const ALL: APIRoute = () => methodNotAllowed(['DELETE', 'PATCH']);

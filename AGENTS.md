@@ -4,7 +4,7 @@ Guidance for agents working in this repo.
 
 ## What this is
 
-Astro SSR UI for a **German-learning feed** produced by a separate system (hermes). This repo **reads** the feed off disk at request time — it does not generate it (the one exception is `/admin`, which permanently deletes broken artifacts). The feed lives at `$FEED_OUTPUT_DIR` (default `~/.hermes/cron/output/german-news-feed`); point elsewhere (e.g. `tests/fixtures/output/`) when developing without hermes.
+Astro SSR app for a **German-learning feed**. The feed (bilingual `.md` + audio `.ogg` + `.cues.json`) lives on disk; historically a separate system (hermes) produced it, and now **the app can generate it itself** (`/generation`: research → Spanish text → German translation → edge-tts audio + cues, scheduled per topic/weekday). It is deployed to Fly.io as a single-user app behind Google sign-in (see `DEPLOY.md`). The feed lives at `$FEED_OUTPUT_DIR` (default `~/.hermes/cron/output/german-news-feed`); point elsewhere (e.g. `tests/fixtures/output/`) when developing without hermes.
 
 On top of the feed reader, the app is a full study environment: bilingual reader, AI chat tutor, vocabulary notebook (SQLite), spaced-repetition practice, shadowing, and daily-activity tracking.
 
@@ -40,22 +40,36 @@ Run a single test file: `npx vitest run tests/lib/srs.test.ts`.
 
 ## Architecture
 
-### Feed (reader is read-only)
+### Feed
 - `src/lib/config.ts` — `getOutputDir` (feed dir), `getAllowedAudioDir` (audio sandbox root), `getDataDir` (SQLite dir).
 - `src/lib/sessions.ts` — scans the feed dir and groups files into sessions (`<date>-<topic>[-{es|de|research|partN}].(md|ogg|cues.json)`). Legacy `-aN.ogg` ignored. `.last-session.json` supplies titles/word-count/difficulty for the most recent session. `loadAudioCues` reads a `.cues.json` sidecar. The scan is cached per directory keyed by an mtime+size fingerprint of its files — metadata-only, a cache hit reads no content.
-- `src/lib/feedAdmin.ts` — **the only module that writes to the feed dir.** `analyzeFeed` classifies *every* file (including the `.cues.json` / `.ogg.bak` / `-aN.ogg` ones the reader ignores) into incomplete sessions, complete sessions and leftovers (backups, legacy parts, orphan cues, off-contract files), and points each incomplete run at the complete session of the same date. `deleteFeedFiles` permanently unlinks a caller-supplied name list, re-validating each name (basename only, contained in the feed dir, regular non-symlink file, present in the current listing); `.last-session.json` is refused. Uncached by design — the admin page must never show a stale listing.
+- `src/lib/feedAdmin.ts` — deletes from the feed dir (the generator in `src/lib/generator/` is the other writer). `analyzeFeed` classifies *every* file (including the `.cues.json` / `.ogg.bak` / `-aN.ogg` ones the reader ignores) into incomplete sessions, complete sessions and leftovers (backups, legacy parts, orphan cues, off-contract files), and points each incomplete run at the complete session of the same date. `deleteFeedFiles` permanently unlinks a caller-supplied name list, re-validating each name (basename only, contained in the feed dir, regular non-symlink file, present in the current listing); `.last-session.json` is refused. Uncached by design — the admin page must never show a stale listing.
 - `src/types/session.ts` — `Session`, plus `Cue`/`AudioCues` for shadowing alignment.
 
 ### Data layer (SQLite)
-- `src/lib/database.ts` — `getDb()` singleton + `SCHEMA_SQL`. Schema evolution via `PRAGMA user_version` (v1: SRS columns; v2: cloze_sentence; v3: practice_log table). Indexes run after migrations.
+- `src/lib/database.ts` — `getDb()` singleton + `SCHEMA_SQL`. Schema evolution via `PRAGMA user_version` (v1: SRS columns; v2: cloze_sentence; v3: practice_log table; v4: app tables — `auth_sessions`, `provider_credentials`, `app_settings`, `generation_topics`, `generation_runs`, all created by `APP_TABLES_SQL`). Indexes run after migrations. File-backed DBs use WAL.
 - `src/lib/vocabulary.ts` — CRUD + `getDueWords`, `reviewWord` (SM-2), `getWordById`. **Both `insertWord` and `reviewWord` log activity** via `recordActivity`.
 - `src/lib/srs.ts` — pure SM-2 `applyReview`. Intervals derive from the **previous interval**, never from the repetition count: good = 1 → 6 → round(prev × ease) (1→6→15→38 at ease 2.5); hard = max(prev+1, round(prev × 1.2)) so it always grows; easy = good × 1.3; "again" resets to ~10 min.
 - `src/lib/cloze.ts` — pure `buildCloze`/`splitSentences`/`renderClozeBlank` for cloze-deletion cards.
 - `src/lib/stats.ts` — daily activity log + `getStats` (streak, totals, last 7 days).
 - `src/lib/chat.ts` — system prompt builder. `src/lib/providers.ts` — multi-provider config from `providers.config.json` + model caching; `reasoningSerialization` per provider (generic `openaiCompatible` vs OpenRouter nested `reasoning: { effort }`) and `buildReasoningProviderOptions` map a reasoning effort to `providerOptions`.
 
-### Auth
-- `src/middleware.ts` — optional HTTP Basic auth for everything (pages, API, audio). Active only when `APP_PASSWORD` is set (`APP_USER` optional); set it whenever the app is exposed through a tunnel (`allowedHosts: true`). Without it, a one-time warning is logged when non-local traffic arrives. Logic lives in the pure `checkAuth(request, env)` (unit-tested).
+### Auth (`src/middleware.ts`, `src/lib/auth/`)
+- Mode from `getAuthMode` (`src/lib/auth/config.ts`): **google** (GOOGLE_CLIENT_ID + GOOGLE_CLIENT_SECRET; only `ALLOWED_EMAILS` get in; empty list = nobody) → **basic** (`APP_PASSWORD`, pure `checkAuth`) → **none** (dev only).
+- **Fails closed in production**: `NODE_ENV=production` with mode `none` (e.g. a forgotten Google secret) answers 503 everywhere except `/api/health`. Never weaken this.
+- Google flow (`arctic`): `/auth/google` (state + PKCE cookies, sanitized `next`) → `/auth/google/callback` (constant-time state check, ID-token claims `iss/aud/exp/email_verified`, allowlist) → session. `/auth/logout` is POST-only.
+- Sessions (`src/lib/auth/sessions.ts`): 256-bit random token in the `germar_session` cookie (HttpOnly, SameSite=Lax, Secure on https/production), only its sha256 in `auth_sessions`, 30-day sliding expiry. `context.locals.user` is typed in `src/env.d.ts`.
+- Public paths: `/login`, `/auth/*`, `/api/health`, favicons, `/theme-init.js`, `/_astro/*`. Pages without a session redirect to `/login?next=…`; `/api/*` returns 401 JSON.
+- Security headers on every response (nosniff, Referrer-Policy, X-Frame-Options DENY) plus a **CSP** from `astro.config.mjs` (`security.csp`, build/preview only — Astro hashes its scripts). Consequences: no inline `<script>` (the theme bootstrap is `public/theme-init.js`) and no SSR-rendered `style=""` attributes (blocked; React-set styles after hydration are fine — e.g. the practice progress bar is a native `<progress>`).
+- The middleware also starts the daily generation scheduler (`ensureSchedulerStarted`, idempotent, no-op under VITEST or `DISABLE_SCHEDULER=1`).
+
+### Provider credentials & settings
+- `src/lib/secrets.ts` — AES-256-GCM with `SECRETS_KEY` (required in production). `src/lib/providerCredentials.ts` — encrypted API keys per provider (`provider_credentials`). Key resolution in `providers.ts`: DB first, then the env var. Only `CONFIGURABLE_PROVIDERS` (`opencode-go` for now) are editable in `/settings`.
+- `getModel(providerId, modelId, { sessionId })` sends the provider's `sessionHeader` (OpenCode Go **requires** `x-opencode-session`, a stable id per conversation; chat uses the useChat id, other calls a uuid) and a `germar-tutor/<version>` User-Agent.
+
+### Generation (`src/lib/generator/`, contract in `src/types/generation.ts`)
+- `pipeline.ts` `runGeneration` — research (`research.ts`: the model calls `searchNews` (Bing News RSS → Google News RSS fallback) and `readArticle` (SSRF-guarded fetch, readable-text extraction)) → `writer.ts` Spanish markdown + German translation with a validated `## 📐 GRAMMATIK DEUTSCH` section (JSON output, one retry) → `speech.ts` markdown→speech text (headings end with ".", grammar section dropped) split into 2000–2500-char parts on sentence boundaries → `tts.ts` spawns `scripts/tts_edge.py` (`TTS_PYTHON`, edge-tts, text on stdin) per part → `feedFiles.ts` writes everything under `.tmp-<runId>-*` and renames into place at the end (`.md` last) + `.last-session.json`. Output follows the exact hermes file contract (the `.ogg` files contain MP3 bytes — keep the extension).
+- `topics.ts` (slug fixed at creation), `settings.ts` (`app_settings['generation']`), `runs.ts`, `queue.ts` (one generation at a time — the Fly VM has 256 MB), `scheduler.ts` (`computeDueTopics`: enabled topic, today's weekday in settings.timezone, local time ≥ runAt, not already covered today by a scheduled run or a successful/running manual one; catches up later the same day, never back-fills).
 
 ### API (`src/pages/api/**`, plain `.ts` GET/POST/DELETE returning `Response`)
 - `audio/[date]/[topic]/[part].ts` — serves `.ogg` as a byte-range stream (206 + `Content-Range`, 304 via ETag, `Accept-Ranges`) so the browser can seek and cache; `.../[part]/cues.ts` serves the alignment sidecar. Both enforce path-traversal protection against `getAllowedAudioDir()`.
@@ -88,6 +102,9 @@ Run a single test file: `npx vitest run tests/lib/srs.test.ts`.
 - `/practice` — SM-2 review + stats dashboard.
 - `/vocab` — vocabulary manager.
 - `/comprehension` — listening comprehension (3 modes).
+- `/generation` — topics (name, instructions, weekdays), "Generar ahora", live run history, generation settings (model, time, timezone, level).
+- `/settings` — AI provider tokens (encrypted), with "Probar conexión".
+- `/login` — Google sign-in.
 - `/admin` — feed janitor: detects and permanently deletes aborted hermes runs and accumulated junk. Reached from a muted `Admin` link in the header.
 - `/404`.
 
@@ -108,7 +125,7 @@ Run a single test file: `npx vitest run tests/lib/srs.test.ts`.
 - Content is bilingual (ES + DE) with an optional research panel; preserve that structure when editing reader UI.
 - Theming is dark-first with `light:` overrides (see `src/styles/global.css` for the custom variant).
 
-## External: hermes audio pipeline
+## External: hermes audio pipeline (legacy — the in-app generator replaces it once deployed)
 
 Audio + alignment are produced by hermes (separate system), not here:
 - `~/.hermes/scripts/generate_german_audio_cued.py` — edge-tts streaming that emits a `.cues.json` sidecar with `SentenceBoundary` alignment (granularity: per sentence; edge-tts 7.2.7 dropped per-word events). Offsets in seconds (ticks ÷ 10,000,000).

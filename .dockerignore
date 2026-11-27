@@ -1,0 +1,24 @@
+# Keeps the build context small and secrets out of the image.
+# scripts/ and providers.config.json are needed at runtime: do NOT exclude them.
+.git
+.github
+.env
+.env.*
+node_modules
+dist
+.astro
+test-results
+playwright-report
+docs
+e2e
+tests
+**/*.db
+**/*.db-wal
+**/*.db-shm
+.reasonix
+.zcode
+.opencode
+.pi-subagents
+.playwright-cli
+.superpowers
+.codegraph

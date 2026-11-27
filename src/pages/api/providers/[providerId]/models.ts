@@ -1,5 +1,5 @@
 import type { APIRoute } from 'astro';
-import { getProviderConfig, fetchProviderModels } from '../../../../lib/providers';
+import { getProviderConfig, getProviderApiKey, fetchProviderModels } from '../../../../lib/providers';
 import { methodNotAllowed } from '../../../../lib/api';
 
 export const GET: APIRoute = async ({ params }) => {
@@ -19,8 +19,7 @@ export const GET: APIRoute = async ({ params }) => {
     });
   }
 
-  const apiKey = process.env[config.apiKeyEnv];
-  if (!apiKey) {
+  if (!getProviderApiKey(providerId)) {
     return new Response(JSON.stringify({ error: 'Provider not configured' }), {
       status: 404,
       headers: { 'Content-Type': 'application/json' },

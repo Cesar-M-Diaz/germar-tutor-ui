@@ -1,0 +1,350 @@
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
+import fs from 'node:fs';
+import os from 'node:os';
+import path from 'node:path';
+import { getModel } from '../../../src/lib/providers';
+import { researchTopic } from '../../../src/lib/generator/research';
+import { runGeneration } from '../../../src/lib/generator/pipeline';
+import { markdownToSpeechText } from '../../../src/lib/generator/speech';
+import { synthesizePart } from '../../../src/lib/generator/tts';
+import { translateToGerman, writeSpanish, type GrammarItem } from '../../../src/lib/generator/writer';
+import { loadAudioCues, scanSessions } from '../../../src/lib/sessions';
+import {
+  DEFAULT_GENERATION_SETTINGS,
+  type GenerationTopic,
+  type RunGenerationInput,
+} from '../../../src/types/generation';
+
+vi.mock('../../../src/lib/providers', () => ({ getModel: vi.fn(() => ({ provider: 'fake' })) }));
+vi.mock('../../../src/lib/generator/research', async (importOriginal) => ({
+  ...(await importOriginal<typeof import('../../../src/lib/generator/research')>()),
+  researchTopic: vi.fn(),
+}));
+vi.mock('../../../src/lib/generator/writer', async (importOriginal) => ({
+  ...(await importOriginal<typeof import('../../../src/lib/generator/writer')>()),
+  writeSpanish: vi.fn(),
+  translateToGerman: vi.fn(),
+}));
+vi.mock('../../../src/lib/generator/tts', async (importOriginal) => ({
+  ...(await importOriginal<typeof import('../../../src/lib/generator/tts')>()),
+  synthesizePart: vi.fn(),
+}));
+
+const SESSION_DATE = '2026-11-27';
+const BASE = `${SESSION_DATE}-llm-hardware`;
+
+const topic: GenerationTopic = {
+  id: 'topic-1',
+  name: 'LLM Hardware',
+  slug: 'llm-hardware',
+  instructions: '',
+  days: [5],
+  enabled: true,
+  created_at: 0,
+  updated_at: 0,
+};
+
+const research = {
+  notes: '- Inkling 2 Mini salió el 20 de noviembre (https://www.example.com/a).',
+  sources: [
+    {
+      title: 'Inkling 2 Mini llega a los portátiles',
+      outlet: 'Example Medio',
+      publishedAt: '2026-11-26T08:00:00.000Z',
+      url: 'https://www.example.com/a',
+    },
+  ],
+  queries: ['LLM hardware'],
+};
+
+/** Markdown español válido (2 secciones, más de 500 palabras). */
+function spanishMd(): string {
+  const sentence = 'La compañía presentó cifras concretas sobre el modelo en Berlín y en Madrid durante la semana.';
+  const section = (n: number) =>
+    `### Noticia ${n}\n\n${Array.from({ length: 30 }, () => sentence).join(' ')}`;
+  return `# Hardware y modelos locales\n## Una semana de avances\n\n${section(1)}\n\n${section(2)}\n`;
+}
+
+/** Oraciones alemanas: suficientes para producir más de 11 partes de audio. */
+const GERMAN_SENTENCES = Array.from(
+  { length: 450 },
+  (_, i) => `Satz ${i + 1}: Die Regierung meldet am Montag neue Zahlen aus Berlin für das Jahr 2026.`,
+);
+
+const grammar: GrammarItem[] = [
+  { example: GERMAN_SENTENCES[0], explanation: 'Oración con dos puntos.' },
+  { example: GERMAN_SENTENCES[1], explanation: 'Sujeto y verbo en posición normal.' },
+  { example: GERMAN_SENTENCES[2], explanation: 'Preposición con acusativo.' },
+];
+
+const germanMd = [
+  '# Lokale Modelle und Hardware',
+  '## Eine Woche im Überblick',
+  '',
+  '### Erster Abschnitt',
+  '',
+  ...GERMAN_SENTENCES.flatMap((sentence) => [sentence, '']),
+  '## 📐 GRAMMATIK DEUTSCH',
+  '',
+  ...grammar.map((item, i) => `${i + 1}. "${item.example}"\n   → ${item.explanation}\n`),
+].join('\n');
+
+/** Escribe los archivos que escribiría edge-tts para una parte. */
+function fakeSynthesis({ audioPath, cuesPath, text }: { audioPath: string; cuesPath: string; text: string }): void {
+  fs.writeFileSync(audioPath, Buffer.from('ID3-fake-mp3'));
+  fs.writeFileSync(
+    cuesPath,
+    JSON.stringify({
+      voice: 'de-DE-KatjaNeural',
+      text,
+      cues: [{ offset: 0.1, duration: 2.5, text: text.slice(0, 30) }],
+    }),
+  );
+}
+
+let feedDir: string;
+
+function makeInput(overrides: Partial<RunGenerationInput> = {}) {
+  const steps: string[] = [];
+  const logs: string[] = [];
+  const input: RunGenerationInput = {
+    runId: 'run-abc-123',
+    topic,
+    settings: { ...DEFAULT_GENERATION_SETTINGS },
+    sessionDate: SESSION_DATE,
+    onStep: (step) => steps.push(step),
+    log: (line) => logs.push(line),
+    ...overrides,
+  };
+  return { input, steps, logs };
+}
+
+function feedNames(): string[] {
+  return fs.readdirSync(feedDir).sort();
+}
+
+beforeEach(() => {
+  feedDir = fs.mkdtempSync(path.join(os.tmpdir(), 'pipeline-test-'));
+  process.env.FEED_OUTPUT_DIR = feedDir;
+  vi.clearAllMocks();
+  vi.mocked(researchTopic).mockResolvedValue(research);
+  vi.mocked(writeSpanish).mockResolvedValue(spanishMd());
+  vi.mocked(translateToGerman).mockResolvedValue({ markdown: germanMd, grammar });
+  vi.mocked(synthesizePart).mockImplementation(async (options) => fakeSynthesis(options));
+});
+
+afterEach(() => {
+  delete process.env.FEED_OUTPUT_DIR;
+  fs.rmSync(feedDir, { recursive: true, force: true });
+});
+
+describe('runGeneration', () => {
+  it('escribe la sesión completa con los nombres del contrato, sin temporales, y avisa de cada paso', async () => {
+    const { input, steps, logs } = makeInput();
+    const result = await runGeneration(input);
+
+    expect(result.sessionDate).toBe(SESSION_DATE);
+    expect(result.sessionTopic).toBe('llm-hardware');
+    const parts = result.files.filter((file) => /-part\d+\.ogg$/.test(file));
+    expect(parts.length).toBeGreaterThanOrEqual(11);
+
+    const names = feedNames();
+    expect(names.some((name) => name.startsWith('.tmp-'))).toBe(false);
+    expect(names).toEqual(
+      expect.arrayContaining([
+        `${BASE}-es.md`,
+        `${BASE}-de.md`,
+        `${BASE}-research.md`,
+        '.last-session.json',
+        ...parts,
+        ...parts.map((file) => file.replace(/\.ogg$/, '.cues.json')),
+      ]),
+    );
+    for (const file of result.files) expect(names).toContain(file);
+
+    expect(steps).toEqual(['research', 'write', 'translate', 'files', 'audio', 'done']);
+    expect(logs).toContain(`Audio: parte 1/${parts.length}`);
+    expect(logs).toContain(`Audio: parte ${parts.length}/${parts.length}`);
+    expect(getModel).toHaveBeenCalledWith(DEFAULT_GENERATION_SETTINGS.providerId, DEFAULT_GENERATION_SETTINGS.modelId, {
+      sessionId: 'run-abc-123',
+    });
+  });
+
+  it('scanSessions encuentra la sesión con las partes en orden numérico y loadAudioCues lee la alineación', async () => {
+    const { input } = makeInput();
+    const result = await runGeneration(input);
+    const partCount = result.files.filter((file) => /-part\d+\.ogg$/.test(file)).length;
+
+    const sessions = scanSessions(feedDir);
+    expect(sessions).toHaveLength(1);
+    const session = sessions[0];
+    expect(session.date).toBe(SESSION_DATE);
+    expect(session.topic).toBe('llm-hardware');
+    expect(session.textFiles).toEqual({ es: `${BASE}-es.md`, de: `${BASE}-de.md` });
+    expect(session.researchFile).toBe(`${BASE}-research.md`);
+    expect(session.audioFiles).toEqual(
+      Array.from({ length: partCount }, (_, i) => `${BASE}-part${i + 1}.ogg`),
+    );
+    expect(session.titleEs).toBe('Hardware y modelos locales');
+    expect(session.titleDe).toBe('Lokale Modelle und Hardware');
+    expect(session.difficultyLevel).toBe(DEFAULT_GENERATION_SETTINGS.level);
+    expect(session.wordCount).toBeGreaterThan(500);
+
+    const cues = loadAudioCues(feedDir, SESSION_DATE, 'llm-hardware', 'part1');
+    expect(cues).not.toBeNull();
+    expect(cues!.cues).toHaveLength(1);
+    expect(cues!.cues[0].offset).toBeCloseTo(0.1);
+  });
+
+  it('.last-session.json tiene las mismas claves que el de hermes y datos coherentes', async () => {
+    const { input } = makeInput();
+    const result = await runGeneration(input);
+    const last = JSON.parse(fs.readFileSync(path.join(feedDir, '.last-session.json'), 'utf-8'));
+
+    expect(Object.keys(last).sort()).toEqual([
+      'actual_topic',
+      'audio_files',
+      'date',
+      'day_of_week',
+      'difficulty_level',
+      'grammar_structures',
+      'output_dir',
+      'research_file',
+      'scheduled_topic',
+      'text_files',
+      'title_de',
+      'title_es',
+      'word_count',
+    ]);
+    expect(last.date).toBe(SESSION_DATE);
+    expect(last.day_of_week).toBe('viernes');
+    expect(last.scheduled_topic).toBe('LLM Hardware');
+    expect(last.grammar_structures[0]).toEqual({
+      example: grammar[0].example,
+      full_line: `1. "${grammar[0].example}"`,
+    });
+    expect(last.text_files).toEqual({ es: `${BASE}-es.md`, de: `${BASE}-de.md` });
+    expect(last.research_file).toBe(`${BASE}-research.md`);
+    expect(last.audio_files).toEqual(result.files.filter((file) => /-part\d+\.ogg$/.test(file)));
+    expect(last.output_dir).toBe(path.resolve(feedDir));
+  });
+
+  it('las partes de audio concatenadas reproducen el texto alemán sin la sección de gramática', async () => {
+    const { input } = makeInput();
+    await runGeneration(input);
+    const texts = vi.mocked(synthesizePart).mock.calls.map((call) => call[0].text);
+    expect(texts.join(' ')).toBe(markdownToSpeechText(germanMd));
+    expect(texts.join(' ')).not.toContain('Struktur');
+    expect(texts.every((text) => text.length > 0)).toBe(true);
+  });
+
+  it('el research log incluye consultas y fuentes', async () => {
+    const { input } = makeInput();
+    await runGeneration(input);
+    const log = fs.readFileSync(path.join(feedDir, `${BASE}-research.md`), 'utf-8');
+    expect(log).toContain('1. "LLM hardware"');
+    expect(log).toContain('https://www.example.com/a');
+  });
+
+  it('si el slug ya existe usa -2 y no toca la sesión anterior', async () => {
+    fs.writeFileSync(path.join(feedDir, `${BASE}-de.md`), '# Otra sesión\n');
+    const { input } = makeInput();
+    const result = await runGeneration(input);
+
+    expect(result.sessionTopic).toBe('llm-hardware-2');
+    expect(result.files).toContain(`${SESSION_DATE}-llm-hardware-2-es.md`);
+    expect(fs.existsSync(path.join(feedDir, `${SESSION_DATE}-llm-hardware-2-de.md`))).toBe(true);
+    expect(fs.readFileSync(path.join(feedDir, `${BASE}-de.md`), 'utf-8')).toBe('# Otra sesión\n');
+    const last = JSON.parse(fs.readFileSync(path.join(feedDir, '.last-session.json'), 'utf-8'));
+    expect(last.text_files.es).toBe(`${SESSION_DATE}-llm-hardware-2-es.md`);
+  });
+
+  it('un audio huérfano de una ejecución anterior también fuerza el sufijo -2', async () => {
+    fs.writeFileSync(path.join(feedDir, `${BASE}-part3.ogg`), 'viejo');
+    const { input } = makeInput();
+    const result = await runGeneration(input);
+    expect(result.sessionTopic).toBe('llm-hardware-2');
+    expect(fs.readFileSync(path.join(feedDir, `${BASE}-part3.ogg`), 'utf-8')).toBe('viejo');
+  });
+
+  it('un fallo en el audio no deja sesión parcial ni temporales', async () => {
+    let call = 0;
+    vi.mocked(synthesizePart).mockImplementation(async (options) => {
+      call += 1;
+      if (call === 2) throw new Error('edge-tts no responde');
+      fakeSynthesis(options);
+    });
+    const { input, steps, logs } = makeInput();
+
+    await expect(runGeneration(input)).rejects.toThrow('Generación fallida (audio): edge-tts no responde');
+    expect(feedNames()).toEqual([]);
+    expect(steps.at(-1)).toBe('audio');
+    expect(logs.some((line) => line.startsWith('Generación fallida (audio)'))).toBe(true);
+  });
+
+  it('un fallo previo al audio conserva el .last-session.json existente', async () => {
+    fs.writeFileSync(path.join(feedDir, '.last-session.json'), '{"old":true}');
+    vi.mocked(synthesizePart).mockRejectedValue(new Error('sin red'));
+    const { input } = makeInput();
+
+    await expect(runGeneration(input)).rejects.toThrow(/Generación fallida \(audio\)/);
+    expect(feedNames()).toEqual(['.last-session.json']);
+    expect(fs.readFileSync(path.join(feedDir, '.last-session.json'), 'utf-8')).toBe('{"old":true}');
+  });
+
+  it('si falla un renombrado al confirmar, deshace lo ya movido y restaura .last-session.json', async () => {
+    fs.writeFileSync(path.join(feedDir, '.last-session.json'), '{"old":true}');
+    const realRename = fs.renameSync;
+    const spy = vi.spyOn(fs, 'renameSync').mockImplementation((from, to) => {
+      if (String(to).endsWith('-research.md')) throw new Error('disco lleno');
+      realRename(from, to);
+    });
+    try {
+      const { input } = makeInput();
+      await expect(runGeneration(input)).rejects.toThrow('disco lleno');
+      expect(feedNames()).toEqual(['.last-session.json']);
+      expect(fs.readFileSync(path.join(feedDir, '.last-session.json'), 'utf-8')).toBe('{"old":true}');
+    } finally {
+      spy.mockRestore();
+    }
+  });
+
+  it('un fallo en la traducción informa del paso y no deja temporales', async () => {
+    vi.mocked(translateToGerman).mockRejectedValue(new Error('no devolvió un texto válido'));
+    const { input } = makeInput();
+    await expect(runGeneration(input)).rejects.toThrow('Generación fallida (traducción): no devolvió un texto válido');
+    expect(feedNames()).toEqual([]);
+  });
+
+  it('una cancelación antes de empezar no hace nada en el feed', async () => {
+    const controller = new AbortController();
+    controller.abort();
+    const { input } = makeInput({ signal: controller.signal });
+    await expect(runGeneration(input)).rejects.toThrow('Generación cancelada');
+    expect(researchTopic).not.toHaveBeenCalled();
+    expect(feedNames()).toEqual([]);
+  });
+
+  it('una cancelación durante la investigación no llega a redactar', async () => {
+    const controller = new AbortController();
+    vi.mocked(researchTopic).mockImplementation(async () => {
+      controller.abort();
+      return research;
+    });
+    const { input } = makeInput({ signal: controller.signal });
+    await expect(runGeneration(input)).rejects.toThrow('Generación cancelada');
+    expect(writeSpanish).not.toHaveBeenCalled();
+    expect(feedNames()).toEqual([]);
+  });
+
+  it('rechaza un slug que no cumple el charset antes de tocar el feed', async () => {
+    const { input } = makeInput({ topic: { ...topic, slug: '../escape' } });
+    await expect(runGeneration(input)).rejects.toThrow(/Slug no válido/);
+    expect(researchTopic).not.toHaveBeenCalled();
+  });
+
+  it('rechaza una fecha de sesión mal formada', async () => {
+    const { input } = makeInput({ sessionDate: '27/11/2026' });
+    await expect(runGeneration(input)).rejects.toThrow(/Fecha de sesión no válida/);
+  });
+});

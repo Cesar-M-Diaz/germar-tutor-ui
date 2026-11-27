@@ -35,6 +35,7 @@ const EVALUATE_URL = 'http://localhost/api/comprehension/evaluate-answer';
 beforeEach(() => {
   process.env.FEED_OUTPUT_DIR = FIXTURE_DIR;
   mockedGenerateText.mockReset();
+  mockedGetModel.mockClear();
 });
 
 afterEach(() => {
@@ -383,6 +384,52 @@ describe('POST /api/comprehension/generate-questions', () => {
     const res = await generateAll({ request: new Request(GENERATE_URL, { method: 'GET' }) } as any);
     expect(res.status).toBe(405);
     expect(res.headers.get('Allow')).toBe('POST');
+  });
+});
+
+const UUID_RE = /^[0-9a-f]{8}-[0-9a-f]{4}-4[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/i;
+
+describe('comprehension model session id', () => {
+  const generateBody = {
+    date: '2026-06-12',
+    topic: 'llm-hardware',
+    part: 'part1',
+    mode: 'open',
+    providerId: 'test',
+    modelId: 'm',
+  };
+  const evaluateBody = {
+    question: '¿Qué pasó?',
+    userAnswer: 'Algo correcto',
+    date: '2026-06-12',
+    topic: 'llm-hardware',
+    part: 'part1',
+    providerId: 'test',
+    modelId: 'm',
+  };
+
+  it('generate-questions gives every request its own uuid session', async () => {
+    mockedGenerateText.mockResolvedValue({ text: '{"questions": ["Frage?"]}' });
+
+    await generatePost(req(GENERATE_URL, generateBody));
+    await generatePost(req(GENERATE_URL, generateBody));
+
+    const sessionIds = mockedGetModel.mock.calls.map((call) => call[2].sessionId);
+    expect(mockedGetModel).toHaveBeenCalledWith('test', 'm', { sessionId: expect.stringMatching(UUID_RE) });
+    expect(sessionIds).toHaveLength(2);
+    expect(sessionIds[0]).not.toBe(sessionIds[1]);
+  });
+
+  it('evaluate-answer gives every request its own uuid session', async () => {
+    mockedGenerateText.mockResolvedValue({ text: '{"correct": true, "feedback": "Bien."}' });
+
+    await evaluatePost(req(EVALUATE_URL, evaluateBody));
+    await evaluatePost(req(EVALUATE_URL, evaluateBody));
+
+    const sessionIds = mockedGetModel.mock.calls.map((call) => call[2].sessionId);
+    expect(mockedGetModel).toHaveBeenCalledWith('test', 'm', { sessionId: expect.stringMatching(UUID_RE) });
+    expect(sessionIds).toHaveLength(2);
+    expect(sessionIds[0]).not.toBe(sessionIds[1]);
   });
 });
 

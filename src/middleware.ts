@@ -1,19 +1,26 @@
 /**
- * Acceso por contraseña (HTTP Basic) para toda la app: páginas, API y audio.
+ * Control de acceso de toda la app (páginas, API y audio). El modo lo decide
+ * getAuthMode (src/lib/auth/config.ts):
  *
- * - Con APP_PASSWORD definida y no vacía, cada petición debe llevar
- *   `Authorization: Basic` con esa contraseña. El usuario se ignora salvo que
- *   APP_USER esté definida.
- * - Sin APP_PASSWORD no se exige nada (desarrollo local). Si en ese estado
- *   llega tráfico que parece exterior (host no local o cabeceras de proxy),
- *   se avisa una vez por proceso.
+ * - 'google': sin sesión válida (cookie germar_session), las páginas redirigen a
+ *   /login y la API responde 401 JSON. Con sesión expone context.locals.user y
+ *   renueva la cookie cuando la sesión se extiende.
+ * - 'basic': APP_PASSWORD con HTTP Basic (checkAuth, sin cambios).
+ * - 'none': sin acceso configurado. Si llega tráfico exterior, se avisa una vez.
+ *
+ * Todas las respuestas que pasan por aquí llevan cabeceras de seguridad básicas.
  *
  * Se usa un tipo importado de 'astro' (borrado en compilación) en lugar de
  * `defineMiddleware` de 'astro:middleware': ese módulo virtual solo existe
  * dentro de Astro y vitest no puede importar este archivo si lo usa.
  */
-import type { MiddlewareHandler } from 'astro';
+import type { APIContext, MiddlewareHandler } from 'astro';
 import { createHash, timingSafeEqual } from 'node:crypto';
+import { jsonError } from './lib/api';
+import { authCookieAttributes, getAppUrl, getAuthMode } from './lib/auth/config';
+import { SESSION_COOKIE, sessionCookieOptions, validateSession } from './lib/auth/sessions';
+import { getDb } from './lib/database';
+import { ensureSchedulerStarted } from './lib/generator/scheduler';
 
 /** Variables de entorno que controlan el acceso (ver .env.example). */
 export interface AuthEnv {
@@ -21,9 +28,33 @@ export interface AuthEnv {
   APP_USER?: string;
 }
 
+type MiddlewareNext = Parameters<MiddlewareHandler>[1];
+
 const REALM = 'germar-tutor';
 const LOCAL_HOSTS = new Set(['localhost', '127.0.0.1', '[::1]']);
 const BASIC_RE = /^Basic\s+([A-Za-z0-9+/]+={0,2})\s*$/i;
+
+/** Accesibles sin sesión en modo 'google'. /auth/logout funciona con o sin sesión. */
+const PUBLIC_PATHS = new Set([
+  '/login',
+  '/auth/google',
+  '/auth/google/callback',
+  '/auth/logout',
+  '/api/health',
+  '/favicon.ico',
+  '/favicon.svg',
+  // Script del tema: lo carga también /login (sin sesión).
+  '/theme-init.js',
+]);
+const PUBLIC_PREFIXES = ['/_astro/'];
+/** Solo en desarrollo: peticiones internas de Vite. */
+const DEV_ONLY_PREFIXES = ['/@vite/', '/@fs/', '/node_modules/', '/src/'];
+
+const SECURITY_HEADERS: Record<string, string> = {
+  'X-Content-Type-Options': 'nosniff',
+  'Referrer-Policy': 'strict-origin-when-cross-origin',
+  'X-Frame-Options': 'DENY',
+};
 
 let warnedExposed = false;
 
@@ -84,9 +115,102 @@ function warnIfExposedWithoutPassword(request: Request, env: AuthEnv): void {
   );
 }
 
-export const onRequest: MiddlewareHandler = async (context, next) => {
+/** Quita la barra final (salvo en "/") para comparar rutas exactas. */
+function normalizePath(pathname: string): string {
+  return pathname.length > 1 ? pathname.replace(/\/+$/, '') : pathname;
+}
+
+function isPublicPath(pathname: string): boolean {
+  if (PUBLIC_PATHS.has(normalizePath(pathname))) return true;
+  if (PUBLIC_PREFIXES.some((prefix) => pathname.startsWith(prefix))) return true;
+  return process.env.NODE_ENV !== 'production' && DEV_ONLY_PREFIXES.some((prefix) => pathname.startsWith(prefix));
+}
+
+function isApiPath(pathname: string): boolean {
+  return pathname === '/api' || pathname.startsWith('/api/');
+}
+
+function redirectTo(location: string): Response {
+  return new Response(null, { status: 302, headers: { Location: location } });
+}
+
+/** Modo 'google': las rutas públicas pasan; el resto necesita una sesión válida. */
+async function authorizeGoogle(context: APIContext, next: MiddlewareNext): Promise<Response> {
+  const url = new URL(context.request.url);
+  if (isPublicPath(url.pathname)) return next();
+
+  const token = context.cookies.get(SESSION_COOKIE)?.value;
+  if (token) {
+    const session = validateSession(getDb(), token, Date.now());
+    if (session) {
+      context.locals.user = session.user;
+      if (session.renewed) {
+        context.cookies.set(SESSION_COOKIE, token, sessionCookieOptions(getAppUrl()));
+      }
+      return next();
+    }
+    // Caducada o desconocida: se borra para no reenviarla en cada petición.
+    context.cookies.delete(SESSION_COOKIE, authCookieAttributes(getAppUrl()));
+  }
+
+  if (isApiPath(url.pathname)) return jsonError(401, 'Unauthorized');
+  return redirectTo(`/login?next=${encodeURIComponent(url.pathname + url.search)}`);
+}
+
+function applySecurityHeaders(headers: Headers): void {
+  for (const [name, value] of Object.entries(SECURITY_HEADERS)) headers.set(name, value);
+}
+
+/**
+ * Añade las cabeceras de seguridad sin reconstruir la respuesta, para que el cuerpo
+ * de los rangos de audio no se toque. Solo si las cabeceras son inmutables (p. ej.
+ * Response.redirect()) se copia la respuesta con el mismo cuerpo.
+ */
+function withSecurityHeaders(response: Response): Response {
+  try {
+    applySecurityHeaders(response.headers);
+    return response;
+  } catch {
+    const headers = new Headers(response.headers);
+    applySecurityHeaders(headers);
+    return new Response(response.body, { status: response.status, statusText: response.statusText, headers });
+  }
+}
+
+/**
+ * Producción sin ningún acceso configurado (p. ej. un secret de Google olvidado en
+ * Fly): se responde 503 en vez de servir la app abierta. Falla cerrado; /api/health
+ * sigue respondiendo para que la plataforma no reinicie la máquina en bucle.
+ */
+export function isMisconfiguredProduction(env: NodeJS.ProcessEnv = process.env): boolean {
+  return env.NODE_ENV === 'production' && getAuthMode(env) === 'none';
+}
+
+async function authorize(context: APIContext, next: MiddlewareNext): Promise<Response> {
+  const mode = getAuthMode(process.env);
+  if (mode === 'google') return authorizeGoogle(context, next);
+
+  if (isMisconfiguredProduction(process.env)) {
+    if (normalizePath(new URL(context.request.url).pathname) === '/api/health') return next();
+    console.error(
+      '[auth] Producción sin autenticación configurada (GOOGLE_CLIENT_ID/GOOGLE_CLIENT_SECRET o APP_PASSWORD): se bloquea todo el acceso.',
+    );
+    return new Response('Servicio no disponible: el acceso no está configurado.', {
+      status: 503,
+      headers: { 'Content-Type': 'text/plain; charset=utf-8' },
+    });
+  }
+
   warnIfExposedWithoutPassword(context.request, process.env);
   const denied = checkAuth(context.request, process.env);
   if (denied) return denied;
   return next();
+}
+
+export const onRequest: MiddlewareHandler = async (context, next) => {
+  // El adaptador Node no tiene hook de arranque: el scheduler diario se inicia con la
+  // primera petición (en Fly, el health check llega a los pocos segundos del deploy).
+  // Es idempotente y no hace nada en tests (VITEST) ni con DISABLE_SCHEDULER=1.
+  ensureSchedulerStarted();
+  return withSecurityHeaders(await authorize(context, next));
 };

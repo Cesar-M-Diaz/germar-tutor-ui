@@ -1,0 +1,36 @@
+name: Deploy
+
+on:
+  push:
+    branches: [main]
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+# One deploy at a time. Two releases must never race against the single machine
+# and its volume. A queued deploy waits; it does not cancel the one running.
+concurrency:
+  group: fly-deploy-germar-tutor
+  cancel-in-progress: false
+
+jobs:
+  # Runs the same checks as ci.yml first. A failure here skips the deploy.
+  ci:
+    uses: ./.github/workflows/ci.yml
+
+  deploy:
+    name: Deploy to Fly.io
+    needs: ci
+    # A custom `if` drops the implicit success() check, so it is spelled out here.
+    # The guard keeps manual runs from other branches from deploying their code.
+    if: success() && github.ref == 'refs/heads/main'
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@v4
+      - uses: superfly/flyctl-actions/setup-flyctl@master
+      - name: Deploy (remote build, see fly.toml)
+        run: flyctl deploy --remote-only
+        env:
+          FLY_API_TOKEN: ${{ secrets.FLY_API_TOKEN }}

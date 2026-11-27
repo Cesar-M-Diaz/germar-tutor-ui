@@ -1,0 +1,194 @@
+/**
+ * Pipeline de una sesión: investigación → redacción en español → traducción al alemán →
+ * archivos temporales → audio por partes → confirmación en el feed.
+ *
+ * Nada se publica hasta el final: todo se escribe con nombres `.tmp-<runId>-…` y se
+ * renombra al feed en `commitFiles`, con los `.md` al final (el lector agrupa las
+ * sesiones por ellos). Ante cualquier error se borran los temporales.
+ * No toca generation_runs: informa por onStep/log y devuelve dónde escribió.
+ */
+import fs from 'node:fs';
+import path from 'node:path';
+import type { GenerationStep, RunGenerationInput, RunGenerationResult } from '../../types/generation';
+import { getOutputDir } from '../config';
+import { getModel } from '../providers';
+import {
+  LAST_SESSION_FILE,
+  SESSION_DATE_RE,
+  SESSION_SLUG_RE,
+  buildLastSession,
+  commitFiles,
+  extractTitle,
+  listFeedFiles,
+  removeTempFiles,
+  resolveSessionSlug,
+  tempName,
+  writeLastSessionTemp,
+  writeTempText,
+} from './feedFiles';
+import { renderResearchLog, researchTopic } from './research';
+import { markdownToSpeechText, splitIntoParts } from './speech';
+import { synthesizePart } from './tts';
+import { countWords, translateToGerman, writeSpanish } from './writer';
+
+const PART_MIN_CHARS = 2000;
+const PART_MAX_CHARS = 2500;
+const RUN_ID_RE = /^[A-Za-z0-9-]{1,80}$/;
+
+const STEP_LABEL: Record<GenerationStep, string> = {
+  research: 'investigación',
+  write: 'redacción',
+  translate: 'traducción',
+  files: 'archivos',
+  audio: 'audio',
+  done: 'cierre',
+};
+
+function messageOf(err: unknown): string {
+  return err instanceof Error ? err.message : String(err);
+}
+
+function assertNotCancelled(signal: AbortSignal | undefined): void {
+  if (signal?.aborted) throw new Error('Generación cancelada');
+}
+
+function validateInput(input: RunGenerationInput): void {
+  if (!RUN_ID_RE.test(input.runId)) throw new Error('Identificador de ejecución no válido');
+  const time = Date.parse(`${input.sessionDate}T00:00:00Z`);
+  if (!SESSION_DATE_RE.test(input.sessionDate) || Number.isNaN(time)) {
+    throw new Error(`Fecha de sesión no válida: ${input.sessionDate}`);
+  }
+  if (!SESSION_SLUG_RE.test(input.topic.slug)) {
+    throw new Error(`Slug no válido: "${input.topic.slug}" (solo a-z, 0-9 y guiones)`);
+  }
+}
+
+function withTrailingNewline(text: string): string {
+  return text.endsWith('\n') ? text : `${text}\n`;
+}
+
+function removeTempsQuietly(outputDir: string, runId: string): void {
+  try {
+    removeTempFiles(outputDir, runId);
+  } catch {
+    // Mejor esfuerzo: el error de la generación es el que se informa.
+  }
+}
+
+/**
+ * Genera una sesión completa y la deja en el feed (`<date>-<slug>-{es,de,research}.md`,
+ * `-partN.ogg` + `-partN.cues.json`, y `.last-session.json`).
+ */
+export async function runGeneration(input: RunGenerationInput): Promise<RunGenerationResult> {
+  validateInput(input);
+  const { runId, topic, settings, sessionDate, onStep, log, signal } = input;
+  const outputDir = getOutputDir();
+  fs.mkdirSync(outputDir, { recursive: true });
+
+  let step: GenerationStep = 'research';
+  const enter = (next: GenerationStep): void => {
+    step = next;
+    onStep(next);
+    assertNotCancelled(signal);
+  };
+
+  try {
+    assertNotCancelled(signal);
+    const model = getModel(settings.providerId, settings.modelId, { sessionId: runId });
+
+    enter('research');
+    const research = await researchTopic({ model, topic, sessionDate, log, signal });
+
+    enter('write');
+    const spanishMd = await writeSpanish({ model, topic, research, log, signal });
+
+    enter('translate');
+    const german = await translateToGerman({ model, spanishMd, level: settings.level, log, signal });
+
+    enter('files');
+    const sessionTopic = resolveSessionSlug(listFeedFiles(outputDir), sessionDate, topic.slug);
+    const base = `${sessionDate}-${sessionTopic}`;
+    const esFile = `${base}-es.md`;
+    const deFile = `${base}-de.md`;
+    const researchFile = `${base}-research.md`;
+    const lastSessionFile = LAST_SESSION_FILE;
+
+    const parts = splitIntoParts(markdownToSpeechText(german.markdown), {
+      min: PART_MIN_CHARS,
+      max: PART_MAX_CHARS,
+    });
+    if (parts.length === 0) throw new Error('el texto alemán no tiene contenido que leer');
+    const audioFiles = parts.map((_, i) => `${base}-part${i + 1}.ogg`);
+    const cuesFiles = parts.map((_, i) => `${base}-part${i + 1}.cues.json`);
+
+    writeTempText(outputDir, tempName(runId, esFile), withTrailingNewline(spanishMd));
+    writeTempText(outputDir, tempName(runId, deFile), withTrailingNewline(german.markdown));
+    writeTempText(
+      outputDir,
+      tempName(runId, researchFile),
+      renderResearchLog({
+        sessionDate,
+        topicName: topic.name,
+        research,
+        generatedAt: new Date().toISOString(),
+      }),
+    );
+
+    enter('audio');
+    for (let i = 0; i < parts.length; i += 1) {
+      assertNotCancelled(signal);
+      log(`Audio: parte ${i + 1}/${parts.length}`);
+      await synthesizePart({
+        text: parts[i],
+        audioPath: path.join(outputDir, tempName(runId, audioFiles[i])),
+        cuesPath: path.join(outputDir, tempName(runId, cuesFiles[i])),
+        signal,
+      });
+    }
+
+    // Confirmación: todo está generado; ahora se mueve al feed.
+    assertNotCancelled(signal);
+    const lastSession = buildLastSession({
+      sessionDate,
+      topicName: topic.name,
+      titleEs: extractTitle(spanishMd, topic.name),
+      titleDe: extractTitle(german.markdown, topic.name),
+      grammar: german.grammar,
+      wordCount: countWords(german.markdown),
+      level: settings.level,
+      textEs: esFile,
+      textDe: deFile,
+      researchFile,
+      audioFiles,
+      outputDir,
+    });
+    writeLastSessionTemp(outputDir, tempName(runId, lastSessionFile), lastSession);
+
+    const entries = [
+      ...audioFiles.flatMap((file, i) => [
+        { tmp: tempName(runId, file), final: file },
+        { tmp: tempName(runId, cuesFiles[i]), final: cuesFiles[i] },
+      ]),
+      { tmp: tempName(runId, lastSessionFile), final: lastSessionFile, overwrite: true },
+      { tmp: tempName(runId, researchFile), final: researchFile },
+      { tmp: tempName(runId, esFile), final: esFile },
+      { tmp: tempName(runId, deFile), final: deFile },
+    ];
+    commitFiles(outputDir, entries);
+
+    onStep('done');
+    log(`Sesión guardada: ${base} (${parts.length} partes de audio)`);
+    return {
+      sessionDate,
+      sessionTopic,
+      files: entries.map((entry) => entry.final),
+    };
+  } catch (err) {
+    removeTempsQuietly(outputDir, runId);
+    const message = signal?.aborted
+      ? 'Generación cancelada'
+      : `Generación fallida (${STEP_LABEL[step]}): ${messageOf(err)}`;
+    log(message);
+    throw new Error(message, { cause: err });
+  }
+}

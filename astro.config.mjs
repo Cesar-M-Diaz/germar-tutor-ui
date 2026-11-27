@@ -10,6 +10,26 @@ export default defineConfig({
     mode: 'standalone',
   }),
   integrations: [react()],
+  // Content Security Policy (solo en build/preview; Astro la desactiva en `astro dev`).
+  // Astro añade hashes para sus scripts y estilos, así que un script inyectado (p. ej. en
+  // HTML generado por la IA) no se ejecuta, y connect-src/img-src impiden exfiltrar
+  // datos a otros dominios. Los atributos style renderizados en el servidor quedan
+  // bloqueados: no los uses en SSR (React los aplica vía CSSOM tras hidratar, eso sí vale).
+  security: {
+    csp: {
+      directives: [
+        "default-src 'self'",
+        // Foto de perfil de Google en la cabecera.
+        "img-src 'self' data: https://*.googleusercontent.com",
+        "media-src 'self'",
+        "connect-src 'self'",
+        "font-src 'self'",
+        "object-src 'none'",
+        "base-uri 'self'",
+        "form-action 'self'",
+      ],
+    },
+  },
   // Desactiva la barra/overlay de Astro en el navegador. Sólo afecta a
   // `astro dev` (no al build de producción) y mantiene HMR intacto.
   devToolbar: { enabled: false },

@@ -225,12 +225,14 @@ export function PracticeDeck({ initialWords }: Props) {
         </span>
       </div>
 
-      <div className="mb-3 h-1.5 w-full overflow-hidden rounded-full bg-zinc-800 light:bg-zinc-200">
-        <div
-          className="h-full rounded-full bg-indigo-500 transition-all"
-          style={{ width: `${Math.round((cursor / sessionQueue.length) * 100)}%` }}
-        />
-      </div>
+      {/* <progress> nativo en vez de un div con style={{width}}: la CSP de producción
+          bloquea los atributos style renderizados en el servidor. */}
+      <progress
+        aria-label="Progreso del repaso"
+        value={cursor}
+        max={Math.max(1, sessionQueue.length)}
+        className="mb-3 block h-1.5 w-full appearance-none overflow-hidden rounded-full bg-zinc-800 light:bg-zinc-200 [&::-moz-progress-bar]:bg-indigo-500 [&::-webkit-progress-bar]:bg-zinc-800 light:[&::-webkit-progress-bar]:bg-zinc-200 [&::-webkit-progress-value]:rounded-full [&::-webkit-progress-value]:bg-indigo-500 [&::-webkit-progress-value]:transition-all"
+      />
 
       <div className="rounded-xl border border-zinc-800 bg-zinc-900 p-8 light:border-zinc-200 light:bg-white">
         <div className="mb-2 flex items-center gap-2">

@@ -1,0 +1,68 @@
+# syntax=docker/dockerfile:1
+
+# ---------------------------------------------------------------------------
+# build: install everything, compile the Astro SSR bundle, drop devDependencies
+# ---------------------------------------------------------------------------
+FROM node:22-bookworm-slim AS build
+
+# python3/make/g++ are a fallback only: better-sqlite3 normally downloads a
+# prebuilt binary, but if none matches this platform it compiles with node-gyp.
+RUN apt-get update \
+ && apt-get install -y --no-install-recommends python3 make g++ \
+ && rm -rf /var/lib/apt/lists/*
+
+ENV ASTRO_TELEMETRY_DISABLED=1
+
+WORKDIR /app
+COPY package.json package-lock.json ./
+RUN npm ci --no-audit --no-fund
+
+COPY . .
+RUN npm run build \
+ && npm prune --omit=dev --no-audit --no-fund
+
+# ---------------------------------------------------------------------------
+# runtime
+# ---------------------------------------------------------------------------
+FROM node:22-bookworm-slim AS runtime
+
+# Python is only needed by scripts/tts_edge.py (edge-tts). It lives in a venv so
+# pip never touches the system interpreter. --no-install-recommends keeps it small.
+RUN apt-get update \
+ && apt-get install -y --no-install-recommends python3 python3-venv \
+ && rm -rf /var/lib/apt/lists/* \
+ && python3 -m venv /opt/venv \
+ && /opt/venv/bin/pip install --no-cache-dir edge-tts==7.3.1
+
+ENV NODE_ENV=production \
+    HOST=0.0.0.0 \
+    PORT=8080 \
+    TTS_PYTHON=/opt/venv/bin/python
+
+# The data volume is mounted here on Fly. Owning the mount point lets a local
+# named volume start out writable; the entrypoint fixes ownership either way.
+RUN mkdir -p /data && chown node:node /data
+
+WORKDIR /app
+COPY --from=build /app/package.json ./
+COPY --from=build /app/node_modules ./node_modules
+COPY --from=build /app/dist ./dist
+COPY --from=build /app/providers.config.json ./
+COPY --from=build /app/scripts ./scripts
+
+# Entrypoint. Fly mounts the volume at /data owned by root, so this runs as root
+# only to create the folders and fix ownership, then permanently drops to the
+# unprivileged "node" user. setpriv (util-linux) is always present in bookworm and
+# needs no PAM or TTY; su and gosu would need PAM or an extra package.
+COPY --chmod=0755 <<'EOF' /usr/local/bin/docker-entrypoint.sh
+#!/bin/sh
+set -eu
+mkdir -p /data/feed /data/db
+chown -R node:node /data
+export HOME=/home/node
+exec setpriv --reuid=node --regid=node --init-groups "$@"
+EOF
+
+EXPOSE 8080
+ENTRYPOINT ["/usr/local/bin/docker-entrypoint.sh"]
+CMD ["node", "dist/server/entry.mjs"]

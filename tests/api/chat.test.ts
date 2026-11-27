@@ -228,6 +228,49 @@ describe('POST /api/chat contract', () => {
   });
 });
 
+const UUID_RE = /^[0-9a-f]{8}-[0-9a-f]{4}-4[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/i;
+
+describe('POST /api/chat session id', () => {
+  beforeEach(() => {
+    process.env.FEED_OUTPUT_DIR = FIXTURE_DIR;
+    mockedStreamText.mockReset();
+    mockedStreamText.mockReturnValue({
+      toUIMessageStreamResponse: vi.fn(() => new Response('ok')),
+    });
+    mockedGetModel.mockClear();
+    vi.mocked(getProviderConfig).mockReturnValue(DEFAULT_PROVIDER_CONFIG);
+  });
+
+  afterEach(() => {
+    delete process.env.FEED_OUTPUT_DIR;
+  });
+
+  it('passes the chat id from the body to the model as the session id', async () => {
+    const res = await POST(req({ ...baseBody(), id: 'chat-AbC_123' }));
+
+    expect(res.status).toBe(200);
+    expect(mockedGetModel).toHaveBeenCalledWith('test', 'test-model', { sessionId: 'chat-AbC_123' });
+  });
+
+  it('generates a fresh uuid per request when the body has no chat id', async () => {
+    await POST(req(baseBody()));
+    await POST(req(baseBody()));
+
+    const sessionIds = mockedGetModel.mock.calls.map((call) => call[2].sessionId);
+    expect(sessionIds).toHaveLength(2);
+    expect(sessionIds[0]).toMatch(UUID_RE);
+    expect(sessionIds[1]).toMatch(UUID_RE);
+    expect(sessionIds[0]).not.toBe(sessionIds[1]);
+  });
+
+  it('replaces a chat id that is not header-safe with a generated uuid', async () => {
+    const res = await POST(req({ ...baseBody(), id: 'bad id\r\nX-Injected: 1' }));
+
+    expect(res.status).toBe(200);
+    expect(mockedGetModel.mock.calls[0][2].sessionId).toMatch(UUID_RE);
+  });
+});
+
 describe('buildSystemPrompt', () => {
   it('includes German and Spanish text in the prompt', () => {
     const prompt = buildSystemPrompt({

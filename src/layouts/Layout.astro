@@ -9,6 +9,18 @@ interface Props {
 }
 
 const { title = 'German Learning Feed', hideHeader = false, fullBleed = false } = Astro.props;
+// Usuario de la sesión (App.Locals en src/env.d.ts, fijado por el middleware de auth).
+const user = Astro.locals.user ?? null;
+const { pathname } = Astro.url;
+
+/** Navegación principal. El Admin va aparte, discreto: es una herramienta de mantenimiento. */
+const NAV = [
+  { href: '/generation', label: 'Generación' },
+  { href: '/settings', label: 'Configuración' },
+];
+const isActive = (href: string) => pathname === href || pathname.startsWith(`${href}/`);
+const displayName = user ? user.name?.trim() || user.email : '';
+const initial = displayName.charAt(0).toUpperCase();
 ---
 
 <!doctype html>
@@ -16,35 +28,82 @@ const { title = 'German Learning Feed', hideHeader = false, fullBleed = false } 
   <head>
     <meta charset="UTF-8" />
     <meta name="viewport" content="width=device-width, initial-scale=1.0" />
-    <!-- Blocking, before first paint: applies the saved theme so light-mode users don't get a dark flash on each navigation. -->
-    <script is:inline>
-      (function () {
-        var theme = 'dark';
-        try {
-          if (localStorage.getItem('theme') === 'light') theme = 'light';
-        } catch (e) {
-          /* storage unavailable (private mode): keep the dark default */
-        }
-        document.documentElement.classList.remove('dark', 'light');
-        document.documentElement.classList.add(theme);
-      })();
-    </script>
+    <!-- Bloqueante a propósito (sin defer/async): fija el tema antes del primer pintado. Archivo externo por la CSP. -->
+    <script is:inline src="/theme-init.js"></script>
     <title>{title}</title>
   </head>
   <body class="min-h-screen">
     {!hideHeader && (
-      <header class="sticky top-0 z-10 border-b border-zinc-800 bg-zinc-950/90 px-4 py-4 backdrop-blur sm:px-6 light:border-zinc-200 light:bg-white/90">
-        <div class="mx-auto flex max-w-6xl items-center justify-between gap-2">
-          <a href="/" class="text-lg font-bold sm:text-xl">German Learning Feed</a>
-          <div class="flex items-center gap-3">
-            <!-- Janitor tool: muted on purpose, it is not part of the study flow. -->
-            <a
-              href="/admin"
-              class="text-xs text-zinc-500 transition hover:text-zinc-300 light:text-zinc-400 light:hover:text-zinc-600"
-            >
-              Admin
-            </a>
-            <ThemeToggle client:load />
+      <header class="sticky top-0 z-10 border-b border-zinc-800 bg-zinc-950/90 px-4 py-3 backdrop-blur sm:px-6 sm:py-4 light:border-zinc-200 light:bg-white/90">
+        <!--
+          Móvil (360px): fila 1 = marca + Admin + tema; fila 2 = navegación + cuenta.
+          Escritorio: una sola línea. sm:contents aplana los grupos y sm:order-* fija el orden:
+          marca, navegación, [Admin, cuenta, tema].
+        -->
+        <div class="mx-auto flex max-w-6xl flex-col gap-2 sm:flex-row sm:items-center sm:gap-6">
+          <div class="flex items-center justify-between gap-3 sm:contents">
+            <a href="/" class="text-base font-bold sm:order-1 sm:text-xl">German Learning Feed</a>
+            <div class="flex items-center gap-3 sm:contents">
+              <!-- Janitor tool: muted on purpose, it is not part of the study flow. -->
+              <a
+                href="/admin"
+                class="text-xs text-zinc-500 transition hover:text-zinc-300 sm:order-3 sm:ml-auto light:text-zinc-400 light:hover:text-zinc-600"
+              >
+                Admin
+              </a>
+              <div class="sm:order-5">
+                <ThemeToggle client:load />
+              </div>
+            </div>
+          </div>
+          <div class="flex items-center justify-between gap-3 sm:contents">
+            <nav aria-label="Principal" class="flex items-center gap-4 text-sm sm:order-2">
+              {NAV.map(({ href, label }) => (
+                <a
+                  href={href}
+                  aria-current={isActive(href) ? 'page' : undefined}
+                  class={
+                    isActive(href)
+                      ? 'font-semibold text-zinc-100 underline decoration-indigo-500 decoration-2 underline-offset-8 light:text-zinc-900'
+                      : 'text-zinc-400 transition hover:text-zinc-100 light:text-zinc-500 light:hover:text-zinc-900'
+                  }
+                >
+                  {label}
+                </a>
+              ))}
+            </nav>
+            {user && (
+              <div class="flex items-center gap-2 sm:order-4">
+                {user.picture ? (
+                  <img
+                    src={user.picture}
+                    alt={displayName}
+                    title={user.email}
+                    width="24"
+                    height="24"
+                    referrerpolicy="no-referrer"
+                    class="h-6 w-6 rounded-full"
+                  />
+                ) : (
+                  <span
+                    role="img"
+                    aria-label={displayName}
+                    title={user.email}
+                    class="flex h-6 w-6 items-center justify-center rounded-full bg-zinc-700 text-xs font-semibold text-zinc-100 light:bg-zinc-200 light:text-zinc-700"
+                  >
+                    {initial}
+                  </span>
+                )}
+                <form method="post" action="/auth/logout">
+                  <button
+                    type="submit"
+                    class="rounded-md border border-zinc-700 px-2 py-1 text-xs text-zinc-300 transition hover:bg-zinc-800 light:border-zinc-300 light:text-zinc-700 light:hover:bg-zinc-100"
+                  >
+                    Salir
+                  </button>
+                </form>
+              </div>
+            )}
           </div>
         </div>
       </header>

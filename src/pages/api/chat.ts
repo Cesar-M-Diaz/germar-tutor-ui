@@ -1,4 +1,5 @@
 import type { APIRoute } from 'astro';
+import { randomUUID } from 'node:crypto';
 import { streamText, convertToModelMessages } from 'ai';
 import { loadSession } from '../../lib/sessions';
 import { getOutputDir } from '../../lib/config';
@@ -9,6 +10,9 @@ import { isNonEmptyString, isRecord, jsonError, methodNotAllowed } from '../../l
 /** Máximo de mensajes del historial por petición. */
 const MAX_MESSAGES = 200;
 
+/** ID de chat que envía useChat como `id`: formato de generateId() y apto para cabeceras HTTP. */
+const CHAT_ID_PATTERN = /^[A-Za-z0-9_-]{1,128}$/;
+
 export const POST: APIRoute = async ({ request }) => {
   let body: unknown;
   try {
@@ -18,7 +22,7 @@ export const POST: APIRoute = async ({ request }) => {
   }
   if (!isRecord(body)) return jsonError(400, 'Request body must be a JSON object');
 
-  const { messages, providerId, modelId, sessionDate, sessionTopic, reasoningEffort } = body;
+  const { id, messages, providerId, modelId, sessionDate, sessionTopic, reasoningEffort } = body;
 
   if (
     !messages ||
@@ -57,9 +61,12 @@ export const POST: APIRoute = async ({ request }) => {
     contentEs: session.contentEs,
   });
 
+  // El chat de useChat es una conversación: su ID viaja al proveedor como ID de sesión.
+  const sessionId = typeof id === 'string' && CHAT_ID_PATTERN.test(id) ? id : randomUUID();
+
   let model;
   try {
-    model = getModel(providerId, modelId);
+    model = getModel(providerId, modelId, { sessionId });
   } catch (err) {
     console.error('[chat] getModel error:', err);
     return jsonError(400, 'Model configuration error');

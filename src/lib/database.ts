@@ -96,8 +96,79 @@ function runMigrations(db: DatabaseType): void {
     `);
   }
 
-  db.pragma(`user_version = ${Math.max(version, 3)}`);
+  // v4: tablas de la app desplegada (login, credenciales, generación). Todas
+  // son nuevas (CREATE IF NOT EXISTS en APP_TABLES_SQL), sin ALTER.
+  db.pragma(`user_version = ${Math.max(version, 4)}`);
 }
+
+/**
+ * v4 — tablas de la app en línea. Contrato compartido por varios módulos:
+ * - auth_sessions: sesiones de login con Google. `id` es el sha256 (hex) del
+ *   token; el token en claro solo vive en la cookie.
+ * - provider_credentials: API keys de proveedores de IA cifradas (AES-256-GCM,
+ *   ver src/lib/secrets.ts). `provider_id` = id de providers.config.json.
+ * - app_settings: ajustes clave → JSON (p. ej. 'generation').
+ * - generation_topics: temas que la app genera y en qué días (`days` = JSON
+ *   con números de día 0=domingo … 6=sábado).
+ * - generation_runs: historial de generaciones. El índice único parcial evita
+ *   que el scheduler genere dos veces el mismo tema el mismo día.
+ */
+const APP_TABLES_SQL = `
+CREATE TABLE IF NOT EXISTS auth_sessions (
+  id TEXT PRIMARY KEY,
+  email TEXT NOT NULL,
+  name TEXT,
+  picture TEXT,
+  created_at INTEGER NOT NULL,
+  expires_at INTEGER NOT NULL
+);
+
+CREATE TABLE IF NOT EXISTS provider_credentials (
+  provider_id TEXT PRIMARY KEY,
+  api_key_enc TEXT NOT NULL,
+  key_hint TEXT,
+  created_at INTEGER NOT NULL,
+  updated_at INTEGER NOT NULL
+);
+
+CREATE TABLE IF NOT EXISTS app_settings (
+  key TEXT PRIMARY KEY,
+  value TEXT NOT NULL
+);
+
+CREATE TABLE IF NOT EXISTS generation_topics (
+  id TEXT PRIMARY KEY,
+  name TEXT NOT NULL,
+  slug TEXT NOT NULL UNIQUE,
+  instructions TEXT NOT NULL DEFAULT '',
+  days TEXT NOT NULL DEFAULT '[]',
+  enabled INTEGER NOT NULL DEFAULT 1,
+  created_at INTEGER NOT NULL,
+  updated_at INTEGER NOT NULL
+);
+
+CREATE TABLE IF NOT EXISTS generation_runs (
+  id TEXT PRIMARY KEY,
+  topic_id TEXT,
+  topic_name TEXT NOT NULL,
+  trigger TEXT NOT NULL CHECK (trigger IN ('schedule', 'manual')),
+  status TEXT NOT NULL CHECK (status IN ('running', 'success', 'error')),
+  step TEXT,
+  session_date TEXT,
+  session_topic TEXT,
+  error TEXT,
+  log TEXT NOT NULL DEFAULT '',
+  started_at INTEGER NOT NULL,
+  finished_at INTEGER
+);
+`;
+
+const APP_INDEX_SQL = `
+CREATE INDEX IF NOT EXISTS idx_auth_sessions_expires ON auth_sessions(expires_at);
+CREATE INDEX IF NOT EXISTS idx_generation_runs_started ON generation_runs(started_at DESC);
+CREATE UNIQUE INDEX IF NOT EXISTS idx_generation_runs_scheduled_once
+  ON generation_runs(topic_id, session_date) WHERE trigger = 'schedule';
+`;
 
 let _db: DatabaseType | null = null;
 
@@ -113,8 +184,10 @@ export function openDatabase(dbPath: string): DatabaseType {
     db.pragma('journal_mode = WAL');
   }
   db.exec(SCHEMA_SQL);
+  db.exec(APP_TABLES_SQL);
   runMigrations(db);
   db.exec(INDEX_SQL);
+  db.exec(APP_INDEX_SQL);
   return db;
 }
 

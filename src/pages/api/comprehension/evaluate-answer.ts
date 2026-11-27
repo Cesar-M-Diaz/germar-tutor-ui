@@ -1,4 +1,5 @@
 import type { APIRoute } from 'astro';
+import { randomUUID } from 'node:crypto';
 import { generateText } from 'ai';
 import { loadAudioCues } from '../../../lib/sessions';
 import { getOutputDir } from '../../../lib/config';
@@ -66,7 +67,8 @@ export const POST: APIRoute = async ({ request }) => {
 
   let model;
   try {
-    model = getModel(providerId, modelId);
+    // Cada evaluación es una petición independiente: sesión nueva por petición.
+    model = getModel(providerId, modelId, { sessionId: randomUUID() });
   } catch (err) {
     console.error('[comprehension/evaluate] getModel error:', err);
     return jsonError(400, 'Proveedor no disponible o no configurado.');

@@ -1,0 +1,64 @@
+# Fly.io config for the German tutor. Deploy with `fly deploy` (or the GitHub
+# workflow in .github/workflows/deploy.yml). Full setup: DEPLOY.md.
+#
+# Plan: Fly legacy Hobby. Everything here must stay inside its free allowance:
+# ONE machine, shared-cpu-1x, 256 MB RAM, one volume of at most 3 GB in total.
+# Anything bigger starts billing (see DEPLOY.md, section "Costes y límites").
+
+# Global name on Fly.io. If it is taken, pick another and update it here.
+app = "germar-tutor"
+primary_region = "fra"
+
+# Swap absorbs short RAM spikes (e.g. while generating content). It is not a
+# substitute for memory, and it lives on the VM, not on the volume.
+swap_size_mb = 512
+
+[build]
+  dockerfile = "Dockerfile"
+
+# Non-secret runtime config. Secrets go in `fly secrets set`, never here.
+[env]
+  NODE_ENV = "production"
+  HOST = "0.0.0.0"
+  PORT = "8080"
+  # Daily streaks and schedules use local time.
+  TZ = "Europe/Berlin"
+  NODE_OPTIONS = "--max-old-space-size=192"
+  FEED_OUTPUT_DIR = "/data/feed"
+  DATA_DIR = "/data/db"
+  TTS_PYTHON = "/opt/venv/bin/python"
+
+[deploy]
+  # "immediate" replaces the machine without waiting for health checks. canary and
+  # bluegreen are not allowed with volumes (they need two machines on the same
+  # volume). rolling is allowed too, and with one machine it also stops the old
+  # machine before starting the new one. Either way a deploy costs a few seconds
+  # of downtime.
+  strategy = "immediate"
+
+[[mounts]]
+  # Create it before the first deploy: fly volumes create germar_data --region fra --size 3
+  source = "germar_data"
+  destination = "/data"
+  # Legacy Hobby allowance: 3 GB across ALL volumes of the organization.
+  initial_size = "3gb"
+
+[http_service]
+  internal_port = 8080
+  force_https = true
+  # Single, always-on machine. The in-app scheduler generates content daily, so
+  # it must never be stopped for lack of traffic.
+  auto_stop_machines = "off"
+  auto_start_machines = true
+  min_machines_running = 1
+
+  [[http_service.checks]]
+    interval = "15s"
+    timeout = "5s"
+    grace_period = "20s"
+    method = "GET"
+    path = "/api/health"
+
+[[vm]]
+  size = "shared-cpu-1x"
+  memory = "256mb"

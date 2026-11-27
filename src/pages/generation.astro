@@ -1,0 +1,15 @@
+---
+import Layout from '../layouts/Layout.astro';
+import { GenerationManager } from '../components/GenerationManager';
+---
+
+<Layout title="Generación — German Learning Feed">
+  <div class="mx-auto mb-8 max-w-3xl">
+    <h1 class="text-2xl font-bold sm:text-3xl">Generación</h1>
+    <p class="mt-2 text-zinc-400 light:text-zinc-500">
+      La app investiga las noticias del tema, escribe el texto en español, lo traduce al alemán y genera el audio con alineación para el shadowing.
+    </p>
+  </div>
+
+  <GenerationManager client:load />
+</Layout>

@@ -3,8 +3,9 @@
     {
       "id": "opencode-go",
       "name": "OpenCode Go",
-      "baseURL": "https://opencode.ai/zen/go/v1",
-      "apiKeyEnv": "OPENCODE_GO_API_KEY"
+      "baseURL": "https://opencode.ai/inference/go/v1",
+      "apiKeyEnv": "OPENCODE_GO_API_KEY",
+      "sessionHeader": "x-opencode-session"
     },
     {
       "id": "kimi",

@@ -33,9 +33,9 @@ describe('openDatabase', () => {
     db.close();
   });
 
-  it('sets PRAGMA user_version to 3 after opening', () => {
+  it('sets PRAGMA user_version to 4 after opening', () => {
     const db = openDatabase(':memory:');
-    expect(db.pragma('user_version', { simple: true })).toBe(3);
+    expect(db.pragma('user_version', { simple: true })).toBe(4);
     db.close();
   });
 
@@ -86,7 +86,7 @@ describe('openDatabase', () => {
     expect(columnNames).toEqual(
       expect.arrayContaining(['ease_factor', 'interval_days', 'repetitions', 'due_at', 'last_reviewed', 'cloze_sentence']),
     );
-    expect(migrated.pragma('user_version', { simple: true })).toBe(3);
+    expect(migrated.pragma('user_version', { simple: true })).toBe(4);
 
     // The legacy row survives with default SRS values.
     const row = migrated.prepare('SELECT * FROM vocabulary WHERE id = ?').get('legacy-1') as {
@@ -111,5 +111,29 @@ describe('openDatabase', () => {
       db.close();
       fs.rmSync(tempDir, { recursive: true, force: true });
     }
+  });
+});
+
+describe('v4 app tables', () => {
+  it('creates auth, credentials, settings and generation tables', () => {
+    const db = openDatabase(':memory:');
+    const tables = (db.prepare("SELECT name FROM sqlite_master WHERE type = 'table'").all() as { name: string }[]).map((t) => t.name);
+    for (const t of ['auth_sessions', 'provider_credentials', 'app_settings', 'generation_topics', 'generation_runs']) {
+      expect(tables).toContain(t);
+    }
+    db.close();
+  });
+
+  it('allows only one scheduled run per topic and day, but any number of manual runs', () => {
+    const db = openDatabase(':memory:');
+    const insert = db.prepare(
+      `INSERT INTO generation_runs (id, topic_id, topic_name, trigger, status, session_date, started_at)
+       VALUES (?, 't1', 'IA', ?, 'running', '2026-11-27', 0)`,
+    );
+    insert.run('a', 'schedule');
+    expect(() => insert.run('b', 'schedule')).toThrow(/UNIQUE/);
+    insert.run('c', 'manual');
+    insert.run('d', 'manual');
+    db.close();
   });
 });
