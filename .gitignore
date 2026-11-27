@@ -11,3 +11,7 @@ playwright-report/
 # Tooling artifacts
 .codegraph
 .pi-subagents/
+
+# Per-session agent artifacts (not project config)
+.reasonix/
+.zcode/
