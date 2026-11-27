@@ -4,11 +4,16 @@ import { SessionList } from '../components/SessionList';
 import { scanSessions } from '../lib/sessions';
 import { getOutputDir } from '../lib/config';
 import { getDb } from '../lib/database';
-import { getDueWords, getAllWords } from '../lib/vocabulary';
 
 const sessions = scanSessions(getOutputDir());
-const dueCount = getDueWords(getDb(), Date.now()).length;
-const vocabCount = getAllWords(getDb()).length;
+// Counts only: no need to load every vocabulary row to measure them.
+const db = getDb();
+const dueCount = (
+  db
+    .prepare('SELECT COUNT(*) AS c FROM vocabulary WHERE due_at IS NULL OR due_at <= ?')
+    .get(Date.now()) as { c: number }
+).c;
+const vocabCount = (db.prepare('SELECT COUNT(*) AS c FROM vocabulary').get() as { c: number }).c;
 ---
 
 <Layout>

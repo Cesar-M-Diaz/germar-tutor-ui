@@ -1,4 +1,4 @@
-import { useState, useEffect, useCallback, useMemo } from 'react';
+import { useState, useEffect, useCallback, useMemo, useRef } from 'react';
 import type { Vocabulary, ReviewGrade } from '../types/vocabulary';
 import { Markdown } from './Markdown';
 import { renderClozeBlank, extractClozeWord } from '../lib/cloze';
@@ -15,6 +15,9 @@ const GRADES: { grade: ReviewGrade; label: string; className: string }[] = [
   { grade: 'good', label: 'Bien', className: 'bg-emerald-600 hover:bg-emerald-700' },
   { grade: 'easy', label: 'Fácil', className: 'bg-indigo-500 hover:bg-indigo-600' },
 ];
+
+// Keys 1–4 map to GRADES[0..3] (De nuevo, Difícil, Bien, Fácil).
+const GRADE_KEYS = ['1', '2', '3', '4'];
 
 const DIRECTIONS: { key: Direction; label: string }[] = [
   { key: 'de2es', label: 'DE → ES' },
@@ -38,10 +41,17 @@ export function PracticeDeck({ initialWords }: Props) {
   const [revealed, setRevealed] = useState(false);
   const [submitting, setSubmitting] = useState(false);
   const [error, setError] = useState<string | null>(null);
-  // Index into the (filtered + shuffled) working queue. We advance through it
-  // rather than mutating the array so the per-card random direction in "mixed"
-  // stays stable for a given card across reveal/grade.
+  // Index into the session queue: the (filtered + shuffled) pool followed by
+  // cards re-queued after "De nuevo". We advance through it rather than mutating
+  // the array so the per-card random direction in "mixed" stays stable for a
+  // given card across reveal/grade.
   const [cursor, setCursor] = useState(0);
+  // Cards graded "De nuevo" (due again in 10 min): appended after the pool so
+  // they come back later in this same session.
+  const [requeued, setRequeued] = useState<Vocabulary[]>([]);
+  // Synchronous in-flight guard. `submitting` is state, so a fast double
+  // keypress could still see it unset and grade the same card twice.
+  const inFlight = useRef(false);
   // Evita un hydration mismatch: el server renderiza sin barajar; el cliente
   // baraja solo tras montar (para interleaving) o tras un fetch.
   const [mounted, setMounted] = useState(false);
@@ -52,6 +62,7 @@ export function PracticeDeck({ initialWords }: Props) {
     setPool(data.words ?? []);
     setCursor(0);
     setRevealed(false);
+    setRequeued([]);
   }, []);
 
   useEffect(() => {
@@ -70,8 +81,10 @@ export function PracticeDeck({ initialWords }: Props) {
     return mounted ? shuffle(eligible) : eligible;
   }, [pool, direction, mounted]);
 
-  const current = queue[cursor] ?? null;
-  const remaining = Math.max(0, queue.length - cursor);
+  // Session queue: the shuffled pool, then the cards re-queued after "De nuevo".
+  const sessionQueue = useMemo(() => [...queue, ...requeued], [queue, requeued]);
+  const current = sessionQueue[cursor] ?? null;
+  const remaining = Math.max(0, sessionQueue.length - cursor);
 
   // Pre-decide the effective direction for the current card so the front/back
   // don't flip between renders. Mixed cards only invert when a translation exists.
@@ -86,19 +99,22 @@ export function PracticeDeck({ initialWords }: Props) {
     return hash % 2 === 0 ? 'de2es' : 'es2de';
   }, [current, direction]);
 
-  // Reset cursor/reveal when the queue identity changes (new pool or direction).
+  // Reset cursor/reveal/re-queue when the queue identity changes (new pool or direction).
   useEffect(() => {
     setCursor(0);
     setRevealed(false);
+    setRequeued([]);
   }, [pool, direction]);
 
   const handleGrade = useCallback(
     async (grade: ReviewGrade) => {
-      if (!current || submitting) return;
+      if (!current || submitting || inFlight.current) return;
+      const card = current;
+      inFlight.current = true;
       setSubmitting(true);
       setError(null);
       try {
-        const res = await fetch(`/api/vocabulary/${current.id}`, {
+        const res = await fetch(`/api/vocabulary/${card.id}`, {
           method: 'POST',
           headers: { 'Content-Type': 'application/json' },
           body: JSON.stringify({ grade }),
@@ -112,16 +128,48 @@ export function PracticeDeck({ initialWords }: Props) {
           return; // no avanzar de tarjeta ni registrar actividad
         }
         window.dispatchEvent(new CustomEvent('practice:activity'));
+        // "De nuevo" leaves the card due in 10 min: put it back at the end of the
+        // session queue so it reappears before the session ends.
+        if (grade === 'again') setRequeued((q) => [...q, card]);
         setCursor((c) => c + 1);
         setRevealed(false);
       } catch {
         setError('Error de red al guardar el repaso. Inténtalo de nuevo.');
       } finally {
+        inFlight.current = false;
         setSubmitting(false);
       }
     },
     [current, submitting],
   );
+
+  // Keyboard shortcuts: Space/Enter reveal the answer, 1–4 grade it. Ignored
+  // while typing in a field, with modifier keys, on key auto-repeat, or while a
+  // grade is being saved.
+  useEffect(() => {
+    if (!current) return;
+    const onKeyDown = (e: KeyboardEvent) => {
+      if (e.defaultPrevented || e.repeat || e.ctrlKey || e.metaKey || e.altKey || e.shiftKey) return;
+      if (submitting || inFlight.current) return;
+      const target = e.target instanceof HTMLElement ? e.target : null;
+      if (target?.closest('input, textarea, select, [contenteditable]:not([contenteditable="false"])')) return;
+      if (!revealed) {
+        // On a focused button Space/Enter already activates it; don't act twice.
+        if ((e.key === ' ' || e.key === 'Enter') && !target?.closest('button, a, [role="button"]')) {
+          e.preventDefault();
+          setRevealed(true);
+        }
+        return;
+      }
+      const gradeIndex = GRADE_KEYS.indexOf(e.key);
+      if (gradeIndex !== -1) {
+        e.preventDefault();
+        handleGrade(GRADES[gradeIndex].grade);
+      }
+    };
+    window.addEventListener('keydown', onKeyDown);
+    return () => window.removeEventListener('keydown', onKeyDown);
+  }, [current, revealed, submitting, handleGrade]);
 
   const handleDirectionChange = useCallback((d: Direction) => {
     setDirection(d);
@@ -180,7 +228,7 @@ export function PracticeDeck({ initialWords }: Props) {
       <div className="mb-3 h-1.5 w-full overflow-hidden rounded-full bg-zinc-800 light:bg-zinc-200">
         <div
           className="h-full rounded-full bg-indigo-500 transition-all"
-          style={{ width: `${Math.round((cursor / queue.length) * 100)}%` }}
+          style={{ width: `${Math.round((cursor / sessionQueue.length) * 100)}%` }}
         />
       </div>
 
@@ -217,12 +265,17 @@ export function PracticeDeck({ initialWords }: Props) {
         )}
 
         {!revealed ? (
-          <button
-            onClick={() => setRevealed(true)}
-            className="w-full rounded-lg border border-zinc-700 bg-zinc-800 py-3 font-medium text-zinc-200 transition hover:bg-zinc-700 light:border-zinc-300 light:bg-zinc-100 light:text-zinc-800 light:hover:bg-zinc-200"
-          >
-            Mostrar respuesta
-          </button>
+          <>
+            <button
+              onClick={() => setRevealed(true)}
+              className="w-full rounded-lg border border-zinc-700 bg-zinc-800 py-3 font-medium text-zinc-200 transition hover:bg-zinc-700 light:border-zinc-300 light:bg-zinc-100 light:text-zinc-800 light:hover:bg-zinc-200"
+            >
+              Mostrar respuesta
+            </button>
+            <p className="mt-2 text-center text-xs text-zinc-500 light:text-zinc-400">
+              Atajos: Espacio o Enter para mostrar
+            </p>
+          </>
         ) : (
           <div className="space-y-4">
             {current.translation && !inverted && (
@@ -282,6 +335,9 @@ export function PracticeDeck({ initialWords }: Props) {
               </button>
             ))}
           </div>
+          <p className="mt-2 text-center text-xs text-zinc-500 light:text-zinc-400">
+            Atajos: 1–4 para calificar
+          </p>
         </div>
       )}
     </div>

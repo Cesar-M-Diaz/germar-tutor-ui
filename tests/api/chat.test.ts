@@ -27,7 +27,7 @@ vi.mock('../../src/lib/providers', async (importOriginal) => {
 import { streamText } from 'ai';
 import { buildSystemPrompt, MAX_TEXT_CHARS } from '../../src/lib/chat';
 import { getModel, getProviderConfig } from '../../src/lib/providers';
-import { POST } from '../../src/pages/api/chat';
+import { POST, ALL } from '../../src/pages/api/chat';
 
 const mockedStreamText = streamText as unknown as ReturnType<typeof vi.fn>;
 const mockedGetModel = getModel as unknown as ReturnType<typeof vi.fn>;
@@ -157,6 +157,77 @@ describe('POST /api/chat reasoningEffort', () => {
     expect(body.error).toBe('Failed to start chat stream');
   });
 });
+function turns(count: number) {
+  return Array.from({ length: count }, (_, i) => ({
+    id: `m${i}`,
+    role: 'user',
+    parts: [{ type: 'text', text: 'hola' }],
+  }));
+}
+
+describe('POST /api/chat contract', () => {
+  beforeEach(() => {
+    process.env.FEED_OUTPUT_DIR = FIXTURE_DIR;
+    mockedStreamText.mockReset();
+    mockedStreamText.mockReturnValue({
+      toUIMessageStreamResponse: vi.fn(() => new Response('ok')),
+    });
+    vi.mocked(getProviderConfig).mockReturnValue(DEFAULT_PROVIDER_CONFIG);
+  });
+
+  afterEach(() => {
+    delete process.env.FEED_OUTPUT_DIR;
+  });
+
+  it('rejects an empty messages array with 400', async () => {
+    const res = await POST(req({ ...baseBody(), messages: [] }));
+
+    expect(res.status).toBe(400);
+    expect((await res.json()).error).toContain('messages');
+    expect(mockedStreamText).not.toHaveBeenCalled();
+  });
+
+  it('rejects a messages value that is not an array', async () => {
+    const res = await POST(req({ ...baseBody(), messages: 'hola' }));
+
+    expect(res.status).toBe(400);
+    expect(mockedStreamText).not.toHaveBeenCalled();
+  });
+
+  it('rejects more than 200 messages', async () => {
+    const res = await POST(req({ ...baseBody(), messages: turns(201) }));
+
+    expect(res.status).toBe(400);
+    expect(mockedStreamText).not.toHaveBeenCalled();
+  });
+
+  it('accepts exactly 200 messages', async () => {
+    const res = await POST(req({ ...baseBody(), messages: turns(200) }));
+
+    expect(res.status).toBe(200);
+    expect(mockedStreamText).toHaveBeenCalledOnce();
+  });
+
+  it('passes the request abort signal to streamText so a closed browser stream cancels upstream', async () => {
+    const request = new Request('http://localhost/api/chat', {
+      method: 'POST',
+      body: JSON.stringify(baseBody()),
+      headers: { 'Content-Type': 'application/json' },
+    });
+
+    await POST({ request } as any);
+
+    expect(mockedStreamText.mock.calls[0][0].abortSignal).toBe(request.signal);
+  });
+
+  it('answers 405 with Allow: POST for other methods', async () => {
+    const res = await ALL({ request: new Request('http://localhost/api/chat', { method: 'GET' }) } as any);
+
+    expect(res.status).toBe(405);
+    expect(res.headers.get('Allow')).toBe('POST');
+  });
+});
+
 describe('buildSystemPrompt', () => {
   it('includes German and Spanish text in the prompt', () => {
     const prompt = buildSystemPrompt({

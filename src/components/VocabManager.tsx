@@ -1,6 +1,6 @@
 import { useState, useMemo, useCallback } from 'react';
-import type { Vocabulary } from '../types/vocabulary';
-import { isLearned } from '../lib/vocabulary';
+import type { Vocabulary, VocabularyPatch } from '../types/vocabulary';
+import { isLearned, normalizeOptionalText, VOCAB_MAX_LENGTH } from '../lib/vocabulary';
 
 interface Props {
   initialWords: Vocabulary[];
@@ -8,11 +8,19 @@ interface Props {
 
 type Filter = 'all' | 'learning' | 'learned';
 
+/** Guarda un cambio; devuelve null si salió bien o el mensaje de error a mostrar. */
+type SaveFn = (id: string, patch: VocabularyPatch) => Promise<string | null>;
+
 const FILTERS: { key: Filter; label: string }[] = [
   { key: 'all', label: 'Todas' },
   { key: 'learning', label: 'Aprendiendo' },
   { key: 'learned', label: 'Aprendidas' },
 ];
+
+const HINT_TRANSLATION = 'Necesaria para practicar ES→DE y Mezclado.';
+
+const FIELD_CLASS =
+  'w-full rounded-md border border-zinc-700 bg-zinc-900 px-3 py-2 text-sm text-zinc-100 placeholder:text-zinc-500 focus:border-indigo-500 focus:outline-none light:border-zinc-300 light:bg-white light:text-zinc-900 light:placeholder:text-zinc-400';
 
 /** Fecha relativa compacta: "hoy", "en 3d", "hace 2d", o YYYY-MM-DD. */
 function relativeDue(dueAt: number | null, now: number): string {
@@ -32,6 +40,7 @@ export function VocabManager({ initialWords }: Props) {
   const [query, setQuery] = useState('');
   const [filter, setFilter] = useState<Filter>('all');
   const [confirmingId, setConfirmingId] = useState<string | null>(null);
+  const [editingId, setEditingId] = useState<string | null>(null);
   const [error, setError] = useState<string | null>(null);
 
   const counts = useMemo(() => {
@@ -70,6 +79,28 @@ export function VocabManager({ initialWords }: Props) {
       setError(e instanceof Error ? e.message : 'No se pudo eliminar.');
     }
   }, []);
+
+  // Guardado no optimista: la tarjeta cambia cuando el servidor responde con la palabra.
+  const handleSave = useCallback(
+    async (id: string, patch: VocabularyPatch): Promise<string | null> => {
+      try {
+        const res = await fetch(`/api/vocabulary/${id}`, {
+          method: 'PATCH',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify(patch),
+        });
+        if (res.status === 404) return 'Esta palabra ya no existe.';
+        if (!res.ok) return `No se pudo guardar (error ${res.status}).`;
+        const updated = (await res.json()) as Vocabulary;
+        setWords((prev) => prev.map((x) => (x.id === updated.id ? updated : x)));
+        setEditingId((cur) => (cur === id ? null : cur));
+        return null;
+      } catch {
+        return 'No se pudo guardar. Revisa la conexión e inténtalo de nuevo.';
+      }
+    },
+    [],
+  );
 
   return (
     <div className="mx-auto max-w-3xl">
@@ -136,9 +167,16 @@ export function VocabManager({ initialWords }: Props) {
               key={w.id}
               word={w}
               confirming={confirmingId === w.id}
+              editing={editingId === w.id}
               onConfirm={() => setConfirmingId(w.id)}
               onCancelConfirm={() => setConfirmingId(null)}
               onDelete={() => handleDelete(w)}
+              onStartEdit={() => {
+                setConfirmingId(null);
+                setEditingId(w.id);
+              }}
+              onCancelEdit={() => setEditingId(null)}
+              onSave={handleSave}
             />
           ))}
         </div>
@@ -150,18 +188,31 @@ export function VocabManager({ initialWords }: Props) {
 function VocabCard({
   word,
   confirming,
+  editing,
   onConfirm,
   onCancelConfirm,
   onDelete,
+  onStartEdit,
+  onCancelEdit,
+  onSave,
 }: {
   word: Vocabulary;
   confirming: boolean;
+  editing: boolean;
   onConfirm: () => void;
   onCancelConfirm: () => void;
   onDelete: () => void;
+  onStartEdit: () => void;
+  onCancelEdit: () => void;
+  onSave: SaveFn;
 }) {
+  if (editing) {
+    return <VocabEditor word={word} onSave={onSave} onCancel={onCancelEdit} />;
+  }
+
   const learned = isLearned(word);
   const now = Date.now();
+  const hasTranslation = Boolean(word.translation?.trim());
 
   return (
     <div className="rounded-xl border border-zinc-800 bg-zinc-900 p-4 light:border-zinc-200 light:bg-white">
@@ -169,8 +220,17 @@ function VocabCard({
         <div className="min-w-0 flex-1">
           <div className="flex flex-wrap items-center gap-2">
             <span className="text-lg font-semibold text-zinc-100 light:text-zinc-900">{word.word}</span>
-            {word.translation && (
+            {hasTranslation ? (
               <span className="text-zinc-400 light:text-zinc-500">— {word.translation}</span>
+            ) : (
+              <button
+                type="button"
+                onClick={onStartEdit}
+                title={HINT_TRANSLATION}
+                className="text-xs italic text-zinc-500 underline decoration-dotted underline-offset-2 hover:text-indigo-400 light:text-zinc-400 light:hover:text-indigo-600"
+              >
+                sin traducción
+              </button>
             )}
             <span
               className={`rounded-full px-2 py-0.5 text-xs font-medium ${
@@ -198,9 +258,9 @@ function VocabCard({
           </div>
         </div>
 
-        <div className="shrink-0">
+        <div className="flex shrink-0 items-center gap-1.5">
           {confirming ? (
-            <div className="flex items-center gap-1">
+            <>
               <button
                 onClick={onDelete}
                 className="rounded-md bg-red-600 px-2.5 py-1.5 text-xs font-semibold text-white hover:bg-red-700"
@@ -213,17 +273,140 @@ function VocabCard({
               >
                 No
               </button>
-            </div>
+            </>
           ) : (
-            <button
-              onClick={onConfirm}
-              className="rounded-md border border-zinc-700 px-3 py-1.5 text-xs text-zinc-400 hover:border-red-600 hover:text-red-400 light:border-zinc-300 light:text-zinc-500"
-            >
-              Eliminar
-            </button>
+            <>
+              <button
+                type="button"
+                onClick={onStartEdit}
+                aria-label={`Editar ${word.word}`}
+                className="rounded-md border border-zinc-700 px-3 py-1.5 text-xs text-zinc-400 hover:border-indigo-500 hover:text-indigo-300 light:border-zinc-300 light:text-zinc-500 light:hover:border-indigo-400 light:hover:text-indigo-600"
+              >
+                Editar
+              </button>
+              <button
+                onClick={onConfirm}
+                className="rounded-md border border-zinc-700 px-3 py-1.5 text-xs text-zinc-400 hover:border-red-600 hover:text-red-400 light:border-zinc-300 light:text-zinc-500"
+              >
+                Eliminar
+              </button>
+            </>
           )}
         </div>
       </div>
     </div>
+  );
+}
+
+/** Edición inline de traducción y contexto. Se monta al empezar a editar, así que su borrador nace limpio. */
+function VocabEditor({
+  word,
+  onSave,
+  onCancel,
+}: {
+  word: Vocabulary;
+  onSave: SaveFn;
+  onCancel: () => void;
+}) {
+  const [translation, setTranslation] = useState(word.translation ?? '');
+  const [context, setContext] = useState(word.context ?? '');
+  const [saving, setSaving] = useState(false);
+  const [saveError, setSaveError] = useState<string | null>(null);
+
+  const submit = async () => {
+    if (saving) return;
+
+    // Solo envío los campos que cambian; un valor en blanco equivale a borrar.
+    const patch: VocabularyPatch = {};
+    const nextTranslation = normalizeOptionalText(translation);
+    const nextContext = normalizeOptionalText(context);
+    if (nextTranslation !== normalizeOptionalText(word.translation)) patch.translation = nextTranslation;
+    if (nextContext !== normalizeOptionalText(word.context)) patch.context = nextContext;
+
+    if (Object.keys(patch).length === 0) {
+      onCancel();
+      return;
+    }
+
+    setSaving(true);
+    setSaveError(null);
+    const message = await onSave(word.id, patch);
+    // Si guardó, el padre cierra el formulario (se desmonta); si falló, sigue abierto.
+    if (message) {
+      setSaveError(message);
+      setSaving(false);
+    }
+  };
+
+  return (
+    <form
+      aria-label={`Editar ${word.word}`}
+      onSubmit={(e) => {
+        e.preventDefault();
+        void submit();
+      }}
+      onKeyDown={(e) => {
+        if (e.key === 'Escape') onCancel();
+      }}
+      className="rounded-xl border border-indigo-500/40 bg-zinc-900 p-4 light:border-indigo-300 light:bg-white"
+    >
+      <p className="text-lg font-semibold text-zinc-100 light:text-zinc-900">{word.word}</p>
+
+      <div className="mt-3 space-y-3">
+        <div>
+          <label className="block">
+            <span className="text-xs font-medium text-zinc-400 light:text-zinc-500">Traducción</span>
+            <input
+              type="text"
+              value={translation}
+              onChange={(e) => setTranslation(e.target.value)}
+              maxLength={VOCAB_MAX_LENGTH.translation}
+              autoFocus
+              placeholder="Ej.: casa"
+              className={`mt-1 ${FIELD_CLASS}`}
+            />
+          </label>
+          <p className="mt-1 text-xs text-zinc-500 light:text-zinc-400">{HINT_TRANSLATION}</p>
+        </div>
+
+        <label className="block">
+          <span className="text-xs font-medium text-zinc-400 light:text-zinc-500">Contexto (opcional)</span>
+          <textarea
+            value={context}
+            onChange={(e) => setContext(e.target.value)}
+            maxLength={VOCAB_MAX_LENGTH.context}
+            rows={2}
+            placeholder="Frase de ejemplo"
+            className={`mt-1 ${FIELD_CLASS}`}
+          />
+        </label>
+      </div>
+
+      {saveError && (
+        <p
+          role="alert"
+          className="mt-3 rounded-md border border-red-900/50 bg-red-900/20 px-3 py-2 text-sm text-red-300"
+        >
+          {saveError}
+        </p>
+      )}
+
+      <div className="mt-4 flex justify-end gap-2">
+        <button
+          type="button"
+          onClick={onCancel}
+          className="rounded-md border border-zinc-700 px-3 py-1.5 text-xs text-zinc-300 hover:bg-zinc-800 light:border-zinc-300 light:text-zinc-700 light:hover:bg-zinc-100"
+        >
+          Cancelar
+        </button>
+        <button
+          type="submit"
+          disabled={saving}
+          className="rounded-md bg-indigo-500 px-3 py-1.5 text-xs font-semibold text-white hover:bg-indigo-600 disabled:opacity-50"
+        >
+          {saving ? 'Guardando…' : 'Guardar'}
+        </button>
+      </div>
+    </form>
   );
 }

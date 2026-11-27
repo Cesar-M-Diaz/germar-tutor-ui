@@ -10,12 +10,16 @@ interface Props {
 type Mode = 'bilingual' | 'de' | 'es';
 
 const MODES: { key: Mode; label: string }[] = [
-  { key: 'bilingual', label: 'Bilingue' },
-  { key: 'de', label: 'Solo aleman' },
-  { key: 'es', label: 'Solo espanol' },
+  { key: 'bilingual', label: 'Bilingüe' },
+  { key: 'de', label: 'Solo alemán' },
+  { key: 'es', label: 'Solo español' },
 ];
 
 const HIGHLIGHT_NAME = 'reader-selection';
+
+// Espera tras el último cambio de selección antes de anunciarla. En móvil la selección
+// por pulsación larga no dispara pointerup de forma fiable, así que selectionchange es el respaldo.
+const SELECTION_DEBOUNCE_MS = 300;
 
 function supportsCustomHighlight(): boolean {
   return typeof CSS !== 'undefined' && 'highlights' in CSS && typeof Highlight !== 'undefined';
@@ -30,6 +34,8 @@ export function clearReaderSelection(): void {
   if (sel) sel.removeAllRanges();
 }
 
+// Memoizado a propósito: el resaltado (CSS Custom Highlight) guarda Range sobre los nodos
+// del DOM de los artículos, así que el lector no debe re-renderizar al cambiar la selección.
 export const BilingualReader = memo(function BilingualReader({ htmlEs, htmlDe, germanOnly, onSelect }: Props) {
   const [mode, setMode] = useState<Mode>('bilingual');
 
@@ -39,8 +45,13 @@ export const BilingualReader = memo(function BilingualReader({ htmlEs, htmlDe, g
   const effectiveMode = germanOnly ? 'de' : mode;
   const deRef = useRef<HTMLDivElement>(null);
   const esRef = useRef<HTMLDivElement>(null);
+  // Clave de la última selección anunciada: pointerup y selectionchange pueden describir la
+  // misma selección y solo debe emitirse una vez. Se borra al colapsar la selección.
+  const lastKeyRef = useRef<string | null>(null);
+  // Ratón con botón pulsado: mientras se arrastra no se anuncia desde selectionchange.
+  const mouseDownRef = useRef(false);
 
-  // Track the highlight lifecycle. We bind the native selection's Range to a
+  // Track the highlight lifecycle. We bind a copy of the native selection's Range to a
   // CSS Custom Highlight so the visible mark survives even after the browser
   // collapses the native selection (e.g. when a popover button is clicked).
   const paintHighlight = useCallback((range: Range) => {
@@ -56,35 +67,75 @@ export const BilingualReader = memo(function BilingualReader({ htmlEs, htmlDe, g
   }, []);
 
   useEffect(() => {
-    const handleMouseUp = () => {
+    let debounceTimer: number | undefined;
+
+    const emitSelection = () => {
       const sel = window.getSelection();
-      if (!sel || sel.isCollapsed || sel.toString().trim().length === 0) {
-        return;
-      }
-
-      const range = sel.getRangeAt(0);
-      const rect = range.getBoundingClientRect();
-      if (rect.width === 0 && rect.height === 0) {
-        return;
-      }
-
-      let language: 'de' | 'es' = 'de';
-      if (esRef.current && esRef.current.contains(range.commonAncestorContainer)) {
-        language = 'es';
-      }
+      if (!sel || sel.isCollapsed) return;
 
       const text = sel.toString().trim();
-      if (text.length === 0) {
+      if (text.length === 0) return;
+
+      const liveRange = sel.getRangeAt(0);
+      const container = liveRange.commonAncestorContainer;
+      let language: 'de' | 'es';
+      if (esRef.current?.contains(container)) {
+        language = 'es';
+      } else if (deRef.current?.contains(container)) {
+        language = 'de';
+      } else {
+        // Fuera de los artículos del lector (chat, cabecera...): no es una selección del lector.
         return;
       }
 
+      const rect = liveRange.getBoundingClientRect();
+      if (rect.width === 0 && rect.height === 0) return;
+
+      const key = `${language}|${text}|${Math.round(rect.left)},${Math.round(rect.top)},${Math.round(rect.width)},${Math.round(rect.height)}`;
+      if (key === lastKeyRef.current) return;
+      lastKeyRef.current = key;
+
+      // Copia estática: el Range vivo de la selección nativa cambia cuando la selección cambia.
+      const range = liveRange.cloneRange();
       paintHighlight(range);
       onSelect?.({ text, rect, language, range });
     };
 
-    document.addEventListener('mouseup', handleMouseUp);
+    const handleSelectionChange = () => {
+      window.clearTimeout(debounceTimer);
+      const sel = window.getSelection();
+      if (!sel || sel.isCollapsed) {
+        // Colapsada: una selección idéntica posterior debe poder anunciarse de nuevo.
+        lastKeyRef.current = null;
+        return;
+      }
+      debounceTimer = window.setTimeout(() => {
+        // Con ratón, la selección se anuncia al soltar el botón (pointerup), no mientras se arrastra.
+        if (!mouseDownRef.current) emitSelection();
+      }, SELECTION_DEBOUNCE_MS);
+    };
+
+    const handlePointerDown = (e: PointerEvent) => {
+      if (e.pointerType === 'mouse') mouseDownRef.current = true;
+    };
+    const handlePointerUp = (e: PointerEvent) => {
+      if (e.pointerType === 'mouse') mouseDownRef.current = false;
+      emitSelection();
+    };
+    const handlePointerCancel = (e: PointerEvent) => {
+      if (e.pointerType === 'mouse') mouseDownRef.current = false;
+    };
+
+    document.addEventListener('pointerdown', handlePointerDown);
+    document.addEventListener('pointerup', handlePointerUp);
+    document.addEventListener('pointercancel', handlePointerCancel);
+    document.addEventListener('selectionchange', handleSelectionChange);
     return () => {
-      document.removeEventListener('mouseup', handleMouseUp);
+      window.clearTimeout(debounceTimer);
+      document.removeEventListener('pointerdown', handlePointerDown);
+      document.removeEventListener('pointerup', handlePointerUp);
+      document.removeEventListener('pointercancel', handlePointerCancel);
+      document.removeEventListener('selectionchange', handleSelectionChange);
     };
   }, [onSelect, paintHighlight]);
 
@@ -126,10 +177,11 @@ export const BilingualReader = memo(function BilingualReader({ htmlEs, htmlDe, g
         {(effectiveMode === 'bilingual' || effectiveMode === 'de') && htmlDe && (
           <article
             ref={deRef}
+            lang="de"
             className="rounded-lg border border-zinc-800 bg-zinc-900 p-4 sm:p-6 light:border-zinc-200 light:bg-white"
           >
             <h3 className="mb-4 text-sm font-semibold uppercase tracking-wide text-zinc-500 light:text-zinc-400">
-              Aleman
+              Alemán
             </h3>
             {renderHtml(htmlDe)}
           </article>
@@ -137,10 +189,11 @@ export const BilingualReader = memo(function BilingualReader({ htmlEs, htmlDe, g
         {(effectiveMode === 'bilingual' || effectiveMode === 'es') && htmlEs && (
           <article
             ref={esRef}
+            lang="es"
             className="rounded-lg border border-zinc-800 bg-zinc-900 p-4 sm:p-6 light:border-zinc-200 light:bg-white"
           >
             <h3 className="mb-4 text-sm font-semibold uppercase tracking-wide text-zinc-500 light:text-zinc-400">
-              Espanol
+              Español
             </h3>
             {renderHtml(htmlEs)}
           </article>

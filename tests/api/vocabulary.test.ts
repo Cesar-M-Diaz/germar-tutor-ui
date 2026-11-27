@@ -3,9 +3,10 @@ import fs from 'node:fs';
 import path from 'node:path';
 import os from 'node:os';
 import { GET as listGet, POST, ALL as listAll } from '../../src/pages/api/vocabulary/index';
-import { DELETE, POST as reviewPost, ALL as reviewAll } from '../../src/pages/api/vocabulary/[id]';
+import { DELETE, PATCH, POST as reviewPost, ALL as reviewAll } from '../../src/pages/api/vocabulary/[id]';
 import { GET as dueGet, ALL as dueAll } from '../../src/pages/api/vocabulary/due';
 import { resetDb } from '../../src/lib/database';
+import { FRESH_STATE } from '../../src/lib/srs';
 import * as vocabLib from '../../src/lib/vocabulary';
 
 let tempDir: string;
@@ -245,13 +246,13 @@ describe('405 método no soportado (contrato JSON + Allow)', () => {
     expect(body.error).toBe('Method Not Allowed');
   });
 
-  it('returns 405 with Allow header for PATCH on /api/vocabulary/:id', async () => {
+  it('returns 405 with Allow header for PUT on /api/vocabulary/:id', async () => {
     const response = await reviewAll({
-      request: new Request('http://localhost/api/vocabulary/x', { method: 'PATCH' }),
+      request: new Request('http://localhost/api/vocabulary/x', { method: 'PUT' }),
       params: { id: 'x' },
     } as any);
     expect(response.status).toBe(405);
-    expect(response.headers.get('Allow')).toBe('DELETE, POST');
+    expect(response.headers.get('Allow')).toBe('DELETE, PATCH, POST');
   });
 
   it('returns 405 with Allow header for DELETE on /api/vocabulary/due', async () => {
@@ -298,5 +299,281 @@ describe('POST /api/vocabulary con tipos inválidos', () => {
     } finally {
       spy.mockRestore();
     }
+  });
+});
+
+const BASE_WORD = { word: 'Haus', session_date: '2026-06-12', session_topic: 'llm-hardware' };
+
+function postWord(body: unknown) {
+  return POST({
+    request: new Request('http://localhost/api/vocabulary', {
+      method: 'POST',
+      body: JSON.stringify(body),
+      headers: { 'Content-Type': 'application/json' },
+    }),
+  } as any);
+}
+
+function patchRaw(id: string, rawBody: string) {
+  return PATCH({
+    request: new Request(`http://localhost/api/vocabulary/${id}`, {
+      method: 'PATCH',
+      body: rawBody,
+      headers: { 'Content-Type': 'application/json' },
+    }),
+    params: { id },
+  } as any);
+}
+
+function patchWord(id: string, body: unknown) {
+  return patchRaw(id, JSON.stringify(body));
+}
+
+async function createWord(fields: Record<string, unknown> = {}) {
+  const res = await postWord({ ...BASE_WORD, ...fields });
+  return res.json();
+}
+
+describe('PATCH /api/vocabulary/:id', () => {
+  it('sets translation and context and returns the updated word', async () => {
+    const created = await createWord();
+    const response = await patchWord(created.id, { translation: 'casa', context: 'Das Haus ist groß.' });
+
+    expect(response.status).toBe(200);
+    expect(response.headers.get('Content-Type')).toContain('application/json');
+    const body = await response.json();
+    expect(body.id).toBe(created.id);
+    expect(body.translation).toBe('casa');
+    expect(body.context).toBe('Das Haus ist groß.');
+  });
+
+  it('persists the change (visible in the list)', async () => {
+    const created = await createWord();
+    await patchWord(created.id, { translation: 'casa' });
+
+    const listed = await listGet({
+      request: new Request('http://localhost/api/vocabulary'),
+      url: new URL('http://localhost/api/vocabulary'),
+    } as any);
+    const { words } = await listed.json();
+    expect(words.find((w: { id: string }) => w.id === created.id).translation).toBe('casa');
+  });
+
+  it('updates only the fields present in the body', async () => {
+    const created = await createWord({ translation: 'casa' });
+    const response = await patchWord(created.id, { context: 'Frase nueva.' });
+
+    const body = await response.json();
+    expect(body.translation).toBe('casa');
+    expect(body.context).toBe('Frase nueva.');
+  });
+
+  it('stores null when translation or context is blank or null', async () => {
+    const created = await createWord({ translation: 'casa', context: 'Das Haus.' });
+    const blank = await patchWord(created.id, { translation: '', context: '   ' });
+    expect(blank.status).toBe(200);
+    const blankBody = await blank.json();
+    expect(blankBody.translation).toBeNull();
+    expect(blankBody.context).toBeNull();
+
+    await patchWord(created.id, { translation: 'casa' });
+    const cleared = await patchWord(created.id, { translation: null });
+    expect((await cleared.json()).translation).toBeNull();
+  });
+
+  it('trims whitespace and can rename the word', async () => {
+    const created = await createWord();
+    const response = await patchWord(created.id, { word: '  Hund  ' });
+
+    expect(response.status).toBe(200);
+    expect((await response.json()).word).toBe('Hund');
+  });
+
+  it('returns 400 when word is empty or blank', async () => {
+    const created = await createWord();
+    expect((await patchWord(created.id, { word: '' })).status).toBe(400);
+    expect((await patchWord(created.id, { word: '   ' })).status).toBe(400);
+  });
+
+  it('returns 400 for invalid field types (JSON error body)', async () => {
+    const created = await createWord();
+    const invalid = [{ translation: 123 }, { context: ['x'] }, { translation: true }, { word: 42 }, { word: null }];
+
+    for (const body of invalid) {
+      const response = await patchWord(created.id, body);
+      expect(response.status).toBe(400);
+      expect(response.headers.get('Content-Type')).toContain('application/json');
+      expect((await response.json()).error).toBeTruthy();
+    }
+  });
+
+  it('returns 400 when a text field exceeds its maximum length', async () => {
+    const created = await createWord();
+    const tooLong = [
+      { word: 'a'.repeat(201) },
+      { translation: 'a'.repeat(501) },
+      { context: 'a'.repeat(2001) },
+    ];
+
+    for (const body of tooLong) {
+      const response = await patchWord(created.id, body);
+      expect(response.status).toBe(400);
+      expect((await response.json()).error).toContain('too long');
+    }
+  });
+
+  it('accepts a value exactly at the maximum length', async () => {
+    const created = await createWord();
+    const response = await patchWord(created.id, { translation: 'a'.repeat(500), context: 'b'.repeat(2000) });
+
+    expect(response.status).toBe(200);
+    const body = await response.json();
+    expect(body.translation).toHaveLength(500);
+    expect(body.context).toHaveLength(2000);
+  });
+
+  it('returns 400 when the body has no editable fields', async () => {
+    const created = await createWord();
+
+    expect((await patchWord(created.id, {})).status).toBe(400);
+    // Un typo en el nombre del campo no debe pasar en silencio.
+    expect((await patchWord(created.id, { tranlation: 'casa' })).status).toBe(400);
+  });
+
+  it('returns 400 for invalid JSON or a non-object body', async () => {
+    const created = await createWord();
+
+    expect((await patchRaw(created.id, '{not json')).status).toBe(400);
+    expect((await patchWord(created.id, null)).status).toBe(400);
+    expect((await patchWord(created.id, ['translation'])).status).toBe(400);
+  });
+
+  it('returns 404 for an unknown id', async () => {
+    const response = await patchWord('nope', { translation: 'casa' });
+
+    expect(response.status).toBe(404);
+    expect((await response.json()).error).toBe('Not found');
+  });
+
+  it('ignores fields outside the editable set', async () => {
+    const created = await createWord();
+    const response = await patchWord(created.id, {
+      translation: 'casa',
+      id: 'other-id',
+      ease_factor: 99,
+      due_at: 1,
+    });
+
+    expect(response.status).toBe(200);
+    const body = await response.json();
+    expect(body.id).toBe(created.id);
+    expect(body.translation).toBe('casa');
+    expect(body.ease_factor).toBe(FRESH_STATE.ease_factor);
+    expect(body.due_at).toBeNull();
+  });
+
+  it('returns 500 JSON when updateWord throws', async () => {
+    const created = await createWord();
+    const spy = vi.spyOn(vocabLib, 'updateWord').mockImplementation(() => {
+      throw new Error('boom');
+    });
+    try {
+      const response = await patchWord(created.id, { translation: 'casa' });
+      expect(response.status).toBe(500);
+      expect(response.headers.get('Content-Type')).toContain('application/json');
+      const body = await response.json();
+      expect(body.error).toBe('Internal error');
+      expect(JSON.stringify(body)).not.toContain('boom');
+    } finally {
+      spy.mockRestore();
+    }
+  });
+});
+
+describe('POST /api/vocabulary validation of optional fields', () => {
+  it('returns 400 when an optional text field has the wrong type', async () => {
+    for (const field of ['translation', 'context', 'ai_note', 'cloze_sentence']) {
+      const response = await postWord({ ...BASE_WORD, [field]: 123 });
+      expect(response.status).toBe(400);
+      expect((await response.json()).error).toContain(field);
+    }
+  });
+
+  it('accepts null and omitted optional fields', async () => {
+    const response = await postWord({ ...BASE_WORD, translation: null, context: null });
+    expect(response.status).toBe(201);
+    const body = await response.json();
+    expect(body.translation).toBeNull();
+    expect(body.context).toBeNull();
+  });
+
+  it('returns 400 for a language other than de or es', async () => {
+    expect((await postWord({ ...BASE_WORD, language: 'fr' })).status).toBe(400);
+  });
+
+  it('accepts language es', async () => {
+    const response = await postWord({ ...BASE_WORD, language: 'es' });
+    expect(response.status).toBe(201);
+    expect((await response.json()).language).toBe('es');
+  });
+
+  it('returns 400 when a text field exceeds its maximum length', async () => {
+    const tooLong = [
+      { word: 'a'.repeat(201) },
+      { translation: 'a'.repeat(501) },
+      { context: 'a'.repeat(2001) },
+      { cloze_sentence: 'a'.repeat(2001) },
+      { ai_note: 'a'.repeat(20001) },
+    ];
+
+    for (const fields of tooLong) {
+      const response = await postWord({ ...BASE_WORD, ...fields });
+      expect(response.status).toBe(400);
+    }
+  });
+
+  it('accepts ai_note up to 20000 characters', async () => {
+    const response = await postWord({ ...BASE_WORD, ai_note: 'a'.repeat(20000) });
+    expect(response.status).toBe(201);
+  });
+
+  it('trims word and stores blank optional text as null', async () => {
+    const response = await postWord({ ...BASE_WORD, word: '  Haus  ', translation: '   ', context: '' });
+
+    expect(response.status).toBe(201);
+    const body = await response.json();
+    expect(body.word).toBe('Haus');
+    expect(body.translation).toBeNull();
+    expect(body.context).toBeNull();
+  });
+
+  it('returns 400 when word is only whitespace', async () => {
+    expect((await postWord({ ...BASE_WORD, word: '   ' })).status).toBe(400);
+  });
+
+  it('returns 400 for a non-object JSON body', async () => {
+    expect((await postWord(null)).status).toBe(400);
+    expect((await postWord(['Haus'])).status).toBe(400);
+  });
+
+  it('ignores unknown fields and server-managed fields', async () => {
+    const response = await postWord({
+      ...BASE_WORD,
+      id: 'forced-id',
+      ease_factor: 99,
+      repetitions: 50,
+      due_at: 1,
+      created_at: 1,
+      unknown: 'x',
+    });
+
+    expect(response.status).toBe(201);
+    const body = await response.json();
+    expect(body.id).not.toBe('forced-id');
+    expect(body.created_at).not.toBe(1);
+    expect(body.ease_factor).toBe(FRESH_STATE.ease_factor);
+    expect(body.repetitions).toBe(0);
+    expect(body.due_at).toBeNull();
+    expect(body).not.toHaveProperty('unknown');
   });
 });

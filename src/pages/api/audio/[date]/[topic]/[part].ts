@@ -5,9 +5,11 @@ import { Readable } from 'node:stream';
 import { getOutputDir, getAllowedAudioDir } from '../../../../../lib/config';
 
 const CONTENT_TYPE = 'audio/ogg';
-// Los .ogg están content-addressed por sesión; si hermes los regenera, el
-// ETag cambia y el navegador revalida.
-const CACHE_CONTROL = 'public, max-age=86400';
+// `no-cache` (sin max-age): el navegador guarda la copia pero revalida en cada uso.
+// Con max-age=86400 reutilizaba el .ogg 24 h sin preguntar; al regenerarlo (backfill
+// de cues) el highlight del shadowing, que sigue al sidecar .cues.json (max-age=300),
+// quedaba desincronizado. La revalidación es barata: si el ETag coincide, 304 sin cuerpo.
+const CACHE_CONTROL = 'no-cache';
 
 type RangeResult =
   | { kind: 'ok'; start: number; end: number }

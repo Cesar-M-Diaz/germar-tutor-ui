@@ -16,6 +16,12 @@ export function AudioPlayer({ urls, onHeightChange }: Props) {
   const [duration, setDuration] = useState(0);
   const [playbackRate, setPlaybackRate] = useState(1);
   const [error, setError] = useState<string | null>(null);
+  // Espejo de la velocidad para el efecto de carga: audio.load() la restablece y
+  // playbackRate no puede ir en sus deps (reiniciaría la reproducción).
+  const playbackRateRef = useRef(playbackRate);
+  useEffect(() => {
+    playbackRateRef.current = playbackRate;
+  }, [playbackRate]);
 
   useEffect(() => {
     const el = rootRef.current;
@@ -37,6 +43,8 @@ export function AudioPlayer({ urls, onHeightChange }: Props) {
     setDuration(0);
     setError(null);
     audio.load();
+    // load() restablece playbackRate al defaultPlaybackRate: reaplicar la velocidad elegida.
+    audio.playbackRate = playbackRateRef.current;
     if (isPlaying) {
       audio.play().catch((err) => {
         setIsPlaying(false);
@@ -103,6 +111,8 @@ export function AudioPlayer({ urls, onHeightChange }: Props) {
   useEffect(() => {
     const audio = audioRef.current;
     if (!audio) return;
+    // defaultPlaybackRate es lo que audio.load() (cambio de parte) restablece.
+    audio.defaultPlaybackRate = playbackRate;
     audio.playbackRate = playbackRate;
   }, [playbackRate]);
 

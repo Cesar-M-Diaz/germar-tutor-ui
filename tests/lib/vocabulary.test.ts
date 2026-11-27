@@ -2,7 +2,7 @@ import { describe, it, expect, beforeEach, afterEach, vi } from 'vitest';
 import { openDatabase } from '../../src/lib/database';
 import type { Database as DatabaseType } from 'better-sqlite3';
 import * as stats from '../../src/lib/stats';
-import { insertWord, getWordsBySession, getAllWords, deleteWord, getWordById, getDueWords, reviewWord, isLearned, LEARNED_INTERVAL_DAYS } from '../../src/lib/vocabulary';
+import { insertWord, getWordsBySession, getAllWords, deleteWord, getWordById, getDueWords, reviewWord, updateWord, isLearned, LEARNED_INTERVAL_DAYS } from '../../src/lib/vocabulary';
 
 describe('vocabulary CRUD', () => {
   let db: DatabaseType;
@@ -201,6 +201,79 @@ describe('vocabulary CRUD', () => {
       }
       reviewWord(db, w.id, 'good', now);
       expect(isLearned(getWordById(db, w.id)!)).toBe(true);
+    });
+  });
+
+  describe('updateWord', () => {
+    const base = { session_date: '2026-06-12', session_topic: 'llm-hardware' };
+
+    it('sets translation and context and returns the persisted word', () => {
+      const w = insertWord(db, { word: 'Haus', ...base });
+      const updated = updateWord(db, w.id, { translation: 'casa', context: 'Das Haus ist groß.' });
+      expect(updated).not.toBeNull();
+      expect(updated!.translation).toBe('casa');
+      expect(updated!.context).toBe('Das Haus ist groß.');
+      expect(getWordById(db, w.id)).toEqual(updated);
+    });
+
+    it('updates only the fields present in the patch', () => {
+      const w = insertWord(db, { word: 'Haus', translation: 'casa', context: 'Das Haus.', ...base });
+      const updated = updateWord(db, w.id, { context: 'Ein neues Haus.' });
+      expect(updated!.word).toBe('Haus');
+      expect(updated!.translation).toBe('casa');
+      expect(updated!.context).toBe('Ein neues Haus.');
+    });
+
+    it('stores empty or whitespace-only text as null', () => {
+      const w = insertWord(db, { word: 'Haus', translation: 'casa', context: 'Das Haus.', ...base });
+      const updated = updateWord(db, w.id, { translation: '   ', context: '' });
+      expect(updated!.translation).toBeNull();
+      expect(updated!.context).toBeNull();
+    });
+
+    it('clears a field when given null', () => {
+      const w = insertWord(db, { word: 'Haus', translation: 'casa', ...base });
+      expect(updateWord(db, w.id, { translation: null })!.translation).toBeNull();
+    });
+
+    it('trims surrounding whitespace from word and translation', () => {
+      const w = insertWord(db, { word: 'Haus', ...base });
+      const updated = updateWord(db, w.id, { word: '  Hund  ', translation: '  perro ' });
+      expect(updated!.word).toBe('Hund');
+      expect(updated!.translation).toBe('perro');
+    });
+
+    it('rejects an empty word and leaves the row unchanged', () => {
+      const w = insertWord(db, { word: 'Haus', ...base });
+      expect(() => updateWord(db, w.id, { word: '   ' })).toThrow('word must not be empty');
+      expect(getWordById(db, w.id)!.word).toBe('Haus');
+    });
+
+    it('returns null for an unknown id', () => {
+      expect(updateWord(db, 'no-such-id', { translation: 'casa' })).toBeNull();
+    });
+
+    it('with an empty patch returns the current word unchanged', () => {
+      const w = insertWord(db, { word: 'Haus', translation: 'casa', ...base });
+      expect(updateWord(db, w.id, {})).toEqual(getWordById(db, w.id));
+    });
+
+    it('ignores keys outside the allowlist', () => {
+      const w = insertWord(db, { word: 'Haus', ...base });
+      const updated = updateWord(db, w.id, { translation: 'casa', id: 'hijacked' } as any);
+      expect(updated!.id).toBe(w.id);
+      expect(updated!.translation).toBe('casa');
+    });
+
+    it('does not touch the SRS state', () => {
+      const w = insertWord(db, { word: 'Haus', ...base });
+      reviewWord(db, w.id, 'good', 5000);
+      const before = getWordById(db, w.id)!;
+      const after = updateWord(db, w.id, { translation: 'casa' })!;
+      expect(after.repetitions).toBe(before.repetitions);
+      expect(after.interval_days).toBe(before.interval_days);
+      expect(after.due_at).toBe(before.due_at);
+      expect(after.last_reviewed).toBe(before.last_reviewed);
     });
   });
 

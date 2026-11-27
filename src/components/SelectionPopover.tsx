@@ -1,4 +1,4 @@
-import { useEffect, useRef, useState } from 'react';
+import { useEffect, useLayoutEffect, useRef, useState } from 'react';
 
 export interface SelectionData {
   text: string;
@@ -15,30 +15,40 @@ interface Props {
   onDismiss: () => void;
 }
 
+const MARGIN = 8;
+
 export function SelectionPopover({ selection, onSave, onTranslate, onGrammar, onDismiss }: Props) {
   const ref = useRef<HTMLDivElement>(null);
-  const [position, setPosition] = useState<{ top: number; left: number }>({ top: 0, left: 0 });
+  const [position, setPosition] = useState<{ top: number; left: number } | null>(null);
 
-  useEffect(() => {
-    const popoverHeight = 44;
-    const margin = 8;
+  // selection.rect viene de getBoundingClientRect() (coordenadas de viewport) y el popover es
+  // position: fixed, así que todo se calcula en viewport (sin scrollX/scrollY). El tamaño real
+  // se mide tras el render; useLayoutEffect recoloca antes de pintar, sin parpadeo.
+  useLayoutEffect(() => {
+    const el = ref.current;
+    if (!el) return;
+    const width = el.offsetWidth;
+    const height = el.offsetHeight;
     const rect = selection.rect;
 
-    let top = rect.top - popoverHeight - margin;
-    if (top < window.scrollY + margin) {
-      top = rect.bottom + margin;
-    }
+    // Encima de la selección; si no cabe, debajo.
+    let top = rect.top - height - MARGIN;
+    if (top < MARGIN) top = rect.bottom + MARGIN;
+    top = Math.max(MARGIN, Math.min(top, window.innerHeight - height - MARGIN));
 
-    const left = Math.max(
-      window.scrollX + margin,
-      Math.min(
-        rect.left + rect.width / 2 - 100,
-        window.scrollX + window.innerWidth - 220,
-      ),
-    );
+    // Centrado sobre la selección, sin salirse del viewport.
+    const center = rect.left + rect.width / 2;
+    const left = Math.max(MARGIN, Math.min(center - width / 2, window.innerWidth - width - MARGIN));
 
     setPosition({ top, left });
   }, [selection]);
+
+  // Un popover fijo con un rect antiguo se separa del texto al hacer scroll: se cierra.
+  useEffect(() => {
+    const handleScroll = () => onDismiss();
+    window.addEventListener('scroll', handleScroll, { passive: true });
+    return () => window.removeEventListener('scroll', handleScroll);
+  }, [onDismiss]);
 
   useEffect(() => {
     const handleClickOutside = (e: MouseEvent) => {
@@ -62,7 +72,12 @@ export function SelectionPopover({ selection, onSave, onTranslate, onGrammar, on
     <div
       ref={ref}
       className="fixed z-[9999] flex gap-1 rounded-lg border border-zinc-700 bg-zinc-900 p-1 shadow-2xl light:border-zinc-300 light:bg-white"
-      style={{ top: `${position.top}px`, left: `${position.left}px`, minWidth: '200px' }}
+      style={{
+        top: position ? `${position.top}px` : undefined,
+        left: position ? `${position.left}px` : undefined,
+        visibility: position ? 'visible' : 'hidden',
+        minWidth: '200px',
+      }}
     >
       <button
         onMouseDown={(e) => e.preventDefault()}

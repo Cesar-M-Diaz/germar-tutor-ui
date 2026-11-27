@@ -1,7 +1,25 @@
 import type { APIRoute } from 'astro';
 import { getDb } from '../../../lib/database';
-import { insertWord, getWordsBySession, getAllWords } from '../../../lib/vocabulary';
+import {
+  insertWord,
+  getWordsBySession,
+  getAllWords,
+  normalizeOptionalText,
+  VOCAB_MAX_LENGTH,
+  type VocabTextField,
+} from '../../../lib/vocabulary';
 import { jsonError, methodNotAllowed } from '../../../lib/api';
+import type { NewVocabulary } from '../../../types/vocabulary';
+
+const OPTIONAL_TEXT_FIELDS: VocabTextField[] = ['translation', 'context', 'ai_note', 'cloze_sentence'];
+
+function isTextOrNull(value: unknown): value is string | null {
+  return value === null || typeof value === 'string';
+}
+
+function isLanguage(value: unknown): value is 'de' | 'es' {
+  return value === 'de' || value === 'es';
+}
 
 export const GET: APIRoute = async ({ url }) => {
   try {
@@ -22,31 +40,76 @@ export const GET: APIRoute = async ({ url }) => {
   }
 };
 
+/**
+ * POST /api/vocabulary — alta de una palabra. Solo se copian los campos conocidos
+ * (el resto del body se ignora); id, fechas y estado SRS los asigna el servidor.
+ */
 export const POST: APIRoute = async ({ request }) => {
-  let body;
+  let body: unknown;
   try {
     body = await request.json();
   } catch {
     return jsonError(400, 'Invalid JSON');
   }
+  if (typeof body !== 'object' || body === null || Array.isArray(body)) {
+    return jsonError(400, 'Body must be a JSON object');
+  }
+  const fields = body as Record<string, unknown>;
 
-  if (!body.word || !body.session_date || !body.session_topic) {
+  if (!fields.word || !fields.session_date || !fields.session_topic) {
     return jsonError(400, 'Missing required fields: word, session_date, session_topic');
   }
 
+  const { word, session_date, session_topic } = fields;
   if (
-    typeof body.word !== 'string' ||
-    typeof body.session_date !== 'string' ||
-    typeof body.session_topic !== 'string'
+    typeof word !== 'string' ||
+    typeof session_date !== 'string' ||
+    typeof session_topic !== 'string'
   ) {
     return jsonError(400, 'Invalid field types: word, session_date and session_topic must be strings');
   }
 
+  const trimmedWord = word.trim();
+  if (trimmedWord === '') return jsonError(400, 'Invalid field: word must not be empty');
+  if (trimmedWord.length > VOCAB_MAX_LENGTH.word) {
+    return jsonError(400, `Field too long: word (max ${VOCAB_MAX_LENGTH.word} characters)`);
+  }
+
+  const optional: Partial<Record<VocabTextField, string | null>> = {};
+  for (const field of OPTIONAL_TEXT_FIELDS) {
+    const raw = fields[field];
+    if (raw === undefined) continue;
+    if (!isTextOrNull(raw)) {
+      return jsonError(400, `Invalid field types: ${field} must be a string or null`);
+    }
+    const value = normalizeOptionalText(raw);
+    if (value !== null && value.length > VOCAB_MAX_LENGTH[field]) {
+      return jsonError(400, `Field too long: ${field} (max ${VOCAB_MAX_LENGTH[field]} characters)`);
+    }
+    optional[field] = value;
+  }
+
+  const language = fields.language ?? 'de';
+  if (!isLanguage(language)) {
+    return jsonError(400, 'Invalid field: language must be "de" or "es"');
+  }
+
+  const newWord: NewVocabulary = {
+    word: trimmedWord,
+    translation: optional.translation,
+    context: optional.context,
+    ai_note: optional.ai_note,
+    cloze_sentence: optional.cloze_sentence,
+    session_date,
+    session_topic,
+    language,
+  };
+
   try {
     const db = getDb();
-    const word = insertWord(db, body);
+    const created = insertWord(db, newWord);
 
-    return new Response(JSON.stringify(word), {
+    return new Response(JSON.stringify(created), {
       status: 201,
       headers: { 'Content-Type': 'application/json' },
     });

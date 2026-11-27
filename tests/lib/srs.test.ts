@@ -1,6 +1,7 @@
 import { describe, it, expect } from 'vitest';
 import { applyReview, FRESH_STATE, DAY_MS } from '../../src/lib/srs';
 import type { SrsState } from '../../src/lib/srs';
+import type { ReviewGrade } from '../../src/types/vocabulary';
 
 const NOW = 1_700_000_000_000;
 
@@ -64,7 +65,7 @@ describe('applyReview — grades', () => {
     const result = applyReview('hard', learned, NOW);
     expect(result.repetitions).toBe(3);
     expect(result.ease_factor).toBeCloseTo(2.35, 5);
-    expect(result.interval_days).toBeGreaterThanOrEqual(6);
+    expect(result.interval_days).toBe(7); // max(6 + 1, round(6 × 1.2))
   });
 
   it('always sets last_reviewed to now', () => {
@@ -112,5 +113,76 @@ describe('applyReview — easy on a fresh card', () => {
     const result = applyReview('easy', FRESH_STATE, NOW);
     expect(result.interval_days).toBe(1);
     expect(result.due_at).toBe(NOW + DAY_MS);
+  });
+});
+
+describe('applyReview — regressions: "hard" never stalls and "good" follows the interval', () => {
+  it('(a) four "hard" grades from fresh then "good" schedules at most 10 days (was 40)', () => {
+    let state: SrsState = FRESH_STATE;
+    for (let i = 0; i < 4; i++) {
+      state = applyReview('hard', state, NOW);
+    }
+    state = applyReview('good', state, NOW);
+    expect(state.interval_days).toBeGreaterThan(4);
+    expect(state.interval_days).toBeLessThanOrEqual(10);
+  });
+
+  it('(b) repeated "hard" strictly increases the interval on every grade', () => {
+    let state: SrsState = FRESH_STATE;
+    const intervals: number[] = [];
+    for (let i = 0; i < 8; i++) {
+      state = applyReview('hard', state, NOW);
+      intervals.push(state.interval_days);
+    }
+    expect(intervals[0]).toBe(1);
+    for (let i = 1; i < intervals.length; i++) {
+      expect(intervals[i]).toBeGreaterThan(intervals[i - 1]);
+    }
+  });
+
+  it('"hard" on a 1-day card moves it to 2 days instead of staying at 1', () => {
+    const oneDay: SrsState = { ease_factor: 2.5, interval_days: 1, repetitions: 1, due_at: NOW, last_reviewed: NOW };
+    expect(applyReview('hard', oneDay, NOW).interval_days).toBe(2);
+  });
+
+  it('"hard" on a long interval grows it by ×1.2', () => {
+    const long: SrsState = { ease_factor: 2.5, interval_days: 40, repetitions: 5, due_at: NOW, last_reviewed: NOW };
+    expect(applyReview('hard', long, NOW).interval_days).toBe(48);
+  });
+
+  it('(c) "good" ladder from a fresh card is 1 → 6 → 15 → 38 at ease 2.5', () => {
+    let state: SrsState = FRESH_STATE;
+    const intervals: number[] = [];
+    for (let i = 0; i < 4; i++) {
+      state = applyReview('good', state, NOW);
+      intervals.push(state.interval_days);
+    }
+    expect(intervals).toEqual([1, 6, 15, 38]);
+    expect(state.ease_factor).toBeCloseTo(2.5, 5);
+  });
+
+  it('(d) "good" and "easy" never shrink the interval, for any sequence', () => {
+    const sequences: ReviewGrade[][] = [
+      ['good', 'good', 'good', 'good', 'good', 'good'],
+      ['easy', 'easy', 'easy', 'easy', 'easy', 'easy'],
+      ['good', 'easy', 'good', 'easy', 'easy', 'good'],
+      ['easy', 'good', 'good', 'easy', 'good', 'easy'],
+    ];
+    for (const sequence of sequences) {
+      let state: SrsState = FRESH_STATE;
+      let previous = 0;
+      for (const grade of sequence) {
+        state = applyReview(grade, state, NOW);
+        expect(state.interval_days).toBeGreaterThanOrEqual(previous);
+        previous = state.interval_days;
+      }
+    }
+  });
+
+  it('a legacy card stuck at 1 day with many repetitions grows from its interval, not its repetition count', () => {
+    const legacy: SrsState = { ease_factor: 2.5, interval_days: 1, repetitions: 4, due_at: NOW, last_reviewed: NOW };
+    const result = applyReview('good', legacy, NOW);
+    expect(result.interval_days).toBeGreaterThanOrEqual(2);
+    expect(result.interval_days).toBeLessThanOrEqual(3);
   });
 });

@@ -1,7 +1,21 @@
 import type { APIRoute } from 'astro';
 import { generateText } from 'ai';
+import { loadAudioCues } from '../../../lib/sessions';
+import { getOutputDir } from '../../../lib/config';
 import { getModel, getProviderConfig } from '../../../lib/providers';
+import {
+  extractJson,
+  isNonEmptyString,
+  isRecord,
+  jsonError,
+  llmAbortSignal,
+  methodNotAllowed,
+} from '../../../lib/api';
 import type { EvaluateResponse } from '../../../types/comprehension';
+
+/** Límites del cuerpo: la ruta no debe servir de proxy LLM para textos arbitrarios. */
+const MAX_QUESTION_CHARS = 500;
+const MAX_ANSWER_CHARS = 2000;
 
 const SYSTEM_PROMPT = `Eres un evaluador de comprensión auditiva de alemán para hispanohablantes.
 El usuario escuchó un texto en alemán y responde en español a una pregunta sobre él.
@@ -10,17 +24,42 @@ Devuelves SIEMPRE JSON válido: {"correct": true|false, "feedback": "explicació
 Si es incorrecto o incompleto, feedback explica qué faltó o qué se malinterpretó, citando el dato del texto.`;
 
 export const POST: APIRoute = async ({ request }) => {
-  let body;
+  let body: unknown;
   try {
     body = await request.json();
   } catch {
     return jsonError(400, 'Invalid JSON');
   }
+  if (!isRecord(body)) return jsonError(400, 'Request body must be a JSON object');
 
-  const { question, userAnswer, germanText, providerId, modelId } = body;
-  if (!question || !userAnswer || !germanText || !providerId || !modelId) {
-    return jsonError(400, 'Missing required fields: question, userAnswer, germanText, providerId, modelId');
+  const { question, userAnswer, date, topic, part, providerId, modelId } = body;
+  if (
+    !isNonEmptyString(question) ||
+    !isNonEmptyString(userAnswer) ||
+    !isNonEmptyString(date) ||
+    !isNonEmptyString(topic) ||
+    !isNonEmptyString(part) ||
+    !isNonEmptyString(providerId) ||
+    !isNonEmptyString(modelId)
+  ) {
+    return jsonError(
+      400,
+      'Missing required fields: question, userAnswer, date, topic, part, providerId, modelId',
+    );
   }
+  if (question.length > MAX_QUESTION_CHARS) {
+    return jsonError(400, `question must be at most ${MAX_QUESTION_CHARS} characters`);
+  }
+  if (userAnswer.length > MAX_ANSWER_CHARS) {
+    return jsonError(400, `userAnswer must be at most ${MAX_ANSWER_CHARS} characters`);
+  }
+
+  // El texto alemán (fuente de verdad) se lee del feed, nunca del cliente.
+  const cues = loadAudioCues(getOutputDir(), date, topic, part);
+  if (!cues || !isNonEmptyString(cues.text)) {
+    return jsonError(404, 'No hay cues de alineación para esta parte (requiere audio regenerado).');
+  }
+  const germanText = cues.text;
 
   const providerConfig = getProviderConfig(providerId);
   if (!providerConfig) return jsonError(400, `Unknown provider: ${providerId}`);
@@ -40,15 +79,10 @@ export const POST: APIRoute = async ({ request }) => {
       prompt: `PREGUNTA: ${question}
 RESPUESTA DEL USUARIO: ${userAnswer}
 TEXTO EN ALEMÁN (fuente de verdad): ${germanText}`,
+      abortSignal: llmAbortSignal(request),
     });
 
-    const fenced = result.text.match(/```(?:json)?\s*([\s\S]*?)```/i);
-    const candidate = fenced ? fenced[1] : result.text;
-    const start = candidate.indexOf('{');
-    const end = candidate.lastIndexOf('}');
-    if (start === -1 || end === -1) throw new Error('No se halló JSON en la respuesta');
-    const parsed: unknown = JSON.parse(candidate.slice(start, end + 1));
-
+    const parsed = extractJson(result.text);
     if (!isRecord(parsed) || typeof parsed.correct !== 'boolean' || typeof parsed.feedback !== 'string') {
       return jsonError(
         502,
@@ -65,13 +99,4 @@ TEXTO EN ALEMÁN (fuente de verdad): ${germanText}`,
   }
 };
 
-function isRecord(value: unknown): value is Record<string, unknown> {
-  return typeof value === 'object' && value !== null && !Array.isArray(value);
-}
-
-function jsonError(status: number, error: string): Response {
-  return new Response(JSON.stringify({ error }), {
-    status,
-    headers: { 'Content-Type': 'application/json' },
-  });
-}
+export const ALL: APIRoute = () => methodNotAllowed(['POST']);

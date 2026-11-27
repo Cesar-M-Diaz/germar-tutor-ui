@@ -2,6 +2,7 @@ import { useState, useEffect, useCallback, useRef, useMemo } from 'react';
 import type { Session } from '../types/session';
 import type { ComprehensionMode, OpenQuestion, MCItem } from '../types/comprehension';
 import { generateQuestions, evaluateAnswer } from '../lib/comprehension';
+import { ModelSelector } from './ModelSelector';
 
 interface Props {
   sessions: Session[];
@@ -13,6 +14,21 @@ const MODES: { key: ComprehensionMode; label: string }[] = [
 ];
 
 const SPEEDS = [0.5, 0.75, 1];
+
+/** Clave de localStorage compartida con SessionContext ("providerId:modelId"). */
+const MODEL_STORAGE_KEY = 'germar-active-model';
+
+/** Modelo guardado; null si falta, está mal formado o el storage no está disponible. */
+function readSavedModel(): { providerId: string; modelId: string } | null {
+  try {
+    const saved = localStorage.getItem(MODEL_STORAGE_KEY);
+    const idx = saved ? saved.indexOf(':') : -1;
+    if (!saved || idx <= 0) return null;
+    return { providerId: saved.slice(0, idx), modelId: saved.slice(idx + 1) };
+  } catch {
+    return null;
+  }
+}
 
 function partNumber(file: string): number | null {
   const m = file.match(/-part(\d+)\.ogg$/);
@@ -36,17 +52,38 @@ export function ComprehensionView({ sessions }: Props) {
   const [partIndex, setPartIndex] = useState(0);
   const [mode, setMode] = useState<ComprehensionMode>('open');
 
-  // Modelo activo (leído del localStorage, escrito por SessionContext).
+  // Modelo activo: el guardado en localStorage o, si no hay ninguno, el primer
+  // proveedor disponible. ModelSelector elige su primer modelo al cargar la lista
+  // y reporta la selección con onSelect.
   const [providerId, setProviderId] = useState('');
   const [modelId, setModelId] = useState('');
   useEffect(() => {
-    const saved = localStorage.getItem('germar-active-model');
+    let cancelled = false;
+    const saved = readSavedModel();
     if (saved) {
-      const idx = saved.indexOf(':');
-      if (idx > 0) {
-        setProviderId(saved.slice(0, idx));
-        setModelId(saved.slice(idx + 1));
-      }
+      setProviderId(saved.providerId);
+      setModelId(saved.modelId);
+    } else {
+      fetch('/api/providers')
+        .then((r) => r.json())
+        .then((data: { providers?: { id: string }[] }) => {
+          const first = data.providers?.[0]?.id;
+          if (!cancelled && first) setProviderId(first);
+        })
+        .catch(() => {});
+    }
+    return () => {
+      cancelled = true;
+    };
+  }, []);
+
+  const handleSelectModel = useCallback((pid: string, mid: string) => {
+    setProviderId(pid);
+    setModelId(mid);
+    try {
+      localStorage.setItem(MODEL_STORAGE_KEY, `${pid}:${mid}`);
+    } catch {
+      // Sin storage, la selección vale solo para esta vista.
     }
   }, []);
 
@@ -109,8 +146,12 @@ export function ComprehensionView({ sessions }: Props) {
 
   return (
     <div className="mx-auto max-w-3xl">
-      {/* Panel de controles: selectores + modo + reproductor, todo alineado. */}
+      {/* Panel de controles: modelo + selectores + modo + reproductor, todo alineado. */}
       <div className="mb-6 rounded-xl border border-zinc-800 bg-zinc-900 p-4 light:border-zinc-200 light:bg-white">
+        <div className="mb-3 flex items-center gap-3 text-sm">
+          <span className="font-medium text-zinc-400 light:text-zinc-500">Modelo</span>
+          <ModelSelector activeProvider={providerId} activeModel={modelId} onSelect={handleSelectModel} />
+        </div>
         <div className="grid grid-cols-2 gap-3 sm:grid-cols-3">
           <label className="col-span-2 flex flex-col gap-1 text-sm sm:col-span-1">
             <span className="font-medium text-zinc-400 light:text-zinc-500">Sesión</span>
@@ -206,10 +247,19 @@ function MiniPlayer({ url }: { url: string }) {
   const [duration, setDuration] = useState(0);
   const [rate, setRate] = useState(0.75);
 
+  // La velocidad va en el elemento y también como default: al cargar un src
+  // nuevo el navegador reinicia playbackRate a defaultPlaybackRate (1.0), así
+  // que se reaplica en cada loadedmetadata para que UI y audio no diverjan.
   useEffect(() => {
     const a = audioRef.current;
     if (!a) return;
-    a.playbackRate = rate;
+    const apply = () => {
+      a.defaultPlaybackRate = rate;
+      a.playbackRate = rate;
+    };
+    apply();
+    a.addEventListener('loadedmetadata', apply);
+    return () => a.removeEventListener('loadedmetadata', apply);
   }, [rate]);
 
   useEffect(() => {
@@ -316,7 +366,7 @@ function OpenMode({
       return;
     }
     if (!providerId || !modelId) {
-      setError('Selecciona un modelo en una sesión primero (botón Asistente).');
+      setError('Selecciona un modelo arriba.');
       return;
     }
     setLoading(true);
@@ -344,7 +394,9 @@ function OpenMode({
         const res = await evaluateAnswer({
           question: q.question,
           userAnswer,
-          germanText,
+          date,
+          topic,
+          part,
           providerId,
           modelId,
         });
@@ -357,7 +409,7 @@ function OpenMode({
         setEvaluatingId(null);
       }
     },
-    [answers, germanText, providerId, modelId],
+    [answers, date, topic, part, providerId, modelId],
   );
 
   return (
@@ -434,7 +486,7 @@ function MCMode({
       return;
     }
     if (!providerId || !modelId) {
-      setError('Selecciona un modelo en una sesión primero (botón Asistente).');
+      setError('Selecciona un modelo arriba.');
       return;
     }
     setLoading(true);

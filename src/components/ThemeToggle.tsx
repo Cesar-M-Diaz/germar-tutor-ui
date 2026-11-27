@@ -4,17 +4,18 @@ export function ThemeToggle() {
   const [theme, setTheme] = useState<'dark' | 'light'>('dark');
 
   useEffect(() => {
-    const saved = localStorage.getItem('theme') as 'dark' | 'light' | null;
-    const initial = saved ?? 'dark';
-    setTheme(initial);
-    document.documentElement.classList.remove('dark', 'light');
-    document.documentElement.classList.add(initial);
+    // Layout's inline <head> script already applied the saved theme before paint; mirror it.
+    setTheme(document.documentElement.classList.contains('light') ? 'light' : 'dark');
   }, []);
 
   const toggle = () => {
     const next = theme === 'dark' ? 'light' : 'dark';
     setTheme(next);
-    localStorage.setItem('theme', next);
+    try {
+      localStorage.setItem('theme', next);
+    } catch {
+      /* storage unavailable: the theme still applies for this page */
+    }
     document.documentElement.classList.remove('dark', 'light');
     document.documentElement.classList.add(next);
   };

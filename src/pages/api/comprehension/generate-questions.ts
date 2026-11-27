@@ -3,6 +3,14 @@ import { generateText } from 'ai';
 import { loadAudioCues } from '../../../lib/sessions';
 import { getOutputDir } from '../../../lib/config';
 import { getModel, getProviderConfig } from '../../../lib/providers';
+import {
+  extractJson,
+  isNonEmptyString,
+  isRecord,
+  jsonError,
+  llmAbortSignal,
+  methodNotAllowed,
+} from '../../../lib/api';
 import type { GenerateResponse } from '../../../types/comprehension';
 
 const SYSTEM_PROMPT = `Eres un generador de ejercicios de comprensión auditiva de alemán para hispanohablantes.
@@ -28,10 +36,6 @@ Devuelve EXACTAMENTE este formato JSON:
 
 TEXTO:
 ${germanText}`;
-}
-
-function isRecord(value: unknown): value is Record<string, unknown> {
-  return typeof value === 'object' && value !== null && !Array.isArray(value);
 }
 
 type Validation<T> = { ok: true; value: T } | { ok: false; error: string };
@@ -77,30 +81,24 @@ function validateMcItems(raw: Record<string, unknown>): Validation<McItem[]> {
   return { ok: true, value: items as McItem[] };
 }
 
-/** Extrae el primer objeto JSON válido de un texto (tolera fences/explicaciones). */
-function extractJson(text: string): unknown {
-  const fenced = text.match(/```(?:json)?\s*([\s\S]*?)```/i);
-  const candidate = fenced ? fenced[1] : text;
-  const start = candidate.indexOf('{');
-  const end = candidate.lastIndexOf('}');
-  if (start === -1 || end === -1) throw new Error('No se halló JSON en la respuesta');
-  try {
-    return JSON.parse(candidate.slice(start, end + 1));
-  } catch {
-    throw new Error('JSON inválido en la respuesta del modelo');
-  }
-}
-
 export const POST: APIRoute = async ({ request }) => {
-  let body;
+  let body: unknown;
   try {
     body = await request.json();
   } catch {
     return jsonError(400, 'Invalid JSON');
   }
+  if (!isRecord(body)) return jsonError(400, 'Request body must be a JSON object');
 
   const { date, topic, part, mode, providerId, modelId } = body;
-  if (!date || !topic || !part || !mode || !providerId || !modelId) {
+  if (
+    !isNonEmptyString(date) ||
+    !isNonEmptyString(topic) ||
+    !isNonEmptyString(part) ||
+    !isNonEmptyString(mode) ||
+    !isNonEmptyString(providerId) ||
+    !isNonEmptyString(modelId)
+  ) {
     return jsonError(400, 'Missing required fields: date, topic, part, mode, providerId, modelId');
   }
   if (mode !== 'open' && mode !== 'mc') {
@@ -108,7 +106,7 @@ export const POST: APIRoute = async ({ request }) => {
   }
 
   const cues = loadAudioCues(getOutputDir(), date, topic, part);
-  if (!cues) {
+  if (!cues || !isNonEmptyString(cues.text)) {
     return jsonError(404, 'No hay cues de alineación para esta parte (requiere audio regenerado).');
   }
   const germanText = cues.text;
@@ -129,6 +127,7 @@ export const POST: APIRoute = async ({ request }) => {
       model,
       system: SYSTEM_PROMPT,
       prompt: mode === 'open' ? buildOpenPrompt(germanText) : buildMcPrompt(germanText),
+      abortSignal: llmAbortSignal(request),
     });
     const raw = extractJson(result.text);
     if (!isRecord(raw)) {
@@ -158,9 +157,4 @@ export const POST: APIRoute = async ({ request }) => {
   }
 };
 
-function jsonError(status: number, error: string): Response {
-  return new Response(JSON.stringify({ error }), {
-    status,
-    headers: { 'Content-Type': 'application/json' },
-  });
-}
+export const ALL: APIRoute = () => methodNotAllowed(['POST']);

@@ -7,10 +7,6 @@ import { remark } from 'remark';
 import html from 'remark-html';
 import remarkGfm from 'remark-gfm';
 
-export function getStaticPaths() {
-  return [];
-}
-
 const { date, topic } = Astro.params;
 if (!date || !topic) {
   return Astro.redirect('/404');

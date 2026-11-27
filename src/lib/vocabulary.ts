@@ -1,8 +1,26 @@
 import type { Database as DatabaseType } from 'better-sqlite3';
 import { v4 as uuidv4 } from 'uuid';
-import type { Vocabulary, NewVocabulary, ReviewGrade } from '../types/vocabulary';
+import type { Vocabulary, NewVocabulary, ReviewGrade, VocabularyPatch } from '../types/vocabulary';
 import { applyReview, FRESH_STATE } from './srs';
 import { recordActivity } from './stats';
+
+/** Longitudes máximas (caracteres) de los campos de texto; las rutas de API las validan. */
+export const VOCAB_MAX_LENGTH = {
+  word: 200,
+  translation: 500,
+  context: 2000,
+  cloze_sentence: 2000,
+  ai_note: 20000,
+} as const;
+
+export type VocabTextField = keyof typeof VOCAB_MAX_LENGTH;
+
+/** Texto opcional: null, undefined o solo espacios → null; si no, el texto recortado. */
+export function normalizeOptionalText(value: string | null | undefined): string | null {
+  if (value === null || value === undefined) return null;
+  const trimmed = value.trim();
+  return trimmed === '' ? null : trimmed;
+}
 
 export function insertWord(db: DatabaseType, input: NewVocabulary): Vocabulary {
   const id = uuidv4();
@@ -75,6 +93,46 @@ export function deleteWord(db: DatabaseType, id: string): boolean {
 export function getWordById(db: DatabaseType, id: string): Vocabulary | null {
   const row = db.prepare('SELECT * FROM vocabulary WHERE id = ?').get(id);
   return (row as Vocabulary | undefined) ?? null;
+}
+
+/** Columnas que `updateWord` puede escribir: allowlist, nunca input del usuario en el SQL. */
+const EDITABLE_COLUMNS = ['word', 'translation', 'context'] as const;
+type EditableColumn = (typeof EDITABLE_COLUMNS)[number];
+
+/**
+ * Actualiza solo los campos presentes en `patch` (undefined = no tocar). En
+ * translation/context, null o texto vacío borran el valor. `word` no puede
+ * quedar vacía (lanza). Devuelve la palabra actualizada o null si no existe.
+ * No toca el estado SRS ni registra actividad.
+ */
+export function updateWord(
+  db: DatabaseType,
+  id: string,
+  patch: VocabularyPatch,
+): Vocabulary | null {
+  const values: Partial<Record<EditableColumn, string | null>> = {};
+
+  if (patch.word !== undefined) {
+    const word = patch.word.trim();
+    if (word === '') throw new Error('word must not be empty');
+    values.word = word;
+  }
+  if (patch.translation !== undefined) {
+    values.translation = normalizeOptionalText(patch.translation);
+  }
+  if (patch.context !== undefined) {
+    values.context = normalizeOptionalText(patch.context);
+  }
+
+  const columns = EDITABLE_COLUMNS.filter((column) => column in values);
+  if (columns.length === 0) return getWordById(db, id);
+
+  const assignments = columns.map((column) => `${column} = @${column}`).join(', ');
+  const result = db
+    .prepare(`UPDATE vocabulary SET ${assignments} WHERE id = @id`)
+    .run({ ...values, id });
+
+  return result.changes === 0 ? null : getWordById(db, id);
 }
 
 /**

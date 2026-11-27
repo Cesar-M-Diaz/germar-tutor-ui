@@ -18,13 +18,23 @@ export interface Vocabulary {
 
 export interface NewVocabulary {
   word: string;
-  translation?: string;
-  context?: string;
-  ai_note?: string;
-  cloze_sentence?: string;
+  translation?: string | null;
+  context?: string | null;
+  ai_note?: string | null;
+  cloze_sentence?: string | null;
   session_date: string;
   session_topic: string;
   language?: string;
+}
+
+/**
+ * Campos editables de una palabra (PATCH /api/vocabulary/:id). Solo se modifican
+ * los presentes. En translation/context, `null` o texto vacío borran el valor.
+ */
+export interface VocabularyPatch {
+  word?: string;
+  translation?: string | null;
+  context?: string | null;
 }
 
 /** SM-2 review grade (Again = forgot, Easy = trivial). */

@@ -141,7 +141,11 @@ function extractFirstHeading(filePath: string | null): string | null {
 }
 
 function buildSession(group: FileGroup, lastSession: LastSessionJson | null, outputDir: string): Session {
-  const isLast = lastSession?.date === group.date && lastSession?.text_files.es?.startsWith(`${group.date}-${group.topic}`);
+  // Exact match on the es file name: a prefix match would let `ai` claim `ai-ethics`.
+  // `.last-session.json` comes from an external system, so text_files may be missing.
+  const isLast =
+    lastSession?.date === group.date &&
+    lastSession?.text_files?.es === `${group.date}-${group.topic}-es.md`;
 
   const fallbackEs = group.es?.replace(/\.md$/, '') ?? `${group.date}-${group.topic}`;
   const fallbackDe = group.de?.replace(/\.md$/, '') ?? `${group.date}-${group.topic}`;

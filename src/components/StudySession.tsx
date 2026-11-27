@@ -1,6 +1,7 @@
-import { useState, useCallback } from 'react';
+import { useState, useCallback, useEffect, useRef } from 'react';
 import { BilingualReader, clearReaderSelection } from './BilingualReader';
 import { SelectionPopover, type SelectionData } from './SelectionPopover';
+import { VOCAB_CHANGED_EVENT } from './StudyDrawer';
 import { buildCloze } from '../lib/cloze';
 
 interface Props {
@@ -13,42 +14,75 @@ interface Props {
   onGrammar: (text: string, rect: DOMRect) => void;
 }
 
+interface Toast {
+  kind: 'ok' | 'error';
+  message: string;
+}
+
+const TOAST_MS = 2500;
+
 export function StudySession({ htmlEs, htmlDe, germanOnly, sessionDate, sessionTopic, onTranslate, onGrammar }: Props) {
   const [selection, setSelection] = useState<SelectionData | null>(null);
+  const [toast, setToast] = useState<Toast | null>(null);
+  const toastTimerRef = useRef<number | null>(null);
+
+  const showToast = useCallback((next: Toast) => {
+    setToast(next);
+    if (toastTimerRef.current !== null) window.clearTimeout(toastTimerRef.current);
+    toastTimerRef.current = window.setTimeout(() => setToast(null), TOAST_MS);
+  }, []);
+
+  useEffect(() => {
+    return () => {
+      if (toastTimerRef.current !== null) window.clearTimeout(toastTimerRef.current);
+    };
+  }, []);
 
   const handleSelect = useCallback((sel: SelectionData | null) => {
     setSelection(sel);
+  }, []);
+
+  const dismissSelection = useCallback(() => {
+    clearReaderSelection();
+    setSelection(null);
   }, []);
 
   const handleSave = useCallback(async (sel: SelectionData) => {
     const blockText = getBlockText(sel.range);
     const cloze = blockText ? buildCloze(blockText, sel.text) : null;
 
-    await fetch('/api/vocabulary', {
-      method: 'POST',
-      headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify({
-        word: sel.text,
-        cloze_sentence: cloze?.cloze_sentence,
-        session_date: sessionDate,
-        session_topic: sessionTopic,
-      }),
-    });
-    clearReaderSelection();
-    setSelection(null);
-  }, [sessionDate, sessionTopic]);
+    // Cierra el popover ya: así un segundo toque no guarda la misma palabra dos veces.
+    dismissSelection();
+
+    try {
+      const res = await fetch('/api/vocabulary', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({
+          word: sel.text,
+          language: sel.language,
+          cloze_sentence: cloze?.cloze_sentence,
+          session_date: sessionDate,
+          session_topic: sessionTopic,
+        }),
+      });
+      if (!res.ok) throw new Error(`HTTP ${res.status}`);
+      window.dispatchEvent(new Event(VOCAB_CHANGED_EVENT));
+      showToast({ kind: 'ok', message: 'Guardada ✓' });
+    } catch {
+      showToast({ kind: 'error', message: 'No se pudo guardar' });
+    }
+  }, [sessionDate, sessionTopic, dismissSelection, showToast]);
 
   const handleTranslate = useCallback((sel: SelectionData) => {
     onTranslate(sel.text, sel.rect);
-    clearReaderSelection();
-    setSelection(null);
-  }, [onTranslate]);
+    dismissSelection();
+  }, [onTranslate, dismissSelection]);
 
   const handleGrammar = useCallback((sel: SelectionData) => {
     onGrammar(sel.text, sel.rect);
-    clearReaderSelection();
-    setSelection(null);
-  }, [onGrammar]);
+    dismissSelection();
+  }, [onGrammar, dismissSelection]);
 
   return (
     <>
@@ -64,8 +98,19 @@ export function StudySession({ htmlEs, htmlDe, germanOnly, sessionDate, sessionT
           onSave={handleSave}
           onTranslate={handleTranslate}
           onGrammar={handleGrammar}
-          onDismiss={() => { clearReaderSelection(); setSelection(null); }}
+          onDismiss={dismissSelection}
         />
+      )}
+      {toast && (
+        <div
+          role="status"
+          aria-live="polite"
+          className={`fixed bottom-28 left-1/2 z-[9999] -translate-x-1/2 rounded-md px-4 py-2 text-sm font-medium text-white shadow-lg ${
+            toast.kind === 'ok' ? 'bg-emerald-600' : 'bg-red-600'
+          }`}
+        >
+          {toast.message}
+        </div>
       )}
     </>
   );

@@ -124,6 +124,55 @@ describe('scanSessions cache', () => {
   });
 });
 
+describe('scanSessions last-session metadata', () => {
+  it('applies last-session metadata only to the topic it points at', () => {
+    const dir = makeTempFeed();
+    fs.writeFileSync(path.join(dir, '2026-01-01-ai-es.md'), '# Titulo IA\n\nContenido.');
+    fs.writeFileSync(path.join(dir, '2026-01-01-ai-de.md'), '# Titel KI\n\nInhalt.');
+    fs.writeFileSync(path.join(dir, '2026-01-01-ai-ethics-es.md'), '# Titulo etica\n\nContenido.');
+    fs.writeFileSync(path.join(dir, '2026-01-01-ai-ethics-de.md'), '# Titel Ethik\n\nInhalt.');
+    fs.writeFileSync(
+      path.join(dir, '.last-session.json'),
+      JSON.stringify({
+        date: '2026-01-01',
+        title_es: 'Etica de la IA',
+        title_de: 'KI-Ethik',
+        word_count: 800,
+        difficulty_level: 'B2',
+        text_files: { es: '2026-01-01-ai-ethics-es.md', de: '2026-01-01-ai-ethics-de.md' },
+      }),
+    );
+
+    const sessions = scanSessions(dir);
+    const ethics = sessions.find((s) => s.topic === 'ai-ethics');
+    const ai = sessions.find((s) => s.topic === 'ai');
+
+    expect(ethics).toMatchObject({
+      titleEs: 'Etica de la IA',
+      titleDe: 'KI-Ethik',
+      wordCount: 800,
+      difficultyLevel: 'B2',
+    });
+    expect(ai).toMatchObject({ titleEs: 'Titulo IA', titleDe: 'Titel KI' });
+    expect(ai?.wordCount).toBeUndefined();
+    expect(ai?.difficultyLevel).toBeUndefined();
+  });
+
+  it('does not throw when .last-session.json has no text_files', () => {
+    const dir = makeTempFeed();
+    fs.writeFileSync(path.join(dir, '2026-01-01-ai-es.md'), '# Titulo IA\n\nContenido.');
+    fs.writeFileSync(
+      path.join(dir, '.last-session.json'),
+      JSON.stringify({ date: '2026-01-01', title_es: 'Etica de la IA', title_de: 'KI-Ethik' }),
+    );
+
+    expect(() => scanSessions(dir)).not.toThrow();
+    const sessions = scanSessions(dir);
+    expect(sessions).toHaveLength(1);
+    expect(sessions[0].titleEs).toBe('Titulo IA');
+  });
+});
+
 describe('loadSession', () => {
   it('returns null for missing session', () => {
     const session = loadSession(FIXTURE_DIR, '2026-01-01', 'missing');

@@ -106,6 +106,12 @@ export function openDatabase(dbPath: string): DatabaseType {
     fs.mkdirSync(path.dirname(dbPath), { recursive: true });
   }
   const db = new Database(dbPath);
+  if (dbPath !== ':memory:') {
+    // better-sqlite3 already defaults to 5s; set it explicitly so lock waits don't rely on that default.
+    db.pragma('busy_timeout = 5000');
+    // WAL lets SSR reads and API writes overlap instead of blocking each other.
+    db.pragma('journal_mode = WAL');
+  }
   db.exec(SCHEMA_SQL);
   runMigrations(db);
   db.exec(INDEX_SQL);

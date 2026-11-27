@@ -100,4 +100,16 @@ describe('openDatabase', () => {
     migrated.close();
     fs.rmSync(tempDir, { recursive: true, force: true });
   });
+
+  it('opens file-backed databases in WAL mode with a 5s busy timeout', () => {
+    const tempDir = fs.mkdtempSync(path.join(os.tmpdir(), 'wal-mode-'));
+    const db = openDatabase(path.join(tempDir, 'vocab.db'));
+    try {
+      expect(db.pragma('journal_mode', { simple: true })).toBe('wal');
+      expect(db.pragma('busy_timeout', { simple: true })).toBe(5000);
+    } finally {
+      db.close();
+      fs.rmSync(tempDir, { recursive: true, force: true });
+    }
+  });
 });

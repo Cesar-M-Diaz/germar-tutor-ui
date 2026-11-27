@@ -16,6 +16,19 @@ const { title = 'German Learning Feed', hideHeader = false, fullBleed = false } 
   <head>
     <meta charset="UTF-8" />
     <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+    <!-- Blocking, before first paint: applies the saved theme so light-mode users don't get a dark flash on each navigation. -->
+    <script is:inline>
+      (function () {
+        var theme = 'dark';
+        try {
+          if (localStorage.getItem('theme') === 'light') theme = 'light';
+        } catch (e) {
+          /* storage unavailable (private mode): keep the dark default */
+        }
+        document.documentElement.classList.remove('dark', 'light');
+        document.documentElement.classList.add(theme);
+      })();
+    </script>
     <title>{title}</title>
   </head>
   <body class="min-h-screen">
@@ -23,7 +36,16 @@ const { title = 'German Learning Feed', hideHeader = false, fullBleed = false } 
       <header class="sticky top-0 z-10 border-b border-zinc-800 bg-zinc-950/90 px-4 py-4 backdrop-blur sm:px-6 light:border-zinc-200 light:bg-white/90">
         <div class="mx-auto flex max-w-6xl items-center justify-between gap-2">
           <a href="/" class="text-lg font-bold sm:text-xl">German Learning Feed</a>
-          <ThemeToggle client:load />
+          <div class="flex items-center gap-3">
+            <!-- Janitor tool: muted on purpose, it is not part of the study flow. -->
+            <a
+              href="/admin"
+              class="text-xs text-zinc-500 transition hover:text-zinc-300 light:text-zinc-400 light:hover:text-zinc-600"
+            >
+              Admin
+            </a>
+            <ThemeToggle client:load />
+          </div>
         </div>
       </header>
     )}

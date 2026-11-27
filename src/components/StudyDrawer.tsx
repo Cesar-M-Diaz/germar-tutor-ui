@@ -12,6 +12,9 @@ export interface DrawerSeed {
   rect: DOMRect;
 }
 
+/** Evento de window: el vocabulario cambió fuera de este drawer (p. ej. guardar desde el lector). */
+export const VOCAB_CHANGED_EVENT = 'vocab:changed';
+
 interface VocabWord {
   id: string;
   word: string;
@@ -62,10 +65,18 @@ export function StudyDrawer({
 }: Props) {
   const [tab, setTab] = useState<'chat' | 'vocab'>('chat');
   const [vocab, setVocab] = useState<VocabWord[]>([]);
+  const [vocabError, setVocabError] = useState<string | null>(null);
+  const [pendingDeleteId, setPendingDeleteId] = useState<string | null>(null);
   const [saveTarget, setSaveTarget] = useState<{ text: string; mode: string } | null>(null);
   const [saving, setSaving] = useState(false);
   const [saveError, setSaveError] = useState<string | null>(null);
+  const [savedFlash, setSavedFlash] = useState(false);
   const [input, setInput] = useState('');
+
+  const messagesRef = useRef<HTMLDivElement>(null);
+  const flashTimerRef = useRef<number | null>(null);
+  // Verdadero tras "Detener": la respuesta queda incompleta y no se puede guardar.
+  const stoppedRef = useRef(false);
 
   const providerRef = useRef(activeProvider);
   const modelRef = useRef(activeModel);
@@ -103,17 +114,45 @@ export function StudyDrawer({
   const isLoading = status === 'submitted' || status === 'streaming';
 
   const loadVocab = useCallback(async () => {
-    const res = await fetch(`/api/vocabulary?date=${sessionDate}&topic=${sessionTopic}`);
-    const data = await res.json();
-    setVocab(data.words ?? []);
+    try {
+      const res = await fetch(
+        `/api/vocabulary?date=${encodeURIComponent(sessionDate)}&topic=${encodeURIComponent(sessionTopic)}`,
+      );
+      if (!res.ok) throw new Error(`HTTP ${res.status}`);
+      const data = await res.json();
+      setVocab(data.words ?? []);
+      setVocabError(null);
+    } catch {
+      setVocabError('No se pudieron cargar las palabras.');
+    }
   }, [sessionDate, sessionTopic]);
 
+  // Al abrir: carga el vocabulario (así "Palabras (N)" es real sin entrar en la pestaña)
+  // y sitúa el chat al final de la conversación que se conserva.
   useEffect(() => {
-    if (open && tab === 'vocab') loadVocab();
-  }, [open, tab, loadVocab]);
+    if (!open) return;
+    loadVocab();
+    const el = messagesRef.current;
+    if (el) el.scrollTop = el.scrollHeight;
+  }, [open, loadVocab]);
+
+  useEffect(() => {
+    const refresh = () => {
+      loadVocab();
+    };
+    window.addEventListener(VOCAB_CHANGED_EVENT, refresh);
+    return () => window.removeEventListener(VOCAB_CHANGED_EVENT, refresh);
+  }, [loadVocab]);
+
+  useEffect(() => {
+    return () => {
+      if (flashTimerRef.current !== null) window.clearTimeout(flashTimerRef.current);
+    };
+  }, []);
 
   useEffect(() => {
     if (seed) {
+      stoppedRef.current = false;
       setTab('chat');
       const prompt =
         seed.mode === 'translate'
@@ -125,7 +164,8 @@ export function StudyDrawer({
   }, [seed, sendMessage]);
 
   const handleSaveFromChat = async (aiResponse: string) => {
-    if (!saveTarget || saving) return;
+    const target = saveTarget;
+    if (!target || saving) return;
     setSaving(true);
     setSaveError(null);
     try {
@@ -133,17 +173,21 @@ export function StudyDrawer({
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify({
-          word: saveTarget.text,
+          word: target.text,
           ai_note: aiResponse,
           session_date: sessionDate,
           session_topic: sessionTopic,
         }),
       });
       if (!res.ok) throw new Error(`HTTP ${res.status}`);
-      setSaveTarget(null);
+      // Solo limpia el objetivo si no lo reemplazó otro seed mientras se guardaba.
+      setSaveTarget((current) => (current === target ? null : current));
+      setSavedFlash(true);
+      if (flashTimerRef.current !== null) window.clearTimeout(flashTimerRef.current);
+      flashTimerRef.current = window.setTimeout(() => setSavedFlash(false), 2000);
       loadVocab();
     } catch (err) {
-      // Conserva saveTarget para poder reintentar; no se limpia la selección.
+      // Conserva saveTarget para poder reintentar.
       setSaveError(err instanceof Error ? err.message : 'Error al guardar');
     } finally {
       setSaving(false);
@@ -151,16 +195,31 @@ export function StudyDrawer({
   };
 
   const handleDeleteVocab = async (id: string) => {
-    await fetch(`/api/vocabulary/${id}`, { method: 'DELETE' });
-    loadVocab();
+    setPendingDeleteId(null);
+    setVocabError(null);
+    try {
+      const res = await fetch(`/api/vocabulary/${id}`, { method: 'DELETE' });
+      // 404: la palabra ya no existe; se refresca la lista igualmente.
+      if (!res.ok && res.status !== 404) throw new Error(`HTTP ${res.status}`);
+      loadVocab();
+    } catch {
+      setVocabError('No se pudo eliminar la palabra. Inténtalo de nuevo.');
+    }
   };
 
   const handleSubmit = (e: React.SyntheticEvent) => {
     e.preventDefault();
     if (!input.trim() || isLoading) return;
     clearError();
+    // Una pregunta libre no es sobre la palabra del seed: su respuesta ya no se guarda como esa palabra.
+    setSaveTarget(null);
     sendMessage({ text: input });
     setInput('');
+  };
+
+  const handleStop = () => {
+    stoppedRef.current = true;
+    stop();
   };
 
   const handleInputChange = (e: React.ChangeEvent<HTMLInputElement>) => {
@@ -172,6 +231,15 @@ export function StudyDrawer({
 
   const lastAiMessage = [...messages].reverse().find((m) => m.role === 'assistant');
   const lastAiText = lastAiMessage ? getMessageText(lastAiMessage) : '';
+  // Solo se ofrece guardar una respuesta completa y de la pregunta más reciente: ni en streaming,
+  // ni con error, ni detenida, ni mientras aún se envía un seed nuevo (último mensaje = usuario).
+  const lastMessage = messages[messages.length - 1];
+  const canSave =
+    status === 'ready' &&
+    !stoppedRef.current &&
+    saveTarget !== null &&
+    lastMessage?.role === 'assistant' &&
+    lastAiText.length > 0;
 
   return (
     <aside data-testid="chat-drawer" className="flex h-full w-full flex-col overflow-hidden bg-zinc-950 light:bg-white">
@@ -251,7 +319,7 @@ export function StudyDrawer({
             </div>
           </div>
 
-          <div className="flex-1 min-h-0 overflow-y-auto px-5 py-4">
+          <div ref={messagesRef} className="flex-1 min-h-0 overflow-y-auto px-5 py-4">
             {messages.length === 0 && (
               <p className="text-sm text-zinc-500">
                 Selecciona texto en el lector y pulsa Traducir o Gramática, o escribe una pregunta.
@@ -280,7 +348,7 @@ export function StudyDrawer({
             {isLoading && (
               <div className="mb-4 text-sm text-zinc-500">La IA está escribiendo…</div>
             )}
-            {saveTarget && lastAiText && (
+            {canSave && (
               <button
                 onClick={() => handleSaveFromChat(lastAiText)}
                 disabled={saving}
@@ -288,6 +356,11 @@ export function StudyDrawer({
               >
                 {saving ? 'Guardando…' : 'Guardar palabra'}
               </button>
+            )}
+            {savedFlash && (
+              <div role="status" className="mb-4 text-sm font-medium text-emerald-400">
+                Guardada ✓
+              </div>
             )}
             {saveError && (
               <div className="mb-4 rounded-md border border-red-900/50 bg-red-900/20 px-3 py-2 text-sm text-red-200">
@@ -323,7 +396,7 @@ export function StudyDrawer({
             {status === 'streaming' && (
               <button
                 type="button"
-                onClick={stop}
+                onClick={handleStop}
                 className="rounded-lg bg-red-500 px-4 py-2 text-sm text-white hover:bg-red-600"
               >
                 Detener
@@ -335,6 +408,11 @@ export function StudyDrawer({
 
       {tab === 'vocab' && (
         <div className="flex-1 min-h-0 overflow-y-auto px-5 py-4">
+          {vocabError && (
+            <div role="alert" className="mb-4 rounded-md border border-red-900/50 bg-red-900/20 px-3 py-2 text-sm text-red-200">
+              {vocabError}
+            </div>
+          )}
           {vocab.length === 0 ? (
             <p className="text-sm text-zinc-500">
               No hay palabras guardadas para esta sesión todavía.
@@ -354,12 +432,31 @@ export function StudyDrawer({
                     <div className="mt-1 text-xs italic text-zinc-600">{w.context}</div>
                   )}
                 </div>
-                <button
-                  onClick={() => handleDeleteVocab(w.id)}
-                  className="ml-2 text-sm text-zinc-600 hover:text-red-400"
-                >
-                  Eliminar
-                </button>
+                {pendingDeleteId === w.id ? (
+                  <div className="ml-2 flex shrink-0 items-center gap-1 text-sm">
+                    <span className="text-zinc-400">¿Eliminar?</span>
+                    <button
+                      onClick={() => handleDeleteVocab(w.id)}
+                      className="rounded px-2 py-1 font-medium text-red-400 hover:bg-red-900/30"
+                    >
+                      Sí
+                    </button>
+                    <span className="text-zinc-600">/</span>
+                    <button
+                      onClick={() => setPendingDeleteId(null)}
+                      className="rounded px-2 py-1 text-zinc-400 hover:bg-zinc-800"
+                    >
+                      No
+                    </button>
+                  </div>
+                ) : (
+                  <button
+                    onClick={() => setPendingDeleteId(w.id)}
+                    className="ml-2 shrink-0 text-sm text-zinc-600 hover:text-red-400"
+                  >
+                    Eliminar
+                  </button>
+                )}
               </div>
             ))
           )}

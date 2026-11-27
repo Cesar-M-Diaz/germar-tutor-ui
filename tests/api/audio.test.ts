@@ -31,7 +31,7 @@ describe('GET /api/audio/[date]/[topic]/[part]', () => {
     expect(Number(response.headers.get('Content-Length'))).toBe(AUDIO_SIZE);
     expect(response.headers.get('Accept-Ranges')).toBe('bytes');
     expect(response.headers.get('ETag')).toBe(ETAG);
-    expect(response.headers.get('Cache-Control')).toBe('public, max-age=86400');
+    expect(response.headers.get('Cache-Control')).toBe('no-cache');
     const body = new Uint8Array(await response.arrayBuffer());
     expect(body.length).toBe(AUDIO_SIZE);
   });
@@ -40,6 +40,18 @@ describe('GET /api/audio/[date]/[topic]/[part]', () => {
     const response = await getAudio({ 'If-None-Match': ETAG });
     expect(response.status).toBe(304);
     expect(await response.text()).toBe('');
+  });
+
+  it('revalidates on every use: no-cache, and a matching If-None-Match still gets a 304', async () => {
+    const full = await getAudio();
+    expect(full.status).toBe(200);
+    expect(full.headers.get('Cache-Control')).toBe('no-cache');
+    await full.arrayBuffer();
+
+    const revalidated = await getAudio({ 'If-None-Match': ETAG });
+    expect(revalidated.status).toBe(304);
+    expect(revalidated.headers.get('Cache-Control')).toBe('no-cache');
+    expect(await revalidated.text()).toBe('');
   });
 
   it('returns 304 for If-None-Match: *', async () => {

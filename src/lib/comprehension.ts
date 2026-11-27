@@ -25,10 +25,13 @@ export async function generateQuestions(body: {
   return (await res.json()) as GenerateResponse;
 }
 
+/** El texto alemán lo carga el servidor desde el feed (date/topic/part), nunca el cliente. */
 export async function evaluateAnswer(body: {
   question: string;
   userAnswer: string;
-  germanText: string;
+  date: string;
+  topic: string;
+  part: string;
   providerId: string;
   modelId: string;
 }): Promise<EvaluateResponse> {

@@ -4,64 +4,57 @@ import { loadSession } from '../../lib/sessions';
 import { getOutputDir } from '../../lib/config';
 import { buildReasoningProviderOptions, getModel, getProviderConfig, isReasoningEffort } from '../../lib/providers';
 import { buildSystemPrompt } from '../../lib/chat';
+import { isNonEmptyString, isRecord, jsonError, methodNotAllowed } from '../../lib/api';
 
-function jsonResponse(body: Record<string, unknown>, status: number): Response {
-  return new Response(JSON.stringify(body), {
-    status,
-    headers: { 'Content-Type': 'application/json' },
-  });
-}
+/** Máximo de mensajes del historial por petición. */
+const MAX_MESSAGES = 200;
 
 export const POST: APIRoute = async ({ request }) => {
-  let body;
+  let body: unknown;
   try {
     body = await request.json();
   } catch {
-    return new Response(JSON.stringify({ error: 'Invalid JSON' }), {
-      status: 400,
-      headers: { 'Content-Type': 'application/json' },
-    });
+    return jsonError(400, 'Invalid JSON');
   }
+  if (!isRecord(body)) return jsonError(400, 'Request body must be a JSON object');
 
   const { messages, providerId, modelId, sessionDate, sessionTopic, reasoningEffort } = body;
 
-  if (!messages || !providerId || !modelId || !sessionDate || !sessionTopic) {
-    return new Response(
-      JSON.stringify({ error: 'Missing required fields: messages, providerId, modelId, sessionDate, sessionTopic' }),
-      { status: 400, headers: { 'Content-Type': 'application/json' } },
-    );
+  if (
+    !messages ||
+    !isNonEmptyString(providerId) ||
+    !isNonEmptyString(modelId) ||
+    !isNonEmptyString(sessionDate) ||
+    !isNonEmptyString(sessionTopic)
+  ) {
+    return jsonError(400, 'Missing required fields: messages, providerId, modelId, sessionDate, sessionTopic');
+  }
+  if (!Array.isArray(messages) || messages.length === 0 || messages.length > MAX_MESSAGES) {
+    return jsonError(400, `messages must be a non-empty array with at most ${MAX_MESSAGES} entries`);
   }
 
   // undefined and null both mean Auto (no reasoning option); anything else
   // must be a valid low | medium | high.
   if (reasoningEffort != null && !isReasoningEffort(reasoningEffort)) {
-    return new Response(JSON.stringify({ error: 'Invalid reasoningEffort: expected low, medium, or high' }), {
-      status: 400,
-      headers: { 'Content-Type': 'application/json' },
-    });
+    return jsonError(400, 'Invalid reasoningEffort: expected low, medium, or high');
   }
 
   const providerConfig = getProviderConfig(providerId);
-  if (!providerConfig) {
-    return new Response(JSON.stringify({ error: `Unknown provider: ${providerId}` }), {
-      status: 400,
-      headers: { 'Content-Type': 'application/json' },
-    });
-  }
+  if (!providerConfig) return jsonError(400, `Unknown provider: ${providerId}`);
 
   let session;
   try {
     session = loadSession(getOutputDir(), sessionDate, sessionTopic);
   } catch (err) {
     console.error('[chat] loadSession error:', err);
-    return jsonResponse({ error: 'Failed to load session content' }, 500);
+    return jsonError(500, 'Failed to load session content');
   }
   if (!session) {
-    return jsonResponse({ error: `Session not found: ${sessionDate}/${sessionTopic}` }, 404);
+    return jsonError(404, `Session not found: ${sessionDate}/${sessionTopic}`);
   }
   const systemPrompt = buildSystemPrompt({
-    contentDe: session?.contentDe ?? null,
-    contentEs: session?.contentEs ?? null,
+    contentDe: session.contentDe,
+    contentEs: session.contentEs,
   });
 
   let model;
@@ -69,7 +62,7 @@ export const POST: APIRoute = async ({ request }) => {
     model = getModel(providerId, modelId);
   } catch (err) {
     console.error('[chat] getModel error:', err);
-    return jsonResponse({ error: 'Model configuration error' }, 400);
+    return jsonError(400, 'Model configuration error');
   }
 
   try {
@@ -78,7 +71,9 @@ export const POST: APIRoute = async ({ request }) => {
       model,
       system: systemPrompt,
       messages: modelMessages,
-      ...(reasoningEffort != null
+      // Si el navegador cancela (stop o cierre), también se aborta la petición upstream.
+      abortSignal: request.signal,
+      ...(isReasoningEffort(reasoningEffort)
         ? { providerOptions: buildReasoningProviderOptions(providerId, reasoningEffort) }
         : {}),
     });
@@ -91,6 +86,8 @@ export const POST: APIRoute = async ({ request }) => {
     });
   } catch (err) {
     console.error('[chat] streamText error:', err);
-    return jsonResponse({ error: 'Failed to start chat stream' }, 500);
+    return jsonError(500, 'Failed to start chat stream');
   }
 };
+
+export const ALL: APIRoute = () => methodNotAllowed(['POST']);
