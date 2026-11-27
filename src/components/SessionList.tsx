@@ -1,6 +1,8 @@
 import { useMemo, useState, useEffect } from 'react';
 import type { Session } from '../types/session';
 import { SessionCard } from './SessionCard';
+import { Pagination } from './Pagination';
+import { paginate } from '../lib/pagination';
 
 interface Props {
   sessions: Session[];
@@ -36,16 +38,10 @@ export function SessionList({ sessions }: Props) {
     setPage(1);
   }, [query, selectedTopic]);
 
-  const totalPages = Math.max(1, Math.ceil(filtered.length / PAGE_SIZE));
-  const currentPage = Math.min(page, totalPages);
-  const start = (currentPage - 1) * PAGE_SIZE;
-  const pageItems = filtered.slice(start, start + PAGE_SIZE);
+  const { items: pageItems, page: currentPage, totalPages } = paginate(filtered, page, PAGE_SIZE);
 
   const activeBtn = 'bg-zinc-100 text-zinc-900 light:bg-zinc-900 light:text-white';
   const inactiveBtn = 'bg-zinc-800 text-zinc-300 light:bg-zinc-100 light:text-zinc-600';
-
-  // Compact page-number window around the current page (e.g. 1 … 4 5 [6] 7 8 … 12).
-  const pageNumbers = buildPageWindow(currentPage, totalPages);
 
   return (
     <div>
@@ -86,67 +82,10 @@ export function SessionList({ sessions }: Props) {
             ))}
           </div>
 
-          {totalPages > 1 && (
-            <nav className="mt-8 flex flex-wrap items-center justify-center gap-2" aria-label="Paginación">
-              <button
-                onClick={() => setPage((p) => Math.max(1, p - 1))}
-                disabled={currentPage === 1}
-                className="rounded-md px-3 py-1.5 text-sm text-zinc-300 hover:bg-zinc-800 disabled:cursor-not-allowed disabled:opacity-30 light:text-zinc-700 light:hover:bg-zinc-100"
-              >
-                ← Anterior
-              </button>
-
-              {pageNumbers.map((n, i) =>
-                n === null ? (
-                  <span key={`gap-${i}`} className="px-1 text-zinc-600">…</span>
-                ) : (
-                  <button
-                    key={n}
-                    onClick={() => setPage(n)}
-                    aria-current={n === currentPage ? 'page' : undefined}
-                    className={`min-w-[2rem] rounded-md px-2 py-1.5 text-sm ${
-                      n === currentPage
-                        ? 'bg-indigo-500 font-semibold text-white'
-                        : 'text-zinc-300 hover:bg-zinc-800 light:text-zinc-700 light:hover:bg-zinc-100'
-                    }`}
-                  >
-                    {n}
-                  </button>
-                ),
-              )}
-
-              <button
-                onClick={() => setPage((p) => Math.min(totalPages, p + 1))}
-                disabled={currentPage === totalPages}
-                className="rounded-md px-3 py-1.5 text-sm text-zinc-300 hover:bg-zinc-800 disabled:cursor-not-allowed disabled:opacity-30 light:text-zinc-700 light:hover:bg-zinc-100"
-              >
-                Siguiente →
-              </button>
-            </nav>
-          )}
+          <Pagination page={currentPage} totalPages={totalPages} onChange={setPage} />
         </>
       )}
     </div>
   );
 }
 
-/**
- * Build a compact list of page numbers with ellipsis gaps, e.g. for page 6 of 12:
- *   [1, null, 4, 5, 6, 7, 8, null, 12]
- * `null` marks where an ellipsis should render.
- */
-function buildPageWindow(current: number, total: number): Array<number | null> {
-  if (total <= 7) {
-    return Array.from({ length: total }, (_, i) => i + 1);
-  }
-  const result: Array<number | null> = [];
-  const windowStart = Math.max(2, current - 2);
-  const windowEnd = Math.min(total - 1, current + 2);
-
-  result.push(1);
-  if (windowStart > 2) result.push(null);
-  for (let n = windowStart; n <= windowEnd; n++) result.push(n);
-  if (windowEnd < total - 1) result.push(null);
-  result.push(total);
-  return result;
-}
