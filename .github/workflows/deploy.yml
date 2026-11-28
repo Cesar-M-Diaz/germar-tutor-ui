@@ -11,7 +11,7 @@ permissions:
 # One deploy at a time. Two releases must never race against the single machine
 # and its volume. A queued deploy waits; it does not cancel the one running.
 concurrency:
-  group: fly-deploy-germar-tutor
+  group: fly-deploy-german-tutor
   cancel-in-progress: false
 
 jobs:
@@ -31,6 +31,6 @@ jobs:
       - uses: actions/checkout@v4
       - uses: superfly/flyctl-actions/setup-flyctl@master
       - name: Deploy (remote build, see fly.toml)
-        run: flyctl deploy --remote-only
+        run: flyctl deploy --remote-only --depot=false --ha=false
         env:
           FLY_API_TOKEN: ${{ secrets.FLY_API_TOKEN }}
