@@ -6,6 +6,8 @@ import { requestUser } from '../../lib/auth/user';
 import { getUserOutputDir } from '../../lib/config';
 import { buildReasoningProviderOptions, getModel, getProviderConfig, isReasoningEffort } from '../../lib/providers';
 import { buildSystemPrompt } from '../../lib/chat';
+import { getDb } from '../../lib/database';
+import { parseBaseLanguage, resolveRequestLanguage } from '../../lib/preferences';
 import { isNonEmptyString, isRecord, jsonError, methodNotAllowed } from '../../lib/api';
 
 /** Máximo de mensajes del historial por petición. */
@@ -14,7 +16,7 @@ const MAX_MESSAGES = 200;
 /** ID de chat que envía useChat como `id`: formato de generateId() y apto para cabeceras HTTP. */
 const CHAT_ID_PATTERN = /^[A-Za-z0-9_-]{1,128}$/;
 
-export const POST: APIRoute = async ({ request, locals }) => {
+export const POST: APIRoute = async ({ request, locals, cookies }) => {
   const { userId } = requestUser(locals);
   let body: unknown;
   try {
@@ -58,9 +60,16 @@ export const POST: APIRoute = async ({ request, locals }) => {
   if (!session) {
     return jsonError(404, `Session not found: ${sessionDate}/${sessionTopic}`);
   }
+  // Idioma base: el del cuerpo (validado) o el del usuario (preferencias → cookie → 'es').
+  const baseLanguage = parseBaseLanguage(body.baseLanguage) ?? resolveRequestLanguage({
+    cookies,
+    ...(locals?.user ? { db: getDb(), userId, isAuthenticated: true } : {}),
+  });
   const systemPrompt = buildSystemPrompt({
     contentDe: session.contentDe,
     contentEs: session.contentEs,
+    contentEn: session.contentEn,
+    baseLanguage,
   });
 
   // El chat de useChat es una conversación: su ID viaja al proveedor como ID de sesión.

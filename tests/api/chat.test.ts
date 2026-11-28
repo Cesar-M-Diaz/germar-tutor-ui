@@ -322,3 +322,86 @@ describe('buildSystemPrompt', () => {
     expect(prompt).toContain('El texto corto.');
   });
 });
+
+describe('buildSystemPrompt with English base language', () => {
+  it('instructs the tutor in English and uses the English reference text', () => {
+    const prompt = buildSystemPrompt({
+      contentDe: 'Die Katze schläft auf dem Sofa.',
+      contentEn: 'The cat sleeps on the sofa.',
+      contentEs: 'El gato duerme en el sofá.',
+      baseLanguage: 'en',
+    });
+
+    expect(prompt).toContain('The cat sleeps on the sofa.');
+    expect(prompt).not.toContain('El gato duerme');
+    expect(prompt.toLowerCase()).toContain('you are a german tutor for english speakers');
+    expect(prompt).toContain('GERMAN TEXT');
+    expect(prompt).toContain('ENGLISH TRANSLATION');
+    expect(prompt.toLowerCase()).toContain('answer in english');
+    expect(prompt.toLowerCase()).toContain('compound noun');
+  });
+
+  it('falls back to the Spanish reference when the session has no English text', () => {
+    const prompt = buildSystemPrompt({
+      contentDe: 'Test text',
+      contentEs: 'Texto de prueba',
+      baseLanguage: 'en',
+    });
+
+    expect(prompt).toContain('Texto de prueba');
+  });
+
+  it('is identical to the Spanish prompt when baseLanguage is omitted (backward compatible)', () => {
+    const context = { contentDe: 'Die Katze.', contentEs: 'El gato.' };
+    expect(buildSystemPrompt(context)).toBe(
+      buildSystemPrompt({ ...context, baseLanguage: 'es' }),
+    );
+    expect(buildSystemPrompt(context)).toContain('TRADUCCIÓN AL ESPAÑOL');
+  });
+
+  it('uses English placeholders when the content is missing', () => {
+    const prompt = buildSystemPrompt({ contentDe: null, baseLanguage: 'en' });
+    expect(prompt).toContain('(text not available)');
+    expect(prompt).not.toContain('texto no disponible');
+  });
+});
+
+describe('POST /api/chat baseLanguage', () => {
+  beforeEach(() => {
+    process.env.FEED_OUTPUT_DIR = FIXTURE_DIR;
+    mockedStreamText.mockReset();
+    mockedStreamText.mockReturnValue({
+      toUIMessageStreamResponse: vi.fn(() => new Response('ok')),
+    });
+    vi.mocked(getProviderConfig).mockReturnValue(DEFAULT_PROVIDER_CONFIG);
+  });
+
+  afterEach(() => {
+    delete process.env.FEED_OUTPUT_DIR;
+  });
+
+  it('uses the English tutor prompt when the body asks for baseLanguage en', async () => {
+    const res = await POST(req({ ...baseBody(), baseLanguage: 'en' }));
+
+    expect(res.status).toBe(200);
+    const call = mockedStreamText.mock.calls[0][0];
+    expect(call.system).toContain('You are a German tutor for English speakers');
+    expect(call.system).toContain('ENGLISH TRANSLATION');
+    expect(call.system).not.toContain('TRADUCCIÓN AL ESPAÑOL');
+  });
+
+  it('keeps the Spanish tutor prompt by default', async () => {
+    const res = await POST(req(baseBody()));
+
+    expect(res.status).toBe(200);
+    expect(mockedStreamText.mock.calls[0][0].system).toContain('TRADUCCIÓN AL ESPAÑOL');
+  });
+
+  it('ignores an invalid baseLanguage and falls back to Spanish', async () => {
+    const res = await POST(req({ ...baseBody(), baseLanguage: 'fr' }));
+
+    expect(res.status).toBe(200);
+    expect(mockedStreamText.mock.calls[0][0].system).toContain('TRADUCCIÓN AL ESPAÑOL');
+  });
+});
+

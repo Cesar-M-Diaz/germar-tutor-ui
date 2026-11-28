@@ -7,7 +7,13 @@ import { researchTopic } from '../../../src/lib/generator/research';
 import { runGeneration } from '../../../src/lib/generator/pipeline';
 import { markdownToSpeechText } from '../../../src/lib/generator/speech';
 import { synthesizePart } from '../../../src/lib/generator/tts';
-import { translateToGerman, writeSpanish, type GrammarItem } from '../../../src/lib/generator/writer';
+import {
+  translateToGerman,
+  writeReferenceArticle,
+  writeSpanish,
+  type GrammarItem,
+} from '../../../src/lib/generator/writer';
+import { buildLastSession } from '../../../src/lib/generator/feedFiles';
 import { loadAudioCues, scanSessions } from '../../../src/lib/sessions';
 import {
   DEFAULT_GENERATION_SETTINGS,
@@ -26,6 +32,7 @@ vi.mock('../../../src/lib/generator/research', async (importOriginal) => ({
 vi.mock('../../../src/lib/generator/writer', async (importOriginal) => ({
   ...(await importOriginal<typeof import('../../../src/lib/generator/writer')>()),
   writeSpanish: vi.fn(),
+  writeReferenceArticle: vi.fn(),
   translateToGerman: vi.fn(),
 }));
 vi.mock('../../../src/lib/generator/tts', async (importOriginal) => ({
@@ -59,6 +66,14 @@ const research = {
   ],
   queries: ['LLM hardware'],
 };
+
+/** Markdown inglés válido (2 secciones) para el idioma base 'en'. */
+function englishMd(): string {
+  const sentence = 'The company presented concrete figures about the model in Berlin and Madrid.';
+  const section = (n: number) =>
+    `### Story ${n}\n\n${Array.from({ length: 30 }, () => sentence).join(' ')}`;
+  return `# Local hardware and models\n## A week of progress\n\n${section(1)}\n\n${section(2)}\n`;
+}
 
 /** Markdown español válido (2 secciones, más de 500 palabras). */
 function spanishMd(): string {
@@ -132,6 +147,7 @@ beforeEach(() => {
   vi.clearAllMocks();
   vi.mocked(researchTopic).mockResolvedValue(research);
   vi.mocked(writeSpanish).mockResolvedValue(spanishMd());
+  vi.mocked(writeReferenceArticle).mockResolvedValue(englishMd());
   vi.mocked(translateToGerman).mockResolvedValue({ markdown: germanMd, grammar });
   vi.mocked(synthesizePart).mockImplementation(async (options) => fakeSynthesis(options));
 });
@@ -184,7 +200,7 @@ describe('runGeneration', () => {
     const session = sessions[0];
     expect(session.date).toBe(SESSION_DATE);
     expect(session.topic).toBe('llm-hardware');
-    expect(session.textFiles).toEqual({ es: `${BASE}-es.md`, de: `${BASE}-de.md` });
+    expect(session.textFiles).toEqual({ es: `${BASE}-es.md`, en: null, de: `${BASE}-de.md` });
     expect(session.researchFile).toBe(`${BASE}-research.md`);
     expect(session.audioFiles).toEqual(
       Array.from({ length: partCount }, (_, i) => `${BASE}-part${i + 1}.ogg`),
@@ -419,3 +435,92 @@ describe('runGeneration', () => {
     expect(researchTopic).not.toHaveBeenCalled();
   });
 });
+
+
+describe('buildLastSession', () => {
+  const base = {
+    sessionDate: SESSION_DATE,
+    topicName: 'LLM Hardware',
+    titleEs: 'Hardware local',
+    titleDe: 'Lokale Hardware',
+    grammar,
+    wordCount: 700,
+    level: 'B1-B2',
+    textEs: `${BASE}-es.md`,
+    textDe: `${BASE}-de.md`,
+    researchFile: `${BASE}-research.md`,
+    audioFiles: [`${BASE}-part1.ogg`],
+    outputDir: '/tmp/feed',
+  };
+
+  it("keep the legacy shape exactly for baseLanguage 'es' (no title_en/text_files.en)", () => {
+    const last = buildLastSession(base);
+    expect(last).not.toHaveProperty('title_en');
+    expect(last.text_files).toEqual({ es: `${BASE}-es.md`, de: `${BASE}-de.md` });
+    expect(last.title_es).toBe('Hardware local');
+  });
+
+  it("declares title_en and text_files.en for baseLanguage 'en'", () => {
+    const last = buildLastSession({
+      ...base,
+      baseLanguage: 'en',
+      titleEs: 'Local hardware',
+      textEs: `${BASE}-en.md`,
+    });
+
+    expect(last.title_es).toBe('Local hardware');
+    expect(last.title_en).toBe('Local hardware');
+    expect(last.text_files).toEqual({ es: `${BASE}-en.md`, en: `${BASE}-en.md`, de: `${BASE}-de.md` });
+  });
+
+  it('uses explicit titleEn/textEn when provided', () => {
+    const last = buildLastSession({
+      ...base,
+      baseLanguage: 'en',
+      titleEn: 'Explicit title',
+      textEn: `${BASE}-en.md`,
+    });
+
+    expect(last.title_en).toBe('Explicit title');
+    expect(last.text_files.en).toBe(`${BASE}-en.md`);
+  });
+});
+
+describe('runGeneration con idioma base inglés', () => {
+  it('escribe <base>-en.md (sin español) y declara title_en/text_files.en', async () => {
+    const { input } = makeInput({ baseLanguage: 'en' });
+    const result = await runGeneration(input);
+
+    expect(result.files).toContain(`${BASE}-en.md`);
+    expect(result.files).not.toContain(`${BASE}-es.md`);
+    expect(fs.existsSync(path.join(feedDir, `${BASE}-en.md`))).toBe(true);
+    expect(fs.existsSync(path.join(feedDir, `${BASE}-es.md`))).toBe(false);
+    expect(writeSpanish).not.toHaveBeenCalled();
+    expect(writeReferenceArticle).toHaveBeenCalledWith(
+      expect.objectContaining({ baseLanguage: 'en' }),
+    );
+    expect(translateToGerman).toHaveBeenCalledWith(
+      expect.objectContaining({ referenceMd: englishMd(), baseLanguage: 'en' }),
+    );
+
+    const session = scanSessions(feedDir)[0];
+    expect(session.textFiles).toEqual({ es: null, en: `${BASE}-en.md`, de: `${BASE}-de.md` });
+    expect(session.availableBaseLanguages).toEqual(['en']);
+    expect(session.titleEn).toBe('Local hardware and models');
+    expect(session.titleEs).toBe('Local hardware and models');
+
+    const last = JSON.parse(fs.readFileSync(path.join(feedDir, '.last-session.json'), 'utf-8'));
+    expect(last.title_en).toBe('Local hardware and models');
+    expect(last.text_files).toMatchObject({ en: `${BASE}-en.md`, de: `${BASE}-de.md` });
+    expect(feedNames().some((name) => name.startsWith('.tmp-'))).toBe(false);
+  });
+
+  it("sin baseLanguage sigue escribiendo la sesión en español (compatibilidad)", async () => {
+    const { input } = makeInput();
+    const result = await runGeneration(input);
+
+    expect(result.files).toContain(`${BASE}-es.md`);
+    expect(writeReferenceArticle).not.toHaveBeenCalled();
+  });
+});
+

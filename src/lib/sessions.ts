@@ -2,13 +2,13 @@ import fs from 'node:fs';
 import path from 'node:path';
 import type { LastSessionJson, Session, AudioCues } from '../types/session';
 
-const SESSION_REGEX = /^(\d{4}-\d{2}-\d{2})-(.+?)(?:-(es|de|research|part\d+))?(?:\.ogg|\.md)$/;
+const SESSION_REGEX = /^(\d{4}-\d{2}-\d{2})-(.+?)(?:-(es|en|de|research|part\d+))?(?:\.ogg|\.md)$/;
 const LEGACY_AUDIO_REGEX = /-a\d+\.ogg$/;
 
 // Formatos estrictos para los componentes del nombre de sidecar (defensa en profundidad
 // contra path traversal: el nombre se construye por concatenación, así que cualquier
 // '/', '..' o carácter fuera de rango se rechaza ANTES de tocar el filesystem).
-const SAFE_DATE_REGEX = /^\d{4}-\d{2}-\d{2}$/;
+export const SAFE_DATE_REGEX = /^\d{4}-\d{2}-\d{2}$/;
 /**
  * Charset alineado con lo que scanSessions acepta (SESSION_REGEX usa `.+?`):
  * mayúsculas, underscore y umlauts son topics válidos del feed. Se siguen
@@ -16,13 +16,14 @@ const SAFE_DATE_REGEX = /^\d{4}-\d{2}-\d{2}$/;
  * raro; la verificación de contención (path.resolve vs outputDir) es la
  * segunda capa de defensa.
  */
-const SAFE_TOPIC_REGEX = /^[A-Za-z0-9ÄÖÜäöüß_-]{1,80}$/;
+export const SAFE_TOPIC_REGEX = /^[A-Za-z0-9ÄÖÜäöüß_-]{1,80}$/;
 const SAFE_PART_REGEX = /^part\d{1,3}$/;
 
 interface FileGroup {
   date: string;
   topic: string;
   es: string | null;
+  en: string | null;
   de: string | null;
   research: string | null;
   audio: string[];
@@ -89,13 +90,15 @@ function buildSessions(outputDir: string, files: string[]): Session[] {
     const key = `${date}-${topic}`;
 
     if (!groups.has(key)) {
-      groups.set(key, { date, topic, es: null, de: null, research: null, audio: [] });
+      groups.set(key, { date, topic, es: null, en: null, de: null, research: null, audio: [] });
     }
 
     const group = groups.get(key)!;
 
     if (suffix === 'es' && file.endsWith('.md')) {
       group.es = file;
+    } else if (suffix === 'en' && file.endsWith('.md')) {
+      group.en = file;
     } else if (suffix === 'de' && file.endsWith('.md')) {
       group.de = file;
     } else if (suffix === 'research' && file.endsWith('.md')) {
@@ -146,26 +149,40 @@ function extractFirstHeading(filePath: string | null): string | null {
 }
 
 function buildSession(group: FileGroup, lastSession: LastSessionJson | null, outputDir: string): Session {
-  // Exact match on the es file name: a prefix match would let `ai` claim `ai-ethics`.
+  // Exact match on the reference file name: a prefix match would let `ai` claim `ai-ethics`.
   // `.last-session.json` comes from an external system, so text_files may be missing.
+  // A session generated with English as base language declares its `-en.md` file.
   const isLast =
     lastSession?.date === group.date &&
-    lastSession?.text_files?.es === `${group.date}-${group.topic}-es.md`;
+    (lastSession?.text_files?.es === `${group.date}-${group.topic}-es.md` ||
+      lastSession?.text_files?.en === `${group.date}-${group.topic}-en.md`);
 
-  const fallbackEs = group.es?.replace(/\.md$/, '') ?? `${group.date}-${group.topic}`;
   const fallbackDe = group.de?.replace(/\.md$/, '') ?? `${group.date}-${group.topic}`;
 
   const headingEs = group.es ? extractFirstHeading(path.join(outputDir, group.es)) : null;
+  const headingEn = group.en ? extractFirstHeading(path.join(outputDir, group.en)) : null;
   const headingDe = group.de ? extractFirstHeading(path.join(outputDir, group.de)) : null;
+
+  // titleEn solo existe si la sesión tiene texto inglés (o si .last-session.json lo declara).
+  const titleEn = headingEn ?? (isLast ? (lastSession!.title_en ?? null) : null);
+  const availableBaseLanguages = [
+    ...(group.es ? (['es'] as const) : []),
+    ...(group.en ? (['en'] as const) : []),
+  ];
 
   return {
     date: group.date,
     topic: group.topic,
-    titleEs: isLast ? lastSession!.title_es : (headingEs ?? fallbackEs),
+    // Compatibilidad: titleEs nunca queda vacío, aunque la sesión solo tenga inglés o alemán.
+    titleEs: isLast
+      ? lastSession!.title_es || headingEs || titleEn || headingDe || group.topic
+      : (headingEs ?? titleEn ?? headingDe ?? group.topic),
+    ...(titleEn ? { titleEn } : {}),
     titleDe: isLast ? lastSession!.title_de : (headingDe ?? fallbackDe),
     wordCount: isLast ? lastSession!.word_count : undefined,
     difficultyLevel: isLast ? lastSession!.difficulty_level : undefined,
-    textFiles: { es: group.es, de: group.de },
+    textFiles: { es: group.es, en: group.en, de: group.de },
+    ...(availableBaseLanguages.length > 0 ? { availableBaseLanguages } : {}),
     researchFile: group.research,
     audioFiles: group.audio,
     outputDir,
@@ -174,6 +191,7 @@ function buildSession(group: FileGroup, lastSession: LastSessionJson | null, out
 
 export interface SessionContent extends Session {
   contentEs: string | null;
+  contentEn: string | null;
   contentDe: string | null;
   contentResearch: string | null;
 }
@@ -193,6 +211,7 @@ export function loadSession(outputDir: string, date: string, topic: string): Ses
   return {
     ...session,
     contentEs: read(session.textFiles.es),
+    contentEn: read(session.textFiles.en),
     contentDe: read(session.textFiles.de),
     contentResearch: read(session.researchFile),
   };

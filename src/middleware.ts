@@ -38,6 +38,9 @@ const BASIC_RE = /^Basic\s+([A-Za-z0-9+/]+={0,2})\s*$/i;
 /** Accesibles sin sesión en modo 'auth0' o 'google'. /auth/logout funciona con o sin sesión. */
 const PUBLIC_PATHS = new Set([
   '/login',
+  // Idioma de la interfaz: /login lo necesita antes de tener sesión. Sin sesión solo
+  // escribe la cookie germar_lang (nunca la BD ni devuelve datos de usuario).
+  '/api/preferences',
   '/auth/auth0',
   '/auth/auth0/callback',
   '/auth/google',
@@ -140,8 +143,10 @@ function redirectTo(location: string): Response {
 /** Modo 'auth0' o 'google': las rutas públicas pasan; el resto necesita una sesión válida. */
 async function authorizeSession(context: APIContext, next: MiddlewareNext): Promise<Response> {
   const url = new URL(context.request.url);
-  if (isPublicPath(url.pathname)) return next();
+  const publicPath = isPublicPath(url.pathname);
 
+  // La sesión se resuelve también en rutas públicas: /api/preferences necesita saber si
+  // hay usuario para guardar el idioma (sin sesión solo escribe la cookie).
   const token = context.cookies.get(SESSION_COOKIE)?.value;
   if (token) {
     const session = validateSession(getDb(), token, Date.now());
@@ -161,6 +166,7 @@ async function authorizeSession(context: APIContext, next: MiddlewareNext): Prom
     context.cookies.delete(SESSION_COOKIE, authCookieAttributes(getAppUrl()));
   }
 
+  if (publicPath) return next();
   if (isApiPath(url.pathname)) return jsonError(401, 'Unauthorized');
   return redirectTo(`/login?next=${encodeURIComponent(url.pathname + url.search)}`);
 }

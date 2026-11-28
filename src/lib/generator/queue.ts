@@ -7,6 +7,7 @@ import type {
 } from '../../types/generation';
 import { DEFAULT_USER_ID } from '../auth/user';
 import { getDb } from '../database';
+import { getUserPreferences } from '../preferences';
 import { getTopic } from './topics';
 import { getGenerationSettings, sessionDateFor } from './settings';
 import {
@@ -138,6 +139,8 @@ export function createQueue(options: GenerationQueueOptions): GenerationQueue {
       const topic = getTopic(db, job.topicId, job.userId);
       if (!topic) throw new Error('El tema se eliminó antes de generarse');
       const settings = getGenerationSettings(db, job.userId);
+      // Idioma base del usuario: decide si el texto de referencia es `-es.md` o `-en.md`.
+      const baseLanguage = getUserPreferences(db, job.userId).baseLanguage;
       logger.info(`[generator] iniciando "${topic.name}" (${job.sessionDate}, run ${job.runId})`);
 
       const result = await runner({
@@ -145,6 +148,7 @@ export function createQueue(options: GenerationQueueOptions): GenerationQueue {
         userId: job.userId,
         topic,
         settings,
+        baseLanguage,
         sessionDate: job.sessionDate,
         onStep: (step) => safely(() => setRunStep(getDb(), job.runId, step), 'registrar el paso'),
         log: (line) =>

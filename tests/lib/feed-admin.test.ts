@@ -336,3 +336,88 @@ describe('deleteFeedFiles', () => {
     ]);
   });
 });
+
+describe('English reference text (-en.md)', () => {
+  it('treats -en.md as a valid reference file, not a leftover', () => {
+    write('2026-01-07-ingles-de.md', '# Deutsch');
+    write('2026-01-07-ingles-en.md', '# English');
+    write('2026-01-07-ingles-part1.ogg', 'audio');
+    write('2026-01-07-ingles-part1.cues.json', '{"cues":[]}');
+
+    const report = analyzeFeed(dir);
+
+    expect(report.complete.map((s) => s.topic)).toEqual(['ingles']);
+    expect(report.complete[0].issues).toEqual([]);
+    expect(report.complete[0].files).toContain('2026-01-07-ingles-en.md');
+    expect(report.leftovers.unknown).toEqual([]);
+    expect(report.incomplete).toEqual([]);
+  });
+
+  it('accepts a session that has both reference languages', () => {
+    write('2026-01-09-bilingue-es.md');
+    write('2026-01-09-bilingue-en.md');
+    write('2026-01-09-bilingue-de.md');
+    write('2026-01-09-bilingue-part1.ogg');
+    write('2026-01-09-bilingue-part1.cues.json', '{"cues":[]}');
+
+    const report = analyzeFeed(dir);
+
+    expect(report.complete).toHaveLength(1);
+    expect(report.complete[0].files).toEqual([
+      '2026-01-09-bilingue-de.md',
+      '2026-01-09-bilingue-en.md',
+      '2026-01-09-bilingue-es.md',
+      '2026-01-09-bilingue-part1.cues.json',
+      '2026-01-09-bilingue-part1.ogg',
+    ]);
+  });
+
+  it('still flags a session that only has German as incomplete', () => {
+    write('2026-01-10-solo-de.md');
+    write('2026-01-10-solo-part1.ogg');
+    write('2026-01-10-solo-part1.cues.json', '{"cues":[]}');
+
+    const report = analyzeFeed(dir);
+
+    expect(report.incomplete).toHaveLength(1);
+    expect(report.incomplete[0].issues).toEqual(['missing-es']);
+  });
+
+  it('uses text_files.en to know which session hermes declared', () => {
+    write('2026-01-11-english-en.md');
+    write('2026-01-11-english-de.md');
+    write('2026-01-11-english-part1.ogg');
+    write('2026-01-11-english-part1.cues.json', '{"cues":[]}');
+    write(
+      '.last-session.json',
+      JSON.stringify({
+        date: '2026-01-11',
+        text_files: { es: '2026-01-11-english-es.md', en: '2026-01-11-english-en.md' },
+      }),
+    );
+
+    const report = analyzeFeed(dir);
+
+    expect(report.complete[0].declaredByHermes).toBe(true);
+  });
+
+  it('keeps the Spanish declaration working when both keys exist', () => {
+    write('2026-01-12-otra-es.md');
+    write('2026-01-12-otra-en.md');
+    write('2026-01-12-otra-de.md');
+    write('2026-01-12-otra-part1.ogg');
+    write('2026-01-12-otra-part1.cues.json', '{"cues":[]}');
+    write(
+      '.last-session.json',
+      JSON.stringify({
+        date: '2026-01-12',
+        text_files: { es: '2026-01-12-otra-es.md', en: '2026-01-12-otra-en.md' },
+      }),
+    );
+
+    const report = analyzeFeed(dir);
+
+    expect(report.complete[0].declaredByHermes).toBe(true);
+  });
+});
+

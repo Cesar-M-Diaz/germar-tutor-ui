@@ -231,6 +231,7 @@ describe('google mode', () => {
     '/auth/google/callback',
     '/auth/logout',
     '/api/health',
+    '/api/preferences',
     '/favicon.ico',
     '/favicon.svg',
     '/_astro/client.abc123.js',
@@ -282,6 +283,26 @@ describe('google mode', () => {
     expect(next).toHaveBeenCalledOnce();
     expect(context.locals.user).toEqual({ ...USER, userId: 'default', isOwner: true });
     expect(context.cookies.sets).toHaveLength(0);
+  });
+
+  it('resolves the session user on public paths such as /api/preferences', async () => {
+    const token = createSession(getDb(), USER);
+    const next = vi.fn(ok);
+    const context = googleContext('/api/preferences', cookieJar({ [SESSION_COOKIE]: token }));
+    const res = (await onRequest(context, next as any)) as Response;
+    expect(res.status).toBe(200);
+    expect(next).toHaveBeenCalledOnce();
+    // El usuario llega a locals para que la ruta pueda persistir sus preferencias.
+    expect(context.locals.user).toEqual({ ...USER, userId: 'default', isOwner: true });
+    expect(context.cookies.sets).toHaveLength(0);
+  });
+
+  it('still lets anonymous requests reach /api/preferences', async () => {
+    const next = vi.fn(ok);
+    const context = googleContext('/api/preferences', cookieJar({}));
+    const res = (await onRequest(context, next as any)) as Response;
+    expect(res.status).toBe(200);
+    expect(context.locals.user).toBeUndefined();
   });
 
   it('re-sets the cookie when the session was renewed', async () => {
@@ -425,7 +446,15 @@ describe('APP_URL, redirect URI and allowlist parsing', () => {
 describe('fail closed in production', () => {
   it('blocks every page and API with 503 when production has no auth configured', async () => {
     vi.stubEnv('NODE_ENV', 'production');
-    for (const path of ['/', '/api/vocabulary', '/admin', '/api/admin/feed', '/settings']) {
+    for (const path of [
+      '/',
+      '/api/vocabulary',
+      '/admin',
+      '/api/admin/feed',
+      '/settings',
+      // La ruta de idioma es pública, pero en producción sin auth sigue fallando cerrada.
+      '/api/preferences',
+    ]) {
       const next = vi.fn(ok);
       const res = (await onRequest({ request: reqTo(path) } as any, next as any)) as Response;
       expect(res.status, path).toBe(503);

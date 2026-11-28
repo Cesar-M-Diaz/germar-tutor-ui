@@ -103,7 +103,7 @@ export interface DeleteResult {
   skipped: { file: string; reason: DeleteSkipReason }[];
 }
 
-type FileKind = 'es' | 'de' | 'research' | 'audio' | 'cues' | 'backup' | 'legacy' | 'other';
+type FileKind = 'es' | 'en' | 'de' | 'research' | 'audio' | 'cues' | 'backup' | 'legacy' | 'other';
 
 interface ClassifiedFile {
   name: string;
@@ -116,7 +116,7 @@ interface ClassifiedFile {
 interface SessionGroup {
   date: string;
   topic: string;
-  text: { name: string; kind: 'es' | 'de' | 'research' }[];
+  text: { name: string; kind: 'es' | 'en' | 'de' | 'research' }[];
   audio: { name: string; part: string }[];
   cueFiles: string[];
   cueParts: Set<string>;
@@ -136,6 +136,8 @@ const SUFFIX_PATTERNS: { kind: FileKind; regex: RegExp }[] = [
   { kind: 'audio', regex: /^(.*?)-part(\d+)\.ogg$/ },
   { kind: 'legacy', regex: /^(.*?)-a(\d+)\.ogg$/ },
   { kind: 'es', regex: /^(.*?)-es\.md$/ },
+  // `-en.md` es un texto de referencia válido (idioma base inglés), no un resto.
+  { kind: 'en', regex: /^(.*?)-en\.md$/ },
   { kind: 'de', regex: /^(.*?)-de\.md$/ },
   { kind: 'research', regex: /^(.*?)-research\.md$/ },
 ];
@@ -184,13 +186,16 @@ function sumSizes(outputDir: string, names: string[]): number {
 }
 
 function issuesFor(group: SessionGroup): IssueCode[] {
-  const hasEs = group.text.some((f) => f.kind === 'es');
+  // El texto de referencia puede estar en español (`-es.md`) o en inglés (`-en.md`):
+  // una sesión es completa con alemán + al menos uno de los dos (compatibilidad total
+  // con las sesiones antiguas, que solo tienen `-es.md`).
+  const hasReference = group.text.some((f) => f.kind === 'es' || f.kind === 'en');
   const hasDe = group.text.some((f) => f.kind === 'de');
   const issues: IssueCode[] = [];
 
-  if (!hasEs && !hasDe) issues.push('no-text');
+  if (!hasReference && !hasDe) issues.push('no-text');
   else {
-    if (!hasEs) issues.push('missing-es');
+    if (!hasReference) issues.push('missing-es');
     if (!hasDe) issues.push('missing-de');
   }
   if (group.audio.length === 0) issues.push('no-audio');
@@ -262,7 +267,7 @@ export function analyzeFeed(outputDir: string): FeedReport {
     }
     const group = groups.get(key)!;
 
-    if (file.kind === 'es' || file.kind === 'de' || file.kind === 'research') {
+    if (file.kind === 'es' || file.kind === 'en' || file.kind === 'de' || file.kind === 'research') {
       group.text.push({ name, kind: file.kind });
     } else if (file.kind === 'audio') {
       group.audio.push({ name, part: file.part! });
@@ -291,10 +296,14 @@ export function analyzeFeed(outputDir: string): FeedReport {
   for (const group of groups.values()) {
     const issues = issuesFor(group);
     const files = sessionFiles(group);
-    // Hermes declares the day's winner by naming its Spanish file; exact match
-    // avoids a prefix collision such as `politics` vs `politics-edge`.
+    // Hermes declares the day's winner by naming its reference file (Spanish, or
+    // English for sessions generated with base language 'en'); exact match avoids a
+    // prefix collision such as `politics` vs `politics-edge`.
     const declaredByHermes = Boolean(
-      lastSession?.text_files?.es && group.text.some((f) => f.kind === 'es' && f.name === lastSession.text_files.es),
+      (lastSession?.text_files?.es &&
+        group.text.some((f) => f.kind === 'es' && f.name === lastSession.text_files.es)) ||
+        (lastSession?.text_files?.en &&
+          group.text.some((f) => f.kind === 'en' && f.name === lastSession.text_files.en)),
     );
     built.push({
       date: group.date,

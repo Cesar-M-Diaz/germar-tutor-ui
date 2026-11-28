@@ -30,7 +30,7 @@ import {
 import { renderResearchLog, researchTopic } from './research';
 import { markdownToSpeechText, splitIntoParts } from './speech';
 import { synthesizePart, ttsApiKey } from './tts';
-import { countWords, translateToGerman, writeSpanish } from './writer';
+import { countWords, translateToGerman, writeReferenceArticle, writeSpanish } from './writer';
 
 const PART_MIN_CHARS = 2000;
 const PART_MAX_CHARS = 2500;
@@ -135,6 +135,8 @@ export async function runGeneration(input: RunGenerationInput): Promise<RunGener
   validateInput(input);
   const { runId, topic, settings, sessionDate, onStep, log, signal } = input;
   const userId = input.userId ?? DEFAULT_USER_ID;
+  // Idioma base del texto de referencia: 'es' por defecto (compatibilidad total).
+  const baseLanguage = input.baseLanguage ?? 'es';
   requireTtsKey(settings.ttsProvider, userId, log);
   const outputDir = getUserOutputDir(userId);
   enforceUserDiskQuota(outputDir, userId, log);
@@ -168,15 +170,27 @@ export async function runGeneration(input: RunGenerationInput): Promise<RunGener
     });
 
     enter('write');
-    const spanishMd = await writeSpanish({ model, topic, research, log, signal });
+    // 'es' usa writeSpanish (API histórica, los tests existentes la mockean); 'en' usa
+    // la versión generalizada. Ambas escriben el mismo contrato de Markdown.
+    const referenceMd = baseLanguage === 'en'
+      ? await writeReferenceArticle({ model, topic, research, baseLanguage, log, signal })
+      : await writeSpanish({ model, topic, research, log, signal });
 
     enter('translate');
-    const german = await translateToGerman({ model, spanishMd, level: settings.level, log, signal });
+    const german = await translateToGerman({
+      model,
+      referenceMd,
+      baseLanguage,
+      level: settings.level,
+      log,
+      signal,
+    });
 
     enter('files');
     const sessionTopic = resolveSessionSlug(listFeedFiles(outputDir), sessionDate, topic.slug);
     const base = `${sessionDate}-${sessionTopic}`;
-    const esFile = `${base}-es.md`;
+    // El texto de referencia se escribe en el idioma base del usuario.
+    const referenceFile = `${base}-${baseLanguage}.md`;
     const deFile = `${base}-de.md`;
     const researchFile = `${base}-research.md`;
     const lastSessionFile = LAST_SESSION_FILE;
@@ -189,7 +203,7 @@ export async function runGeneration(input: RunGenerationInput): Promise<RunGener
     const audioFiles = parts.map((_, i) => `${base}-part${i + 1}.ogg`);
     const cuesFiles = parts.map((_, i) => `${base}-part${i + 1}.cues.json`);
 
-    writeTempText(outputDir, tempName(runId, esFile), withTrailingNewline(spanishMd));
+    writeTempText(outputDir, tempName(runId, referenceFile), withTrailingNewline(referenceMd));
     writeTempText(outputDir, tempName(runId, deFile), withTrailingNewline(german.markdown));
     writeTempText(
       outputDir,
@@ -222,15 +236,17 @@ export async function runGeneration(input: RunGenerationInput): Promise<RunGener
 
     // Confirmación: todo está generado; ahora se mueve al feed.
     assertNotCancelled(signal);
+    const referenceTitle = extractTitle(referenceMd, topic.name);
     const lastSession = buildLastSession({
       sessionDate,
       topicName: topic.name,
-      titleEs: extractTitle(spanishMd, topic.name),
+      baseLanguage,
+      titleEs: referenceTitle,
       titleDe: extractTitle(german.markdown, topic.name),
       grammar: german.grammar,
       wordCount: countWords(german.markdown),
       level: settings.level,
-      textEs: esFile,
+      textEs: referenceFile,
       textDe: deFile,
       researchFile,
       audioFiles,
@@ -245,7 +261,7 @@ export async function runGeneration(input: RunGenerationInput): Promise<RunGener
       ]),
       { tmp: tempName(runId, lastSessionFile), final: lastSessionFile, overwrite: true },
       { tmp: tempName(runId, researchFile), final: researchFile },
-      { tmp: tempName(runId, esFile), final: esFile },
+      { tmp: tempName(runId, referenceFile), final: referenceFile },
       { tmp: tempName(runId, deFile), final: deFile },
     ];
     commitFiles(outputDir, entries);

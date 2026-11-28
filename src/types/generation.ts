@@ -3,6 +3,7 @@
  * Las filas de SQLite viven en `generation_topics` / `generation_runs` / `app_settings`
  * (ver APP_TABLES_SQL en src/lib/database.ts).
  */
+import type { BaseLanguage } from '../lib/preferences';
 
 /** Día de la semana: 0 = domingo … 6 = sábado (como Date#getDay). */
 export type Weekday = 0 | 1 | 2 | 3 | 4 | 5 | 6;
@@ -114,6 +115,11 @@ export interface RunGenerationInput {
   userId?: string;
   topic: GenerationTopic;
   settings: GenerationSettings;
+  /**
+   * Idioma base del texto de referencia (`-es.md` o `-en.md`). Por defecto 'es',
+   * para que las ejecuciones antiguas sigan escribiendo exactamente lo mismo.
+   */
+  baseLanguage?: BaseLanguage;
   /** Fecha de la sesión YYYY-MM-DD (calculada por quien llama en settings.timezone). */
   sessionDate: string;
   onStep: (step: GenerationStep) => void;

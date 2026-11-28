@@ -5,6 +5,8 @@ import { loadAudioCues } from '../../../lib/sessions';
 import { requestUser } from '../../../lib/auth/user';
 import { getUserOutputDir } from '../../../lib/config';
 import { getModel, getProviderConfig } from '../../../lib/providers';
+import { getDb } from '../../../lib/database';
+import { parseBaseLanguage, resolveRequestLanguage, type BaseLanguage } from '../../../lib/preferences';
 import {
   extractJson,
   isNonEmptyString,
@@ -15,9 +17,18 @@ import {
 } from '../../../lib/api';
 import type { GenerateResponse } from '../../../types/comprehension';
 
-const SYSTEM_PROMPT = `Eres un generador de ejercicios de comprensión auditiva de alemán para hispanohablantes.
+/** Nombre del idioma de las explicaciones (el idioma base del alumno). */
+function explanationLanguage(baseLanguage: BaseLanguage): string {
+  return baseLanguage === 'en' ? 'INGLÉS' : 'ESPAÑOL';
+}
+
+function systemPrompt(baseLanguage: BaseLanguage): string {
+  const audience = baseLanguage === 'en' ? 'anglohablantes' : 'hispanohablantes';
+  return `Eres un generador de ejercicios de comprensión auditiva de alemán para ${audience}.
 Devuelves SIEMPRE JSON válido, sin texto fuera del JSON, sin markdown, sin explicaciones.
-Las PREGUNTAS, AFIRMACIONES y EXPLICACIONES van en ALEMÁN: el objetivo es que el alumno practique entender el alemán hablado.`;
+Las PREGUNTAS y AFIRMACIONES van en ALEMÁN: el objetivo es que el alumno practique entender el alemán hablado.
+Las EXPLICACIONES van en ${explanationLanguage(baseLanguage)} (el idioma base del alumno).`;
+}
 
 function buildOpenPrompt(germanText: string): string {
   return `A partir del siguiente texto en alemán, genera 3 preguntas de comprensión en ALEMÁN que se puedan responder escuchándolo.
@@ -29,12 +40,12 @@ TEXTO:
 ${germanText}`;
 }
 
-function buildMcPrompt(germanText: string): string {
+function buildMcPrompt(germanText: string, baseLanguage: BaseLanguage): string {
   return `A partir del siguiente texto en alemán, genera 4 afirmaciones de verdadero o falso en ALEMÁN.
 Mezcla verdaderas y falsas (al menos una de cada). Las afirmaciones deben poder verificarse con el texto.
-Las explicaciones también van en alemán.
+Las explicaciones van en ${explanationLanguage(baseLanguage)} (el idioma base del alumno).
 Devuelve EXACTAMENTE este formato JSON:
-{"items": [{"statement": "Aussage auf Deutsch", "answer": true, "explanation": "Erklärung auf Deutsch"}, ...]}
+{"items": [{"statement": "Aussage auf Deutsch", "answer": true, "explanation": "Erklärung ..."}, ...]}
 
 TEXTO:
 ${germanText}`;
@@ -83,7 +94,7 @@ function validateMcItems(raw: Record<string, unknown>): Validation<McItem[]> {
   return { ok: true, value: items as McItem[] };
 }
 
-export const POST: APIRoute = async ({ request, locals }) => {
+export const POST: APIRoute = async ({ request, locals, cookies }) => {
   const { userId } = requestUser(locals);
   let body: unknown;
   try {
@@ -114,6 +125,12 @@ export const POST: APIRoute = async ({ request, locals }) => {
   }
   const germanText = cues.text;
 
+  // Idioma base: el del cuerpo (validado) o el del usuario (preferencias → cookie → 'es').
+  const baseLanguage = parseBaseLanguage(body.baseLanguage) ?? resolveRequestLanguage({
+    cookies,
+    ...(locals?.user ? { db: getDb(), userId, isAuthenticated: true } : {}),
+  });
+
   const providerConfig = getProviderConfig(providerId);
   if (!providerConfig) return jsonError(400, `Unknown provider: ${providerId}`);
 
@@ -129,8 +146,11 @@ export const POST: APIRoute = async ({ request, locals }) => {
   try {
     const result = await generateText({
       model,
-      system: SYSTEM_PROMPT,
-      prompt: mode === 'open' ? buildOpenPrompt(germanText) : buildMcPrompt(germanText),
+      system: systemPrompt(baseLanguage),
+      prompt:
+        mode === 'open'
+          ? buildOpenPrompt(germanText)
+          : buildMcPrompt(germanText, baseLanguage),
       abortSignal: llmAbortSignal(request),
     });
     const raw = extractJson(result.text);

@@ -5,6 +5,8 @@ import { loadAudioCues } from '../../../lib/sessions';
 import { requestUser } from '../../../lib/auth/user';
 import { getUserOutputDir } from '../../../lib/config';
 import { getModel, getProviderConfig } from '../../../lib/providers';
+import { getDb } from '../../../lib/database';
+import { parseBaseLanguage, resolveRequestLanguage, type BaseLanguage } from '../../../lib/preferences';
 import {
   extractJson,
   isNonEmptyString,
@@ -19,13 +21,19 @@ import type { EvaluateResponse } from '../../../types/comprehension';
 const MAX_QUESTION_CHARS = 500;
 const MAX_ANSWER_CHARS = 2000;
 
-const SYSTEM_PROMPT = `Eres un evaluador de comprensión auditiva de alemán para hispanohablantes.
-El usuario escuchó un texto en alemán y responde en español a una pregunta sobre él.
+/** El feedback (y el idioma de la respuesta esperada) sigue el idioma base del alumno. */
+function systemPrompt(baseLanguage: BaseLanguage): string {
+  const audience = baseLanguage === 'en' ? 'anglohablantes' : 'hispanohablantes';
+  const answerLanguage = baseLanguage === 'en' ? 'en inglés' : 'en español';
+  const feedbackLanguage = baseLanguage === 'en' ? 'inglés' : 'español';
+  return `Eres un evaluador de comprensión auditiva de alemán para ${audience}.
+El usuario escuchó un texto en alemán y responde ${answerLanguage} a una pregunta sobre él.
 Evalúas si la respuesta demuestra comprensión correcta del contenido (no exiges redacción perfecta).
-Devuelves SIEMPRE JSON válido: {"correct": true|false, "feedback": "explicación breve en español"}.
+Devuelves SIEMPRE JSON válido: {"correct": true|false, "feedback": "explicación breve en ${feedbackLanguage}"}.
 Si es incorrecto o incompleto, feedback explica qué faltó o qué se malinterpretó, citando el dato del texto.`;
+}
 
-export const POST: APIRoute = async ({ request, locals }) => {
+export const POST: APIRoute = async ({ request, locals, cookies }) => {
   const { userId } = requestUser(locals);
   let body: unknown;
   try {
@@ -64,6 +72,12 @@ export const POST: APIRoute = async ({ request, locals }) => {
   }
   const germanText = cues.text;
 
+  // Idioma base: el del cuerpo (validado) o el del usuario (preferencias → cookie → 'es').
+  const baseLanguage = parseBaseLanguage(body.baseLanguage) ?? resolveRequestLanguage({
+    cookies,
+    ...(locals?.user ? { db: getDb(), userId, isAuthenticated: true } : {}),
+  });
+
   const providerConfig = getProviderConfig(providerId);
   if (!providerConfig) return jsonError(400, `Unknown provider: ${providerId}`);
 
@@ -79,7 +93,7 @@ export const POST: APIRoute = async ({ request, locals }) => {
   try {
     const result = await generateText({
       model,
-      system: SYSTEM_PROMPT,
+      system: systemPrompt(baseLanguage),
       prompt: `PREGUNTA: ${question}
 RESPUESTA DEL USUARIO: ${userAnswer}
 TEXTO EN ALEMÁN (fuente de verdad): ${germanText}`,

@@ -260,3 +260,91 @@ describe('loadAudioCues', () => {
     }
   });
 });
+
+describe('English sessions (-en.md)', () => {
+  it('groups -en.md as the reference text and exposes it in textFiles and availableBaseLanguages', () => {
+    const dir = makeTempFeed();
+    fs.writeFileSync(path.join(dir, '2026-07-01-ai-en.md'), '# AI in Berlin\n\nBody.');
+    fs.writeFileSync(path.join(dir, '2026-07-01-ai-de.md'), '# KI in Berlin\n\nInhalt.');
+
+    const sessions = scanSessions(dir);
+    expect(sessions).toHaveLength(1);
+    const session = sessions[0];
+    expect(session.textFiles).toEqual({
+      es: null,
+      en: '2026-07-01-ai-en.md',
+      de: '2026-07-01-ai-de.md',
+    });
+    expect(session.availableBaseLanguages).toEqual(['en']);
+    expect(session.titleEn).toBe('AI in Berlin');
+    // titleEs nunca queda vacío: cae al título inglés.
+    expect(session.titleEs).toBe('AI in Berlin');
+  });
+
+  it('lists both base languages when the session has -es.md and -en.md', () => {
+    const dir = makeTempFeed();
+    fs.writeFileSync(path.join(dir, '2026-07-02-doble-es.md'), '# Titulo ES\n\nx');
+    fs.writeFileSync(path.join(dir, '2026-07-02-doble-en.md'), '# Title EN\n\nx');
+    fs.writeFileSync(path.join(dir, '2026-07-02-doble-de.md'), '# Titel DE\n\nx');
+
+    const [session] = scanSessions(dir);
+    expect(session.availableBaseLanguages).toEqual(['es', 'en']);
+    expect(session.textFiles).toEqual({
+      es: '2026-07-02-doble-es.md',
+      en: '2026-07-02-doble-en.md',
+      de: '2026-07-02-doble-de.md',
+    });
+    expect(session.titleEs).toBe('Titulo ES');
+    expect(session.titleEn).toBe('Title EN');
+  });
+
+  it('keeps existing Spanish-only sessions backward compatible', () => {
+    const sessions = scanSessions(FIXTURE_DIR);
+    expect(sessions).toHaveLength(3);
+    for (const session of sessions) {
+      expect(session.textFiles.en).toBeNull();
+      expect(session.availableBaseLanguages).toEqual(['es']);
+    }
+    const llm = sessions.find((s) => s.topic === 'llm-hardware');
+    expect(llm?.titleEn).toBeUndefined();
+    expect(llm?.titleEs).toBe('La Revolucion del Hardware Local para LLM');
+  });
+
+  it('applies .last-session.json metadata declared through text_files.en', () => {
+    const dir = makeTempFeed();
+    // Sin encabezado "# " para que mande lo declarado en .last-session.json.
+    fs.writeFileSync(path.join(dir, '2026-07-03-english-en.md'), 'Cuerpo sin titulo.');
+    fs.writeFileSync(path.join(dir, '2026-07-03-english-de.md'), 'Text ohne Titel.');
+    fs.writeFileSync(
+      path.join(dir, '.last-session.json'),
+      JSON.stringify({
+        date: '2026-07-03',
+        title_es: 'Titulo declarado',
+        title_en: 'Declared English title',
+        title_de: 'Deklarierter Titel',
+        word_count: 640,
+        difficulty_level: 'B1',
+        text_files: { es: '2026-07-03-english-es.md', en: '2026-07-03-english-en.md', de: '2026-07-03-english-de.md' },
+      }),
+    );
+
+    const [session] = scanSessions(dir);
+    expect(session.titleEn).toBe('Declared English title');
+    expect(session.titleEs).toBe('Titulo declarado');
+    expect(session.wordCount).toBe(640);
+    expect(session.difficultyLevel).toBe('B1');
+  });
+
+  it('loadSession exposes contentEn and leaves contentEs null for English-only sessions', () => {
+    const dir = makeTempFeed();
+    fs.writeFileSync(path.join(dir, '2026-07-04-solo-en.md'), '# Only English\n\nThe body.');
+    fs.writeFileSync(path.join(dir, '2026-07-04-solo-de.md'), '# Nur Deutsch\n\nDer Text.');
+
+    const session = loadSession(dir, '2026-07-04', 'solo');
+    expect(session).not.toBeNull();
+    expect(session?.contentEn).toContain('The body.');
+    expect(session?.contentEs).toBeNull();
+    expect(session?.contentDe).toContain('Der Text.');
+  });
+});
+
