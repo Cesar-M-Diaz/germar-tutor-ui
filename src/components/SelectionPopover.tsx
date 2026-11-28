@@ -21,7 +21,7 @@ interface Props {
 const MARGIN = 8;
 
 const ACTION =
-  'rounded-[2px] px-2.5 py-1.5 font-mono text-[10px] font-semibold uppercase tracking-[0.09em] transition-colors';
+  'min-h-10 rounded-[2px] px-3 py-1.5 font-mono text-[10px] font-semibold uppercase tracking-[0.09em] transition-colors sm:min-h-0 sm:px-2.5';
 
 export function SelectionPopover({
   lang,

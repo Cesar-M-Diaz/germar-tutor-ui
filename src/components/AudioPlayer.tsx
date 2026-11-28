@@ -149,14 +149,14 @@ export function AudioPlayer({ urls, onHeightChange }: Props) {
     <div
       ref={rootRef}
       data-testid="audio-player"
-      className="fixed inset-x-0 bottom-0 z-40 border-t border-[var(--bh-border)] bg-[var(--bh-surface)]"
+      className="pb-safe fixed inset-x-0 bottom-0 z-40 border-t border-[var(--bh-border)] bg-[var(--bh-surface)]"
     >
-      <div className="mx-auto flex max-w-[1440px] flex-wrap items-center gap-x-3 gap-y-2 px-3 py-2.5 sm:px-6">
-        {/* Selector de partes: cuadros mono P1 / P2 / P3. */}
+      <div className="mx-auto flex max-w-[1440px] flex-wrap items-center gap-x-2.5 gap-y-2 px-3 py-2.5 sm:gap-x-3 sm:px-6">
+        {/* Selector de partes: cuadros mono P1 / P2 / P3, desplazables si hay muchas partes. */}
         <div
           role="group"
           aria-label={t(lang, 'audio.part', { part: currentIndex + 1 })}
-          className="flex items-center gap-1"
+          className="no-scrollbar flex max-w-[52vw] items-center gap-1 overflow-x-auto sm:max-w-none"
         >
           {urls.map((_, index) => (
             <button
@@ -164,7 +164,7 @@ export function AudioPlayer({ urls, onHeightChange }: Props) {
               type="button"
               onClick={() => setCurrentIndex(index)}
               aria-pressed={index === currentIndex}
-              className={`h-7 min-w-7 rounded-[3px] border px-1 font-mono text-[10px] font-semibold uppercase tracking-[0.06em] transition-colors ${
+              className={`h-9 min-w-9 shrink-0 rounded-[3px] border px-1.5 font-mono text-[10px] font-semibold uppercase tracking-[0.06em] transition-colors sm:h-7 sm:min-w-7 sm:px-1 ${
                 index === currentIndex
                   ? 'border-[var(--bh-accent)] bg-[var(--bh-accent)] text-[var(--bh-accent-fg)]'
                   : 'border-[var(--bh-border)] bg-[var(--bh-surface-2)] text-[var(--bh-muted)] hover:border-[var(--bh-border-strong)] hover:text-[var(--bh-text)]'
@@ -182,14 +182,14 @@ export function AudioPlayer({ urls, onHeightChange }: Props) {
           type="button"
           onClick={() => setIsPlaying((p) => !p)}
           aria-label={isPlaying ? t(lang, 'audio.pause') : t(lang, 'audio.play')}
-          className="flex h-9 w-9 shrink-0 items-center justify-center rounded-[3px] bg-[var(--bh-accent)] text-[var(--bh-accent-fg)] transition-[filter] hover:brightness-110 active:brightness-95"
+          className="flex h-10 w-10 shrink-0 items-center justify-center rounded-[3px] bg-[var(--bh-accent)] text-[var(--bh-accent-fg)] transition-[filter] hover:brightness-110 active:brightness-95 sm:h-9 sm:w-9"
         >
           <span aria-hidden="true" className="text-[11px] leading-none">
             {isPlaying ? '❚❚' : '▶'}
           </span>
         </button>
 
-        <span className="shrink-0 font-mono text-[10px] tabular-nums tracking-[0.08em] text-[var(--bh-muted)]">
+        <span className="ml-auto shrink-0 font-mono text-[10px] tabular-nums tracking-[0.08em] text-[var(--bh-muted)] sm:ml-0">
           {formatTime(currentTime)} / {formatTime(duration)}
         </span>
 
@@ -205,7 +205,7 @@ export function AudioPlayer({ urls, onHeightChange }: Props) {
             if (audioRef.current) audioRef.current.currentTime = next;
             setCurrentTime(next);
           }}
-          className="h-1 min-w-[110px] flex-1 cursor-pointer accent-[var(--bh-accent)]"
+          className="h-2 min-w-[110px] flex-1 cursor-pointer accent-[var(--bh-accent)] sm:h-1"
         />
 
         {/* Velocidades: píldoras mono. */}
@@ -220,7 +220,7 @@ export function AudioPlayer({ urls, onHeightChange }: Props) {
               type="button"
               onClick={() => setPlaybackRate(speed)}
               aria-pressed={playbackRate === speed}
-              className={`${index > 0 ? 'border-l border-[var(--bh-border)]' : ''} px-1.5 py-1 font-mono text-[10px] tabular-nums transition-colors ${
+              className={`${index > 0 ? 'border-l border-[var(--bh-border)]' : ''} min-h-9 px-2 py-1 font-mono text-[10px] tabular-nums transition-colors sm:min-h-0 sm:px-1.5 ${
                 playbackRate === speed
                   ? 'bg-[var(--bh-surface-2)] text-[var(--bh-text)]'
                   : 'text-[var(--bh-muted)] hover:text-[var(--bh-text)]'

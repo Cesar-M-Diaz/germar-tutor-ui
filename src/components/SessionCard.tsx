@@ -48,7 +48,7 @@ export function SessionCard({ session, lang = 'es' }: Props) {
   return (
     <a
       href={`/session/${session.date}/${session.topic}/`}
-      className="bh-card group flex flex-col gap-4 p-5 transition-colors hover:border-[var(--bh-accent)] focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[var(--bh-accent)]"
+      className="bh-card group flex flex-col gap-3.5 p-4 transition-colors hover:border-[var(--bh-accent)] active:border-[var(--bh-accent)] focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[var(--bh-accent)] sm:gap-4 sm:p-5"
     >
       <div className="flex items-center justify-between gap-3">
         <span className="bh-tag-accent max-w-[70%] truncate">{session.topic}</span>

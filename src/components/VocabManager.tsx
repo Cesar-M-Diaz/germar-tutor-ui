@@ -66,16 +66,16 @@ const RTF: Record<BaseLanguage, Intl.RelativeTimeFormat> = {
 };
 
 const FIELD =
-  'w-full rounded-[3px] border border-[var(--bh-border-strong)] bg-[var(--bh-bg)] px-3 py-2 text-sm text-[var(--bh-text)] placeholder:text-[var(--bh-muted)] focus:border-vermilion focus:outline-none focus:ring-2 focus:ring-vermilion/25';
+  'min-h-11 w-full rounded-[3px] border border-[var(--bh-border-strong)] bg-[var(--bh-bg)] px-3 py-2 text-base text-[var(--bh-text)] placeholder:text-[var(--bh-muted)] focus:border-vermilion focus:outline-none focus:ring-2 focus:ring-vermilion/25 sm:min-h-0 sm:text-sm';
 
 const SMALL =
-  'inline-flex items-center justify-center rounded-[3px] border border-[var(--bh-border-strong)] bg-[var(--bh-surface-2)] px-3 py-1.5 font-mono text-[10px] font-medium uppercase tracking-[0.09em] text-[var(--bh-text)] transition hover:border-vermilion hover:text-vermilion disabled:cursor-not-allowed disabled:opacity-45 focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-vermilion';
+  'inline-flex min-h-10 items-center justify-center rounded-[3px] border border-[var(--bh-border-strong)] bg-[var(--bh-surface-2)] px-3 py-1.5 font-mono text-[10px] font-medium uppercase tracking-[0.09em] text-[var(--bh-text)] transition hover:border-vermilion hover:text-vermilion disabled:cursor-not-allowed disabled:opacity-45 focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-vermilion sm:min-h-0';
 
 const DANGER_GHOST =
-  'inline-flex items-center justify-center rounded-[3px] border border-[var(--bh-border-strong)] px-3 py-1.5 font-mono text-[10px] font-medium uppercase tracking-[0.09em] text-[var(--bh-muted)] transition hover:border-red-500 hover:text-red-400 light:hover:text-red-700 disabled:cursor-not-allowed disabled:opacity-45 focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-red-500';
+  'inline-flex min-h-10 items-center justify-center rounded-[3px] border border-[var(--bh-border-strong)] px-3 py-1.5 font-mono text-[10px] font-medium uppercase tracking-[0.09em] text-[var(--bh-muted)] transition hover:border-red-500 hover:text-red-400 light:hover:text-red-700 disabled:cursor-not-allowed disabled:opacity-45 focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-red-500 sm:min-h-0';
 
 const DANGER =
-  'inline-flex items-center justify-center rounded-[3px] border border-red-500 bg-red-500 px-3 py-1.5 font-mono text-[10px] font-semibold uppercase tracking-[0.09em] text-white transition hover:bg-red-600 disabled:cursor-not-allowed disabled:opacity-50 focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-red-500';
+  'inline-flex min-h-10 items-center justify-center rounded-[3px] border border-red-500 bg-red-500 px-3 py-1.5 font-mono text-[10px] font-semibold uppercase tracking-[0.09em] text-white transition hover:bg-red-600 disabled:cursor-not-allowed disabled:opacity-50 focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-red-500 sm:min-h-0';
 
 export function VocabManager({ initialWords, lang = 'es' }: Props) {
   const [words, setWords] = useState<Vocabulary[]>(initialWords);
@@ -186,7 +186,7 @@ export function VocabManager({ initialWords, lang = 'es' }: Props) {
             className={FIELD}
           />
         </label>
-        <div className="flex gap-1 self-start rounded-[3px] border border-[var(--bh-border)] bg-[var(--bh-surface-2)] p-1">
+        <div className="grid w-full grid-cols-3 gap-1 rounded-[3px] border border-[var(--bh-border)] bg-[var(--bh-surface-2)] p-1 sm:flex sm:w-auto sm:self-start">
           {FILTERS.map(({ key, labelKey }) => {
             const active = filter === key;
             return (
@@ -197,8 +197,8 @@ export function VocabManager({ initialWords, lang = 'es' }: Props) {
                 aria-pressed={active}
                 className={
                   active
-                    ? 'rounded-[2px] bg-vermilion px-3 py-1.5 font-mono text-[10px] font-semibold uppercase tracking-[0.08em] text-[var(--bh-accent-fg)] focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-vermilion'
-                    : 'rounded-[2px] px-3 py-1.5 font-mono text-[10px] font-medium uppercase tracking-[0.08em] text-[var(--bh-muted)] transition hover:text-[var(--bh-text)] focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-vermilion'
+                    ? 'min-h-10 rounded-[2px] bg-vermilion px-2 py-1.5 font-mono text-[10px] font-semibold uppercase tracking-[0.06em] text-[var(--bh-accent-fg)] focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-vermilion sm:min-h-0 sm:px-3 sm:tracking-[0.08em]'
+                    : 'min-h-10 rounded-[2px] px-2 py-1.5 font-mono text-[10px] font-medium uppercase tracking-[0.06em] text-[var(--bh-muted)] transition hover:text-[var(--bh-text)] focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-vermilion sm:min-h-0 sm:px-3 sm:tracking-[0.08em]'
                 }
               >
                 {t(lang, labelKey)}

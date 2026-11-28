@@ -20,8 +20,8 @@ const NO_MATCHES: Record<BaseLanguage, string> = {
   en: 'No session matches the filter.',
 };
 
-const PILL_ACTIVE = 'bh-btn-primary px-2.5 py-1.5 text-[10px]';
-const PILL_IDLE = 'bh-btn-outline px-2.5 py-1.5 text-[10px]';
+const PILL_ACTIVE = 'bh-btn-primary min-h-9 shrink-0 px-3 py-1.5 text-[10px] sm:min-h-0 sm:px-2.5';
+const PILL_IDLE = 'bh-btn-outline min-h-9 shrink-0 px-3 py-1.5 text-[10px] sm:min-h-0 sm:px-2.5';
 
 /**
  * Feed: tira de filtros suiza (búsqueda mono + píldoras de tema) y retícula
@@ -68,13 +68,13 @@ export function SessionList({ sessions, lang = 'es' }: Props) {
 
   return (
     <div>
-      <div className="mb-6 flex flex-col gap-3 border-y border-[var(--bh-border)] py-3 lg:flex-row lg:items-center lg:justify-between">
+      <div className="mb-5 flex flex-col gap-3 border-b border-[var(--bh-border)] pb-3 sm:mb-6 lg:flex-row lg:items-center lg:justify-between lg:border-y lg:py-3">
         <div className="flex w-full items-center gap-3 lg:w-auto">
           <label className="relative block w-full lg:w-80">
             <span className="sr-only">{t(lang, 'common.search')}</span>
             <span
               aria-hidden="true"
-              className="pointer-events-none absolute left-3 top-1/2 -translate-y-1/2 font-mono text-[11px] text-[var(--bh-muted)]"
+              className="pointer-events-none absolute left-3 top-1/2 -translate-y-1/2 font-mono text-sm text-[var(--bh-muted)] sm:text-[11px]"
             >
               ⌕
             </span>
@@ -83,17 +83,19 @@ export function SessionList({ sessions, lang = 'es' }: Props) {
               value={query}
               onChange={(event) => setQuery(event.target.value)}
               placeholder={t(lang, 'feed.searchPlaceholder')}
-              className="h-9 w-full rounded-[3px] border border-[var(--bh-border-strong)] bg-[var(--bh-surface)] py-0 pl-9 pr-3 font-mono text-[11px] tracking-[0.04em] text-[var(--bh-text)] placeholder:text-[var(--bh-muted)] focus:border-[var(--bh-accent)] focus:outline-none"
+              className="h-10 w-full rounded-[3px] border border-[var(--bh-border-strong)] bg-[var(--bh-surface)] py-0 pl-9 pr-3 font-mono text-base tracking-[0.02em] text-[var(--bh-text)] placeholder:text-[var(--bh-muted)] focus:border-[var(--bh-accent)] focus:outline-none sm:h-9 sm:text-[11px] sm:tracking-[0.04em]"
             />
           </label>
           {total > 0 && (
-            <span className="hidden shrink-0 font-mono text-[10px] uppercase tracking-[0.14em] text-[var(--bh-muted)] sm:inline">
+            <span className="shrink-0 font-mono text-[10px] uppercase tracking-[0.14em] text-[var(--bh-muted)]">
               {from}–{to} / {total}
             </span>
           )}
         </div>
 
-        <div className="-mx-1 flex flex-wrap items-center gap-1.5 px-1">
+        {/* En móvil: carrusel horizontal de 1 fila para que las sesiones aparezcan
+            inmediatamente arriba del pliegue; desde sm: retícula envuelta completa. */}
+        <div className="no-scrollbar -mx-4 flex flex-nowrap items-center gap-1.5 overflow-x-auto px-4 py-0.5 sm:mx-0 sm:flex-wrap sm:overflow-visible sm:px-0 sm:py-0">
           <button
             type="button"
             onClick={() => setSelectedTopic(null)}

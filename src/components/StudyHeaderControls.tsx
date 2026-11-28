@@ -33,13 +33,13 @@ export function StudyHeaderControls() {
         onClick={toggleDrawer}
         aria-pressed={drawerOpen}
         title={t(lang, 'session.assistant')}
-        className={`${drawerOpen ? 'bh-btn-primary' : 'bh-btn-outline'} gap-1.5 px-1.5 py-2 text-[9px] sm:px-2.5 sm:text-[10px]`}
+        className={`${drawerOpen ? 'bh-btn-primary' : 'bh-btn-outline'} min-h-9 gap-1.5 px-2 py-1.5 text-[9px] sm:min-h-0 sm:px-2.5 sm:py-2 sm:text-[10px]`}
       >
         <span
           aria-hidden="true"
           className={
             drawerOpen
-              ? 'bh-led'
+              ? 'inline-block h-[7px] w-[7px] shrink-0 rounded-full bg-[var(--bh-accent-fg)]'
               : 'inline-block h-[7px] w-[7px] shrink-0 rounded-full border border-[var(--bh-border-strong)]'
           }
         />

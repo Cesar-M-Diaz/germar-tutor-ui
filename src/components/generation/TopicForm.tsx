@@ -74,14 +74,14 @@ interface TopicFormProps {
 }
 
 const FIELD =
-  'w-full rounded-[3px] border border-[var(--bh-border-strong)] bg-[var(--bh-bg)] px-3 py-2 text-sm text-[var(--bh-text)] placeholder:text-[var(--bh-muted)] focus:border-vermilion focus:outline-none focus:ring-2 focus:ring-vermilion/25';
+  'min-h-11 w-full rounded-[3px] border border-[var(--bh-border-strong)] bg-[var(--bh-bg)] px-3 py-2 text-base text-[var(--bh-text)] placeholder:text-[var(--bh-muted)] focus:border-vermilion focus:outline-none focus:ring-2 focus:ring-vermilion/25 sm:min-h-0 sm:text-sm';
 
 const LABEL = 'mb-1 block font-mono text-[10px] uppercase tracking-[0.16em] text-[var(--bh-muted)]';
 const HINT = 'mt-1 text-xs text-[var(--bh-muted)]';
 const FOCUS = 'focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-vermilion';
 
-const PRIMARY = `bh-btn-primary ${FOCUS}`;
-const GHOST = `bh-btn-outline ${FOCUS}`;
+const PRIMARY = `bh-btn-primary min-h-10 sm:min-h-0 ${FOCUS}`;
+const GHOST = `bh-btn-outline min-h-10 sm:min-h-0 ${FOCUS}`;
 
 export function TopicForm({ topic, onSubmit, onCancel, lang = 'es' }: TopicFormProps) {
   const uid = useId();

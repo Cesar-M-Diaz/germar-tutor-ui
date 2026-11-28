@@ -81,7 +81,7 @@ export function LanguageToggle({ currentLang }: LanguageToggleProps) {
             aria-label={LABELS[language].title}
             title={LABELS[language].title}
             className={[
-              'inline-flex min-w-[1.95rem] items-center justify-center px-2 py-2 font-mono text-[10px] font-semibold uppercase leading-none tracking-[0.12em] transition-colors',
+              'inline-flex min-h-9 min-w-[2.1rem] items-center justify-center px-2 py-1.5 font-mono text-[10px] font-semibold uppercase leading-none tracking-[0.12em] transition-colors sm:min-h-0 sm:min-w-[1.95rem] sm:py-2',
               language === 'en' ? 'border-l border-[var(--bh-border)]' : '',
               isCurrent
                 ? 'bg-[var(--bh-accent)] text-[var(--bh-accent-fg)]'

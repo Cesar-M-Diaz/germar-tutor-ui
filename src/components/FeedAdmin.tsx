@@ -175,13 +175,13 @@ const COPY: Record<
 };
 
 const SMALL =
-  'inline-flex items-center justify-center rounded-[3px] border border-[var(--bh-border-strong)] bg-[var(--bh-surface-2)] px-2.5 py-1.5 font-mono text-[10px] font-medium uppercase tracking-[0.09em] text-[var(--bh-text)] transition hover:border-vermilion hover:text-vermilion disabled:cursor-not-allowed disabled:opacity-45 focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-vermilion';
+  'inline-flex min-h-10 items-center justify-center rounded-[3px] border border-[var(--bh-border-strong)] bg-[var(--bh-surface-2)] px-3 py-1.5 font-mono text-[10px] font-medium uppercase tracking-[0.09em] text-[var(--bh-text)] transition hover:border-vermilion hover:text-vermilion disabled:cursor-not-allowed disabled:opacity-45 focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-vermilion sm:min-h-0 sm:px-2.5';
 
 const DANGER_GHOST =
-  'inline-flex items-center justify-center rounded-[3px] border border-[var(--bh-border-strong)] px-2.5 py-1.5 font-mono text-[10px] font-medium uppercase tracking-[0.09em] text-[var(--bh-muted)] transition hover:border-red-500 hover:text-red-400 light:hover:text-red-700 disabled:cursor-not-allowed disabled:opacity-45 focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-red-500';
+  'inline-flex min-h-10 items-center justify-center rounded-[3px] border border-[var(--bh-border-strong)] px-3 py-1.5 font-mono text-[10px] font-medium uppercase tracking-[0.09em] text-[var(--bh-muted)] transition hover:border-red-500 hover:text-red-400 light:hover:text-red-700 disabled:cursor-not-allowed disabled:opacity-45 focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-red-500 sm:min-h-0 sm:px-2.5';
 
 const DANGER =
-  'inline-flex items-center justify-center rounded-[3px] border border-red-500 bg-red-500 px-2.5 py-1.5 font-mono text-[10px] font-semibold uppercase tracking-[0.09em] text-white transition hover:bg-red-600 disabled:cursor-not-allowed disabled:opacity-50 focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-red-500';
+  'inline-flex min-h-10 items-center justify-center rounded-[3px] border border-red-500 bg-red-500 px-3 py-1.5 font-mono text-[10px] font-semibold uppercase tracking-[0.09em] text-white transition hover:bg-red-600 disabled:cursor-not-allowed disabled:opacity-50 focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-red-500 sm:min-h-0 sm:px-2.5';
 
 function formatBytes(bytes: number): string {
   if (bytes < 1024) return bytes + ' B';
@@ -328,7 +328,7 @@ export function FeedAdmin({ initialReport, lang = 'es' }: Props) {
 
   return (
     <div>
-      <p className="mb-4 font-mono text-[10px] uppercase tracking-[0.08em] text-[var(--bh-muted)]">
+      <p className="mb-4 break-all font-mono text-[10px] uppercase tracking-[0.08em] text-[var(--bh-muted)]">
         {copy.outputDir}:{' '}
         <span className="normal-case tracking-normal text-[var(--bh-text)]">{report.outputDir}</span>
       </p>
@@ -457,7 +457,7 @@ export function FeedAdmin({ initialReport, lang = 'es' }: Props) {
                 onChange={(e) => setQuery(e.target.value)}
                 placeholder={copy.filterPlaceholder}
                 aria-label={copy.filterLabel}
-                className="w-full rounded-[3px] border border-[var(--bh-border-strong)] bg-[var(--bh-bg)] px-3 py-1.5 text-sm text-[var(--bh-text)] placeholder:text-[var(--bh-muted)] focus:border-vermilion focus:outline-none focus:ring-2 focus:ring-vermilion/25"
+                className="min-h-11 w-full rounded-[3px] border border-[var(--bh-border-strong)] bg-[var(--bh-bg)] px-3 py-2 text-base text-[var(--bh-text)] placeholder:text-[var(--bh-muted)] focus:border-vermilion focus:outline-none focus:ring-2 focus:ring-vermilion/25 sm:min-h-0 sm:py-1.5 sm:text-sm"
               />
             </label>
           </div>
@@ -488,6 +488,7 @@ export function FeedAdmin({ initialReport, lang = 'es' }: Props) {
                 page={sessionPage.page}
                 totalPages={sessionPage.totalPages}
                 onChange={setPage}
+                lang={lang}
               />
             </>
           )}

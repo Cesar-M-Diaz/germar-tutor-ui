@@ -71,7 +71,7 @@ const SEED_PROMPTS: Record<BaseLanguage, { translate: (text: string) => string; 
 };
 
 const TAB_BASE =
-  'border-b-2 px-2.5 py-2 font-mono text-[10px] font-semibold uppercase tracking-[0.12em] transition-colors';
+  'min-h-11 border-b-2 px-3 py-2 font-mono text-[10px] font-semibold uppercase tracking-[0.12em] transition-colors sm:min-h-0 sm:px-2.5';
 
 export function StudyDrawer({
   open,
@@ -307,7 +307,7 @@ export function StudyDrawer({
           onClick={onClose}
           aria-label={t(lang, 'common.close')}
           title={t(lang, 'common.close')}
-          className="h-7 w-7 rounded-[3px] border border-transparent font-mono text-[11px] text-[var(--bh-muted)] transition-colors hover:border-[var(--bh-border)] hover:text-[var(--bh-text)]"
+          className="flex h-10 w-10 items-center justify-center rounded-[3px] border border-transparent font-mono text-xs text-[var(--bh-muted)] transition-colors hover:border-[var(--bh-border)] hover:text-[var(--bh-text)] sm:h-7 sm:w-7 sm:text-[11px]"
         >
           ✕
         </button>
@@ -318,6 +318,7 @@ export function StudyDrawer({
           <div className="border-b border-[var(--bh-border)] px-3 py-2">
             <ModelSelector
               lang={lang}
+              align="left"
               activeProvider={activeProvider}
               activeModel={activeModel}
               onSelect={onProviderModelChange}
@@ -393,14 +394,14 @@ export function StudyDrawer({
 
           <form
             onSubmit={handleSubmit}
-            className="flex items-center gap-1.5 border-t border-[var(--bh-border)] px-3 py-2"
+            className="pb-safe-3 flex items-center gap-2 border-t border-[var(--bh-border)] px-3 pt-2 sm:gap-1.5 sm:py-2"
           >
             <input
               data-testid="chat-input"
               value={input}
               onChange={handleInputChange}
               placeholder={t(lang, 'comprehension.enterAnswer')}
-              className="h-8 min-w-0 flex-1 rounded-[3px] border border-[var(--bh-border)] bg-[var(--bh-bg)] px-2 font-mono text-[11px] text-[var(--bh-text)] outline-none transition-colors placeholder:text-[var(--bh-muted)] focus:border-[var(--bh-accent)]"
+              className="h-10 min-w-0 flex-1 rounded-[3px] border border-[var(--bh-border)] bg-[var(--bh-bg)] px-2.5 font-mono text-base text-[var(--bh-text)] outline-none transition-colors placeholder:text-[var(--bh-muted)] focus:border-[var(--bh-accent)] sm:h-8 sm:px-2 sm:text-[11px]"
             />
             <button
               data-testid="chat-send"
@@ -408,7 +409,7 @@ export function StudyDrawer({
               disabled={isLoading || !input.trim()}
               aria-label={t(lang, 'common.next')}
               title={t(lang, 'common.next')}
-              className="flex h-8 w-8 shrink-0 items-center justify-center rounded-[3px] bg-[var(--bh-accent)] font-mono text-[11px] text-[var(--bh-accent-fg)] transition-[filter] hover:brightness-110 disabled:cursor-not-allowed disabled:opacity-40"
+              className="flex h-10 w-10 shrink-0 items-center justify-center rounded-[3px] bg-[var(--bh-accent)] font-mono text-sm text-[var(--bh-accent-fg)] transition-[filter] hover:brightness-110 disabled:cursor-not-allowed disabled:opacity-40 sm:h-8 sm:w-8 sm:text-[11px]"
             >
               →
             </button>
@@ -416,7 +417,7 @@ export function StudyDrawer({
               <button
                 type="button"
                 onClick={handleStop}
-                className="bh-btn-outline shrink-0 px-2 py-1.5 text-[10px]"
+                className="bh-btn-outline min-h-10 shrink-0 px-2.5 py-1.5 text-[10px] sm:min-h-0 sm:px-2"
               >
                 {t(lang, 'audio.pause')}
               </button>

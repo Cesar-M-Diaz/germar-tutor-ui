@@ -81,13 +81,13 @@ const DAY_LETTERS: Record<BaseLanguage, string[]> = {
 const DAY_ORDER: Weekday[] = [1, 2, 3, 4, 5, 6, 0];
 
 const SMALL =
-  'inline-flex items-center justify-center rounded-[3px] border border-[var(--bh-border-strong)] bg-[var(--bh-surface-2)] px-3 py-1.5 font-mono text-[10px] font-medium uppercase tracking-[0.09em] text-[var(--bh-text)] transition hover:border-vermilion hover:text-vermilion disabled:cursor-not-allowed disabled:opacity-45 focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-vermilion';
+  'inline-flex min-h-10 items-center justify-center rounded-[3px] border border-[var(--bh-border-strong)] bg-[var(--bh-surface-2)] px-3 py-1.5 font-mono text-[10px] font-medium uppercase tracking-[0.09em] text-[var(--bh-text)] transition hover:border-vermilion hover:text-vermilion disabled:cursor-not-allowed disabled:opacity-45 focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-vermilion sm:min-h-0';
 
 const DANGER_GHOST =
-  'inline-flex items-center justify-center rounded-[3px] border border-[var(--bh-border-strong)] px-3 py-1.5 font-mono text-[10px] font-medium uppercase tracking-[0.09em] text-[var(--bh-muted)] transition hover:border-red-500 hover:text-red-400 light:hover:text-red-700 disabled:cursor-not-allowed disabled:opacity-45 focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-red-500';
+  'inline-flex min-h-10 items-center justify-center rounded-[3px] border border-[var(--bh-border-strong)] px-3 py-1.5 font-mono text-[10px] font-medium uppercase tracking-[0.09em] text-[var(--bh-muted)] transition hover:border-red-500 hover:text-red-400 light:hover:text-red-700 disabled:cursor-not-allowed disabled:opacity-45 focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-red-500 sm:min-h-0';
 
 const DANGER =
-  'inline-flex items-center justify-center rounded-[3px] border border-red-500 bg-red-500 px-3 py-1.5 font-mono text-[10px] font-semibold uppercase tracking-[0.09em] text-white transition hover:bg-red-600 disabled:cursor-not-allowed disabled:opacity-50 focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-red-500';
+  'inline-flex min-h-10 items-center justify-center rounded-[3px] border border-red-500 bg-red-500 px-3 py-1.5 font-mono text-[10px] font-semibold uppercase tracking-[0.09em] text-white transition hover:bg-red-600 disabled:cursor-not-allowed disabled:opacity-50 focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-red-500 sm:min-h-0';
 
 const byName = (a: GenerationTopic, b: GenerationTopic) => a.name.localeCompare(b.name, 'es');
 
@@ -262,7 +262,7 @@ export function GenerationManager({ lang = 'es' }: Props) {
               setForm({ mode: 'create' });
             }}
             disabled={formOpen || topics === null}
-            className="bh-btn-primary"
+            className="bh-btn-primary min-h-11 w-full sm:min-h-0 sm:w-auto"
           >
             + {t(lang, 'generation.newTopic')}
           </button>
@@ -435,7 +435,7 @@ function TopicCard({
               aria-labelledby={switchLabelId}
               disabled={busy}
               onClick={onToggle}
-              className={`relative inline-flex h-5 w-9 shrink-0 items-center rounded-[2px] border transition disabled:opacity-50 focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-vermilion ${
+              className={`relative inline-flex h-6 w-11 shrink-0 items-center rounded-[2px] border transition disabled:opacity-50 focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-vermilion sm:h-5 sm:w-9 ${
                 topic.enabled
                   ? 'border-vermilion bg-vermilion'
                   : 'border-[var(--bh-border-strong)] bg-[var(--bh-surface-2)]'
@@ -443,8 +443,8 @@ function TopicCard({
             >
               <span
                 aria-hidden="true"
-                className={`inline-block h-3.5 w-3.5 rounded-[1px] bg-[var(--bh-accent-fg)] transition ${
-                  topic.enabled ? 'translate-x-4' : 'translate-x-0.5'
+                className={`inline-block h-4 w-4 rounded-[1px] bg-[var(--bh-accent-fg)] transition sm:h-3.5 sm:w-3.5 ${
+                  topic.enabled ? 'translate-x-5 sm:translate-x-4' : 'translate-x-0.5'
                 }`}
               />
             </button>
@@ -479,7 +479,7 @@ function TopicCard({
                 ? t(lang, 'generation.statusRunning')
                 : t(lang, 'generation.runNow')
             }
-            className="inline-flex items-center justify-center gap-1 rounded-[3px] border border-vermilion bg-vermilion px-3 py-1.5 font-mono text-[10px] font-semibold uppercase tracking-[0.12em] text-[var(--bh-accent-fg)] transition hover:brightness-110 disabled:cursor-not-allowed disabled:opacity-45 focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-vermilion"
+            className="inline-flex min-h-10 items-center justify-center gap-1 rounded-[3px] border border-vermilion bg-vermilion px-3 py-1.5 font-mono text-[10px] font-semibold uppercase tracking-[0.12em] text-[var(--bh-accent-fg)] transition hover:brightness-110 disabled:cursor-not-allowed disabled:opacity-45 focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-vermilion sm:min-h-0"
           >
             <span aria-hidden="true">▶</span>
             <span aria-hidden="true">RUN</span>

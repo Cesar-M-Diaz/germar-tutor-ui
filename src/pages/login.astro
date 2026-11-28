@@ -153,14 +153,14 @@ const googleLoginHref = nextQuery ? `/auth/google?${nextQuery}` : '/auth/google'
                   <>
                     <a
                       href={auth0LoginHref}
-                      class="bh-btn-primary min-w-[10.5rem] px-6 py-3 text-[11px]"
+                      class="bh-btn-primary min-h-12 min-w-[10.5rem] px-6 py-3 text-[11px] sm:min-h-0"
                     >
                       {t(lang, 'login.login')}
                     </a>
                     {signupAllowed && (
                       <a
                         href={auth0SignupHref}
-                        class="bh-btn-outline min-w-[10.5rem] px-6 py-3 text-[11px]"
+                        class="bh-btn-outline min-h-12 min-w-[10.5rem] px-6 py-3 text-[11px] sm:min-h-0"
                       >
                         {t(lang, 'login.signup')}
                       </a>
@@ -169,7 +169,7 @@ const googleLoginHref = nextQuery ? `/auth/google?${nextQuery}` : '/auth/google'
                 ) : googleEnabled ? (
                   <a
                     href={googleLoginHref}
-                    class="bh-btn-primary min-w-[12rem] px-6 py-3 text-[11px]"
+                    class="bh-btn-primary min-h-12 min-w-[12rem] px-6 py-3 text-[11px] sm:min-h-0"
                   >
                     {t(lang, 'login.google')}
                   </a>

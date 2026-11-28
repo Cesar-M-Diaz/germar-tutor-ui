@@ -64,13 +64,13 @@ function SessionReaderInner({
             onClick={() => setShadowing(!shadowing)}
             aria-pressed={shadowing}
             title={t(lang, 'session.shadowing')}
-            className={`${shadowing ? 'bh-btn-primary' : 'bh-btn-outline'} gap-1.5 px-1.5 py-2 text-[9px] sm:px-2.5 sm:text-[10px]`}
+            className={`${shadowing ? 'bh-btn-primary' : 'bh-btn-outline'} min-h-9 gap-1.5 px-2 py-1.5 text-[9px] sm:min-h-0 sm:px-2.5 sm:py-2 sm:text-[10px]`}
           >
             <span
               aria-hidden="true"
               className={
                 shadowing
-                  ? 'bh-led'
+                  ? 'inline-block h-[7px] w-[7px] shrink-0 rounded-full bg-[var(--bh-accent-fg)]'
                   : 'inline-block h-[7px] w-[7px] shrink-0 rounded-full border border-[var(--bh-border-strong)]'
               }
             />
@@ -89,8 +89,8 @@ function SessionReaderInner({
       <main
         className={`pt-12 transition-[margin-right] duration-300 ${drawerOpen ? 'sm:mr-[420px]' : ''}`}
       >
-        <div className="mx-auto max-w-[1440px] px-4 pb-44 pt-6 sm:px-6 sm:pt-8 lg:px-10">
-          <div className="mb-6 border-b border-[var(--bh-border)] pb-5">
+        <div className="mx-auto max-w-[1440px] px-4 pb-44 pt-4 sm:px-6 sm:pt-8 lg:px-10">
+          <div className="mb-4 border-b border-[var(--bh-border)] pb-4 sm:mb-6 sm:pb-5">
             <div className="mb-3 flex flex-wrap items-center gap-1.5">
               <span className="bh-tag">{sessionDate}</span>
               <span className="bh-tag">{sessionTopic}</span>

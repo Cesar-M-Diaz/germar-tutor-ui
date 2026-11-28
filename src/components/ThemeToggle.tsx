@@ -7,6 +7,11 @@ export interface ThemeToggleProps {
     light: string;
     ariaLabel?: string;
   };
+  /** Etiquetas cortas en móvil (< sm) cuando las etiquetas completas son anchas. */
+  shortLabels?: {
+    dark: string;
+    light: string;
+  };
 }
 
 const DEFAULT_LABELS = {
@@ -15,11 +20,22 @@ const DEFAULT_LABELS = {
   ariaLabel: 'Toggle theme',
 } as const;
 
-export function ThemeToggle({ labels }: ThemeToggleProps = {}) {
+/** Abreviatura móvil automática si la etiqueta tiene prefijo ("Tema oscuro" → "Oscuro", "Dark mode" → "Dark"). */
+function compactLabel(label: string): string {
+  const cleaned = label
+    .replace(/^tema\s+/i, '')
+    .replace(/\s+mode$/i, '')
+    .trim();
+  return cleaned || label;
+}
+
+export function ThemeToggle({ labels, shortLabels }: ThemeToggleProps = {}) {
   const [theme, setTheme] = useState<'dark' | 'light'>('dark');
 
   const darkLabel = labels?.dark ?? DEFAULT_LABELS.dark;
   const lightLabel = labels?.light ?? DEFAULT_LABELS.light;
+  const shortDark = shortLabels?.dark ?? compactLabel(darkLabel);
+  const shortLight = shortLabels?.light ?? compactLabel(lightLabel);
   const ariaLabel = labels?.ariaLabel ?? DEFAULT_LABELS.ariaLabel;
 
   useEffect(() => {
@@ -46,16 +62,20 @@ export function ThemeToggle({ labels }: ThemeToggleProps = {}) {
     document.documentElement.classList.add(next);
   };
 
+  const fullLabel = theme === 'dark' ? darkLabel : lightLabel;
+  const mobileLabel = theme === 'dark' ? shortDark : shortLight;
+
   return (
     <button
       type="button"
       onClick={toggle}
       aria-label={ariaLabel}
       aria-pressed={theme === 'light'}
-      className="bh-btn-outline gap-2 px-2.5 py-2 text-[10px] tracking-[0.12em] sm:px-3"
+      className="bh-btn-outline min-h-9 gap-1.5 px-2 py-1.5 text-[10px] tracking-[0.1em] sm:min-h-0 sm:gap-2 sm:px-3 sm:py-2 sm:tracking-[0.12em]"
     >
       <span className="bh-led" aria-hidden="true" />
-      <span>{theme === 'dark' ? darkLabel : lightLabel}</span>
+      <span className="sm:hidden">{mobileLabel}</span>
+      <span className="hidden sm:inline">{fullLabel}</span>
     </button>
   );
 }

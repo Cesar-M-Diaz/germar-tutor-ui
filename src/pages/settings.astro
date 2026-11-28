@@ -19,20 +19,20 @@ const layoutProps = { title: `${t(lang, 'settings.title')} — German Learning F
 
 <Layout {...layoutProps}>
   <div class="mx-auto max-w-4xl">
-    <header class="mb-8 border-b border-[var(--bh-border)] pb-6">
+    <header class="mb-5 border-b border-[var(--bh-border)] pb-4 sm:mb-8 sm:pb-6">
       <a
         href="/"
-        class="font-mono text-[10px] uppercase tracking-[0.18em] text-[var(--bh-muted)] transition hover:text-vermilion"
+        class="hidden font-mono text-[10px] uppercase tracking-[0.18em] text-[var(--bh-muted)] transition hover:text-vermilion lg:inline-block"
       >
         ← {t(lang, 'nav.feed')}
       </a>
-      <p class="mt-4 font-mono text-[10px] uppercase tracking-[0.24em] text-vermilion">
+      <p class="font-mono text-[10px] uppercase tracking-[0.24em] text-vermilion lg:mt-4">
         {t(lang, 'nav.settings')} · 05
       </p>
-      <h1 class="mt-2 font-display text-3xl font-semibold tracking-tight sm:text-4xl">
+      <h1 class="mt-1.5 font-display text-2xl font-semibold tracking-tight sm:mt-2 sm:text-4xl">
         {t(lang, 'settings.title')}
       </h1>
-      <p class="mt-2 max-w-xl text-sm text-[var(--bh-muted)]">
+      <p class="mt-1.5 max-w-xl text-sm text-[var(--bh-muted)] sm:mt-2">
         {t(lang, 'settings.subtitle')}
       </p>
     </header>

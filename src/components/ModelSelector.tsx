@@ -19,6 +19,8 @@ interface Props {
   onSelect: (providerId: string, modelId: string) => void;
   /** Idioma base: los textos del desplegable. */
   lang?: BaseLanguage;
+  /** Alineación del panel desplegable (útil cuando el control vive en el borde izquierdo). */
+  align?: 'left' | 'right';
   /** Esfuerzo de razonamiento activo; si se pasa el handler, se pintan las píldoras. */
   reasoningEffort?: ReasoningEffort | null;
   onReasoningEffortChange?: (v: ReasoningEffort | null) => void;
@@ -39,6 +41,7 @@ export function ModelSelector({
   activeModel,
   onSelect,
   lang = 'es',
+  align = 'right',
   reasoningEffort = null,
   onReasoningEffortChange,
 }: Props) {
@@ -148,12 +151,12 @@ export function ModelSelector({
   };
 
   return (
-    <div ref={ref} className="relative flex items-center gap-1.5">
+    <div ref={ref} className="relative flex flex-wrap items-center gap-1.5">
       <button
         type="button"
         onClick={() => setOpen(!open)}
         aria-expanded={open}
-        className="flex h-8 w-[150px] items-center justify-between gap-1 rounded-[3px] border border-[var(--bh-border-strong)] bg-[var(--bh-surface-2)] px-2 font-mono text-[10px] font-semibold uppercase tracking-[0.06em] text-[var(--bh-text)] transition-colors hover:border-[var(--bh-accent)] sm:w-[190px]"
+        className="flex h-10 w-[180px] max-w-full items-center justify-between gap-1 rounded-[3px] border border-[var(--bh-border-strong)] bg-[var(--bh-surface-2)] px-2.5 font-mono text-[10px] font-semibold uppercase tracking-[0.06em] text-[var(--bh-text)] transition-colors hover:border-[var(--bh-accent)] sm:h-8 sm:w-[190px] sm:px-2"
       >
         <span className="truncate">{activeModel || t(lang, 'generation.model')}</span>
         <span aria-hidden="true" className="shrink-0 text-[var(--bh-muted)]">
@@ -198,14 +201,18 @@ export function ModelSelector({
       )}
 
       {open && (
-        <div className="absolute right-0 top-full z-50 mt-1 w-[min(20rem,calc(100vw-1.5rem))] overflow-hidden rounded-[3px] border border-[var(--bh-border-strong)] bg-[var(--bh-surface)] shadow-xl">
+        <div
+          className={`absolute top-full z-50 mt-1 w-[min(20rem,calc(100vw-1.5rem))] overflow-hidden rounded-[3px] border border-[var(--bh-border-strong)] bg-[var(--bh-surface)] shadow-xl ${
+            align === 'left' ? 'left-0' : 'right-0'
+          }`}
+        >
           <div className="border-b border-[var(--bh-border)]">
             <input
               type="text"
               value={search}
               onChange={(e) => setSearch(e.target.value)}
               placeholder={`${t(lang, 'common.search')}…`}
-              className="w-full bg-transparent px-2.5 py-2 font-mono text-[11px] text-[var(--bh-text)] outline-none placeholder:text-[var(--bh-muted)]"
+              className="w-full bg-transparent px-2.5 py-2.5 font-mono text-base text-[var(--bh-text)] outline-none placeholder:text-[var(--bh-muted)] sm:py-2 sm:text-[11px]"
               autoFocus
             />
           </div>
@@ -234,7 +241,7 @@ export function ModelSelector({
                 }
                 return (
                   <div key={provider.id}>
-                    <div className="border-y border-[var(--bh-border)] bg-[var(--bh-surface-2)] px-2.5 py-1 font-mono text-[9px] font-semibold uppercase tracking-[0.14em] text-[var(--bh-accent)]">
+                    <div className="border-y border-[var(--bh-border)] bg-[var(--bh-surface-2)] px-2.5 py-1.5 font-mono text-[9px] font-semibold uppercase tracking-[0.14em] text-[var(--bh-accent)] sm:py-1">
                       {provider.name}
                     </div>
                     {(providerModels.length > 0 ? providerModels : (models[provider.id] ?? [])).map(
@@ -250,7 +257,7 @@ export function ModelSelector({
                               setOpen(false);
                               setSearch('');
                             }}
-                            className={`flex w-full items-center justify-between gap-2 px-2.5 py-1.5 text-left font-mono text-[11px] transition-colors ${
+                            className={`flex w-full items-center justify-between gap-2 px-2.5 py-2.5 text-left font-mono text-xs transition-colors sm:py-1.5 sm:text-[11px] ${
                               isActive
                                 ? 'bg-[var(--bh-accent-soft)] text-[var(--bh-accent)]'
                                 : 'text-[var(--bh-text)] hover:bg-[var(--bh-surface-2)]'
@@ -274,13 +281,13 @@ export function ModelSelector({
                   value={manualModelId}
                   onChange={(e) => setManualModelId(e.target.value)}
                   placeholder="model-id"
-                  className="min-w-0 flex-1 rounded-[2px] border border-[var(--bh-border)] bg-[var(--bh-bg)] px-2 py-1 font-mono text-[11px] text-[var(--bh-text)] outline-none placeholder:text-[var(--bh-muted)]"
+                  className="min-w-0 flex-1 rounded-[2px] border border-[var(--bh-border)] bg-[var(--bh-bg)] px-2 py-1.5 font-mono text-base text-[var(--bh-text)] outline-none placeholder:text-[var(--bh-muted)] sm:py-1 sm:text-[11px]"
                   onKeyDown={(e) => e.key === 'Enter' && handleManualSubmit()}
                 />
                 <button
                   type="button"
                   onClick={handleManualSubmit}
-                  className="rounded-[2px] bg-[var(--bh-accent)] px-2 py-1 font-mono text-[9px] font-semibold uppercase tracking-[0.08em] text-[var(--bh-accent-fg)]"
+                  className="min-h-9 rounded-[2px] bg-[var(--bh-accent)] px-3 py-1 font-mono text-[10px] font-semibold uppercase tracking-[0.08em] text-[var(--bh-accent-fg)] sm:min-h-0 sm:px-2 sm:text-[9px]"
                 >
                   OK
                 </button>
@@ -289,7 +296,7 @@ export function ModelSelector({
               <button
                 type="button"
                 onClick={() => setManualMode(true)}
-                className="font-mono text-[9px] uppercase tracking-[0.1em] text-[var(--bh-muted)] transition-colors hover:text-[var(--bh-accent)]"
+                className="min-h-8 font-mono text-[10px] uppercase tracking-[0.1em] text-[var(--bh-muted)] transition-colors hover:text-[var(--bh-accent)] sm:min-h-0 sm:text-[9px]"
               >
                 + {t(lang, 'generation.model')} ID
               </button>

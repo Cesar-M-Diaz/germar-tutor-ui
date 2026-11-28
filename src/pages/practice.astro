@@ -29,26 +29,26 @@ const layoutProps = { title: `${t(lang, 'practice.title')} — German Learning F
 
 <Layout {...layoutProps}>
   <div class="mx-auto max-w-6xl">
-    <header class="mb-8 border-b border-[var(--bh-border)] pb-6">
+    <header class="mb-5 border-b border-[var(--bh-border)] pb-4 sm:mb-8 sm:pb-6">
       <a
         href="/"
-        class="font-mono text-[10px] uppercase tracking-[0.18em] text-[var(--bh-muted)] transition hover:text-vermilion"
+        class="hidden font-mono text-[10px] uppercase tracking-[0.18em] text-[var(--bh-muted)] transition hover:text-vermilion lg:inline-block"
       >
         ← {t(lang, 'nav.feed')}
       </a>
-      <div class="mt-4 flex flex-wrap items-end justify-between gap-4">
+      <div class="flex flex-wrap items-end justify-between gap-3 sm:gap-4 lg:mt-4">
         <div>
           <p class="font-mono text-[10px] uppercase tracking-[0.24em] text-vermilion">
             {t(lang, 'nav.practice')} · 01
           </p>
-          <h1 class="mt-2 font-display text-3xl font-semibold tracking-tight sm:text-4xl">
+          <h1 class="mt-1.5 font-display text-2xl font-semibold tracking-tight sm:mt-2 sm:text-4xl">
             {t(lang, 'practice.title')}
           </h1>
-          <p class="mt-2 max-w-xl text-sm text-[var(--bh-muted)]">
+          <p class="mt-1.5 max-w-xl text-sm text-[var(--bh-muted)] sm:mt-2">
             {t(lang, 'practice.subtitle')}
           </p>
         </div>
-        <a href="/vocab" class="bh-btn-outline">
+        <a href="/vocab" class="bh-btn-outline hidden lg:inline-flex">
           {t(lang, 'nav.vocab')}
           <span aria-hidden="true">→</span>
         </a>
@@ -56,8 +56,12 @@ const layoutProps = { title: `${t(lang, 'practice.title')} — German Learning F
     </header>
 
     <div class="grid items-start gap-6 lg:grid-cols-[300px_minmax(0,1fr)]">
-      <StatsPanel initialStats={stats} lang={lang} client:load />
-      <PracticeDeck initialWords={words} lang={lang} client:load />
+      <div class="order-2 lg:order-1">
+        <StatsPanel initialStats={stats} lang={lang} client:load />
+      </div>
+      <div class="order-1 lg:order-2">
+        <PracticeDeck initialWords={words} lang={lang} client:load />
+      </div>
     </div>
   </div>
 </Layout>

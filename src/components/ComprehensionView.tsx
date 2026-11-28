@@ -29,7 +29,9 @@ const COPY: Record<BaseLanguage, { mode: string; audioProgress: string }> = {
 };
 
 const FIELD =
-  'w-full rounded-[3px] border border-[var(--bh-border-strong)] bg-[var(--bh-bg)] px-3 py-2 text-sm text-[var(--bh-text)] placeholder:text-[var(--bh-muted)] focus:border-vermilion focus:outline-none focus:ring-2 focus:ring-vermilion/25';
+  'min-h-11 w-full rounded-[3px] border border-[var(--bh-border-strong)] bg-[var(--bh-bg)] px-3 py-2 text-base text-[var(--bh-text)] placeholder:text-[var(--bh-muted)] focus:border-vermilion focus:outline-none focus:ring-2 focus:ring-vermilion/25 sm:min-h-0 sm:text-sm';
+
+const SELECT_FIELD = `${FIELD} pr-9`;
 
 const LABEL = 'mb-1 block font-mono text-[10px] uppercase tracking-[0.16em] text-[var(--bh-muted)]';
 
@@ -211,6 +213,8 @@ export function ComprehensionView({ sessions, lang = 'es' }: Props) {
             {t(lang, 'generation.model')}
           </span>
           <ModelSelector
+            lang={lang}
+            align="left"
             activeProvider={providerId}
             activeModel={modelId}
             onSelect={handleSelectModel}
@@ -226,7 +230,7 @@ export function ComprehensionView({ sessions, lang = 'es' }: Props) {
                 setSessionKey(e.target.value);
                 setPartIndex(0);
               }}
-              className={FIELD}
+              className={SELECT_FIELD}
             >
               {withAudio.map((s) => (
                 <option key={`${s.date}-${s.topic}`} value={`${s.date}|${s.topic}`}>
@@ -241,7 +245,7 @@ export function ComprehensionView({ sessions, lang = 'es' }: Props) {
             <select
               value={partIndex}
               onChange={(e) => setPartIndex(Number(e.target.value))}
-              className={FIELD}
+              className={SELECT_FIELD}
             >
               {partOptions.map((option, i) => (
                 <option key={option.value} value={i}>
@@ -264,8 +268,8 @@ export function ComprehensionView({ sessions, lang = 'es' }: Props) {
                     aria-pressed={active}
                     className={
                       active
-                        ? 'flex-1 rounded-[2px] bg-vermilion px-2 py-1.5 font-mono text-[9px] font-semibold uppercase tracking-[0.02em] text-[var(--bh-accent-fg)] focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-vermilion'
-                        : 'flex-1 rounded-[2px] px-2 py-1.5 font-mono text-[9px] font-medium uppercase tracking-[0.02em] text-[var(--bh-muted)] transition hover:text-[var(--bh-text)] focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-vermilion'
+                        ? 'min-h-10 flex-1 rounded-[2px] bg-vermilion px-2 py-1.5 font-mono text-[10px] font-semibold uppercase tracking-[0.02em] text-[var(--bh-accent-fg)] focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-vermilion sm:min-h-0 sm:text-[9px]'
+                        : 'min-h-10 flex-1 rounded-[2px] px-2 py-1.5 font-mono text-[10px] font-medium uppercase tracking-[0.02em] text-[var(--bh-muted)] transition hover:text-[var(--bh-text)] focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-vermilion sm:min-h-0 sm:text-[9px]'
                     }
                   >
                     {t(lang, labelKey)}
@@ -367,7 +371,7 @@ function MiniPlayer({
   };
 
   return (
-    <div className="flex flex-wrap items-center gap-3">
+    <div className="flex flex-wrap items-center gap-2 sm:gap-3">
       <button
         type="button"
         onClick={() => {
@@ -382,7 +386,7 @@ function MiniPlayer({
               .catch(() => setPlaying(false));
           }
         }}
-        className="bh-btn-primary px-3 py-2 text-[10px]"
+        className="bh-btn-primary min-h-10 px-2.5 py-2 text-[10px] sm:min-h-0 sm:px-3"
       >
         <span aria-hidden="true">{playing ? '❚❚' : '▶'}</span>
         {playing ? t(lang, 'audio.pause') : t(lang, 'audio.play')}
@@ -399,16 +403,16 @@ function MiniPlayer({
           setTime(next);
         }}
         aria-label={progressLabel}
-        className="min-w-24 flex-1 accent-vermilion"
+        className="order-3 h-2 w-full accent-vermilion sm:order-none sm:h-auto sm:min-w-24 sm:flex-1"
       />
-      <span className="shrink-0 font-mono text-xs tabular-nums text-[var(--bh-muted)]">
+      <span className="ml-auto shrink-0 font-mono text-[11px] tabular-nums text-[var(--bh-muted)] sm:ml-0 sm:text-xs">
         {fmt(time)} / {fmt(duration)}
       </span>
       <select
         value={rate}
         onChange={(e) => setRate(Number(e.target.value))}
         aria-label={t(lang, 'audio.speed')}
-        className="shrink-0 rounded-[3px] border border-[var(--bh-border-strong)] bg-[var(--bh-bg)] px-2 py-1.5 font-mono text-[11px] text-[var(--bh-text)]"
+        className="min-h-10 shrink-0 rounded-[3px] border border-[var(--bh-border-strong)] bg-[var(--bh-bg)] px-1.5 py-1.5 font-mono text-base text-[var(--bh-text)] sm:min-h-0 sm:px-2 sm:text-[11px]"
       >
         {SPEEDS.map((speed) => (
           <option key={speed} value={speed}>
@@ -517,7 +521,7 @@ function OpenMode({
           type="button"
           onClick={handleGenerate}
           disabled={!canGenerate}
-          className="bh-btn-primary"
+          className="bh-btn-primary min-h-11 w-full sm:min-h-0 sm:w-auto"
         >
           {loading ? t(lang, 'comprehension.generating') : t(lang, 'comprehension.generate')}
         </button>
@@ -656,7 +660,7 @@ function MCMode({
           type="button"
           onClick={handleGenerate}
           disabled={!canGenerate}
-          className="bh-btn-primary"
+          className="bh-btn-primary min-h-11 w-full sm:min-h-0 sm:w-auto"
         >
           {loading ? t(lang, 'comprehension.generating') : t(lang, 'comprehension.generate')}
         </button>
@@ -730,7 +734,7 @@ function MCMode({
                       disabled={checked}
                       aria-pressed={isPicked}
                       aria-label={value ? t(lang, 'common.yes') : t(lang, 'common.no')}
-                      className={`flex h-8 w-9 items-center justify-center rounded-[3px] border font-mono text-sm transition disabled:cursor-default ${stateClass}`}
+                      className={`flex h-11 w-12 items-center justify-center rounded-[3px] border font-mono text-sm transition disabled:cursor-default sm:h-8 sm:w-9 ${stateClass}`}
                     >
                       <span aria-hidden="true">{value ? '✓' : '✗'}</span>
                     </button>

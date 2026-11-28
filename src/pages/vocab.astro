@@ -23,22 +23,22 @@ const layoutProps = { title: `${t(lang, 'vocab.title')} — German Learning Feed
 
 <Layout {...layoutProps}>
   <div class="mx-auto max-w-4xl">
-    <header class="mb-8 border-b border-[var(--bh-border)] pb-6">
+    <header class="mb-5 border-b border-[var(--bh-border)] pb-4 sm:mb-8 sm:pb-6">
       <a
         href="/"
-        class="font-mono text-[10px] uppercase tracking-[0.18em] text-[var(--bh-muted)] transition hover:text-vermilion"
+        class="hidden font-mono text-[10px] uppercase tracking-[0.18em] text-[var(--bh-muted)] transition hover:text-vermilion lg:inline-block"
       >
         ← {t(lang, 'nav.feed')}
       </a>
-      <div class="mt-4 flex flex-wrap items-end justify-between gap-4">
+      <div class="flex flex-wrap items-end justify-between gap-3 sm:gap-4 lg:mt-4">
         <div>
           <p class="font-mono text-[10px] uppercase tracking-[0.24em] text-vermilion">
             {t(lang, 'nav.vocab')} · 04
           </p>
-          <h1 class="mt-2 font-display text-3xl font-semibold tracking-tight sm:text-4xl">
+          <h1 class="mt-1.5 font-display text-2xl font-semibold tracking-tight sm:mt-2 sm:text-4xl">
             {t(lang, 'vocab.title')}
           </h1>
-          <p class="mt-2 max-w-xl text-sm text-[var(--bh-muted)]">
+          <p class="mt-1.5 max-w-xl text-sm text-[var(--bh-muted)] sm:mt-2">
             {t(lang, 'vocab.subtitle')}
           </p>
         </div>
@@ -46,7 +46,7 @@ const layoutProps = { title: `${t(lang, 'vocab.title')} — German Learning Feed
           {dueCount > 0 && (
             <span class="bh-tag-accent">{t(lang, 'vocab.dueToday', { count: dueCount })}</span>
           )}
-          <a href="/practice" class="bh-btn-outline">
+          <a href="/practice" class="bh-btn-outline min-h-10 sm:min-h-0">
             {t(lang, 'nav.practice')}
             <span aria-hidden="true">→</span>
           </a>

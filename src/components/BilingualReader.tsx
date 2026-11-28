@@ -221,8 +221,9 @@ export const BilingualReader = memo(function BilingualReader({
 
   return (
     <div>
-      {/* Barra del lector: modo de vista + idioma de referencia. */}
-      <div className="mb-6 flex flex-wrap items-center justify-between gap-3 border-b border-[var(--bh-border)] pb-3">
+      {/* Barra del lector: en móvil queda fija bajo la cabecera (48 px) para alternar
+          DE / Traducción en un toque mientras lees; en escritorio es estática. */}
+      <div className="sticky top-12 z-20 -mx-4 mb-5 flex flex-wrap items-center justify-between gap-2.5 border-b border-[var(--bh-border)] bg-[var(--bh-bg)]/95 px-4 py-2.5 backdrop-blur sm:static sm:mx-0 sm:mb-6 sm:gap-3 sm:bg-transparent sm:px-0 sm:pb-3 sm:pt-0 sm:backdrop-blur-none">
         {germanOnly ? (
           <span className="font-mono text-[10px] uppercase tracking-[0.16em] text-[var(--bh-muted)]">
             {t(lang, 'session.modeDeOnly')}
@@ -230,7 +231,7 @@ export const BilingualReader = memo(function BilingualReader({
         ) : (
           <div
             role="group"
-            className="flex overflow-hidden rounded-[3px] border border-[var(--bh-border-strong)]"
+            className="flex w-full overflow-hidden rounded-[3px] border border-[var(--bh-border-strong)] sm:w-auto"
           >
             {modes.map(({ key, label }, index) => (
               <button
@@ -238,7 +239,7 @@ export const BilingualReader = memo(function BilingualReader({
                 type="button"
                 onClick={() => setMode(key)}
                 aria-pressed={effectiveMode === key}
-                className={`px-2.5 py-1.5 font-mono text-[10px] font-semibold uppercase tracking-[0.1em] transition-colors ${
+                className={`min-h-10 flex-1 px-2 py-1.5 font-mono text-[10px] font-semibold uppercase tracking-[0.06em] transition-colors sm:min-h-0 sm:flex-initial sm:px-2.5 sm:tracking-[0.1em] ${
                   index > 0 ? 'border-l border-[var(--bh-border)]' : ''
                 } ${
                   effectiveMode === key
@@ -265,7 +266,7 @@ export const BilingualReader = memo(function BilingualReader({
                   type="button"
                   onClick={() => onReferenceChange(language)}
                   aria-pressed={reference === language}
-                  className={`px-2.5 py-1.5 font-mono text-[10px] font-semibold uppercase tracking-[0.14em] transition-colors ${
+                  className={`min-h-9 px-3 py-1.5 font-mono text-[10px] font-semibold uppercase tracking-[0.14em] transition-colors sm:min-h-0 sm:px-2.5 ${
                     index > 0 ? 'border-l border-[var(--bh-border)]' : ''
                   } ${
                     reference === language
@@ -282,7 +283,7 @@ export const BilingualReader = memo(function BilingualReader({
               type="button"
               onClick={() => onTranslate(missing)}
               disabled={translating !== null}
-              className="bh-btn-outline gap-2 px-2.5 py-1.5 text-[10px]"
+              className="bh-btn-outline min-h-9 gap-2 px-3 py-1.5 text-[10px] sm:min-h-0 sm:px-2.5"
             >
               <span
                 aria-hidden="true"

@@ -104,13 +104,13 @@ const COPY: Record<
 };
 
 const FIELD =
-  'w-full rounded-[3px] border border-[var(--bh-border-strong)] bg-[var(--bh-bg)] px-3 py-2 text-sm text-[var(--bh-text)] placeholder:text-[var(--bh-muted)] focus:border-vermilion focus:outline-none focus:ring-2 focus:ring-vermilion/25';
+  'min-h-11 w-full rounded-[3px] border border-[var(--bh-border-strong)] bg-[var(--bh-bg)] px-3 py-2 text-base text-[var(--bh-text)] placeholder:text-[var(--bh-muted)] focus:border-vermilion focus:outline-none focus:ring-2 focus:ring-vermilion/25 sm:min-h-0 sm:text-sm';
 const LABEL = 'mb-1 block font-mono text-[10px] uppercase tracking-[0.16em] text-[var(--bh-muted)]';
 const HINT = 'mt-1 text-xs text-[var(--bh-muted)]';
 const FOCUS = 'focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-vermilion';
-const PRIMARY = `bh-btn-primary ${FOCUS}`;
-const GHOST = `inline-flex items-center justify-center rounded-[3px] border border-[var(--bh-border-strong)] bg-[var(--bh-surface-2)] px-3 py-1.5 font-mono text-[10px] font-medium uppercase tracking-[0.09em] text-[var(--bh-text)] transition hover:border-vermilion hover:text-vermilion ${FOCUS}`;
-const SECONDARY = `bh-btn-outline ${FOCUS}`;
+const PRIMARY = `bh-btn-primary min-h-11 w-full sm:min-h-0 sm:w-auto ${FOCUS}`;
+const GHOST = `inline-flex min-h-10 items-center justify-center rounded-[3px] border border-[var(--bh-border-strong)] bg-[var(--bh-surface-2)] px-3 py-1.5 font-mono text-[10px] font-medium uppercase tracking-[0.09em] text-[var(--bh-text)] transition hover:border-vermilion hover:text-vermilion sm:min-h-0 ${FOCUS}`;
+const SECONDARY = `bh-btn-outline min-h-10 sm:min-h-0 ${FOCUS}`;
 const LINK = `font-medium text-vermilion underline underline-offset-2 transition hover:brightness-110 ${FOCUS}`;
 
 interface FieldErrors {
@@ -337,6 +337,8 @@ export function GenerationSettingsForm({ lang = 'es' }: Props) {
           {t(lang, 'generation.model')}
         </span>
         <ModelSelector
+          lang={lang}
+          align="left"
           activeProvider={draft.providerId}
           activeModel={draft.modelId}
           onSelect={handleModel}

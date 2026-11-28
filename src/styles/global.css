@@ -74,6 +74,13 @@ html.light {
     -webkit-font-smoothing: antialiased;
     -moz-osx-font-smoothing: grayscale;
   }
+
+  button,
+  a,
+  select,
+  summary {
+    touch-action: manipulation;
+  }
 }
 
 /* Selección de texto: vermilion translúcido en ambos temas. */
@@ -270,6 +277,25 @@ html.light ::highlight(reader-selection) {
     border-radius: 1px;
     background-color: var(--bh-accent);
   }
+
+  /* Utilidades móviles: sin barra de scroll visible en tiras horizontales y
+     respeto del home indicator (iOS safe-area) sin atributos style inline (CSP). */
+  .no-scrollbar {
+    scrollbar-width: none;
+    -ms-overflow-style: none;
+  }
+
+  .no-scrollbar::-webkit-scrollbar {
+    display: none;
+  }
+
+  .pb-safe {
+    padding-bottom: env(safe-area-inset-bottom, 0px);
+  }
+
+  .pb-safe-3 {
+    padding-bottom: max(0.75rem, env(safe-area-inset-bottom, 0px));
+  }
 }
 
 /* --------------------------------------------------------------------------
@@ -364,4 +390,33 @@ html.light ::highlight(reader-selection) {
 :root .prose :where(blockquote p:first-of-type)::before,
 :root .prose :where(blockquote p:last-of-type)::after {
   content: none;
+}
+
+/* Lectura móvil: escala de titulares más equilibrada en pantallas chicas y tablas
+   GFM desplazables horizontalmente para evitar desbordes. */
+@media (max-width: 639px) {
+  :root .prose :where(h1) {
+    font-size: 1.625rem;
+    line-height: 1.2;
+    margin-bottom: 0.75em;
+  }
+
+  :root .prose :where(h2) {
+    font-size: 1.275rem;
+    line-height: 1.28;
+    margin-top: 1.4em;
+    margin-bottom: 0.6em;
+  }
+
+  :root .prose :where(h3) {
+    font-size: 1.075rem;
+    line-height: 1.35;
+  }
+
+  :root .prose :where(table) {
+    display: block;
+    width: 100%;
+    overflow-x: auto;
+    -webkit-overflow-scrolling: touch;
+  }
 }

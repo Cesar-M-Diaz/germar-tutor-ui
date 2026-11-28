@@ -10,9 +10,9 @@ interface Props {
   lang?: BaseLanguage;
 }
 
-/** Base común: mono, mayúsculas, 3 px de radio y alto fijo (sin saltos entre páginas). */
+/** Base común: mono, mayúsculas, 3 px de radio y alto cómodo en móvil (40 px) / compacto en escritorio (32 px). */
 const BUTTON_BASE =
-  'inline-flex h-8 items-center justify-center rounded-[3px] px-2 py-1.5 font-mono text-[10px] font-semibold uppercase leading-none tracking-[0.1em] transition-colors disabled:cursor-not-allowed disabled:opacity-40';
+  'inline-flex h-10 items-center justify-center rounded-[3px] px-2.5 py-1.5 font-mono text-[10px] font-semibold uppercase leading-none tracking-[0.1em] transition-colors disabled:cursor-not-allowed disabled:opacity-40 sm:h-8 sm:px-2';
 
 /**
  * Numbered pagination control. Renders nothing when everything fits on a single
@@ -25,19 +25,24 @@ export function Pagination({ page, totalPages, onChange, lang = 'es' }: Props) {
 
   return (
     <nav
-      className="mt-8 flex flex-wrap items-center justify-between gap-3 border-t border-[var(--bh-border)] pt-4"
+      className="mt-6 flex items-center justify-between gap-2 border-t border-[var(--bh-border)] pt-4 sm:mt-8 sm:flex-wrap sm:gap-3"
       aria-label={t(lang, 'common.page', { page, total: totalPages })}
     >
       <button
         type="button"
         onClick={() => onChange(page - 1)}
         disabled={page === 1}
-        className={`${BUTTON_BASE} bh-btn-outline px-3`}
+        className={`${BUTTON_BASE} bh-btn-outline shrink-0 px-3`}
       >
         ← {t(lang, 'common.prev')}
       </button>
 
-      <div className="flex flex-wrap items-center justify-center gap-1.5">
+      {/* En móvil: indicador compacto para evitar múltiples filas de botones. */}
+      <span className="font-mono text-[11px] font-semibold tabular-nums tracking-[0.1em] text-[var(--bh-muted)] sm:hidden">
+        {page} / {totalPages}
+      </span>
+
+      <div className="hidden flex-wrap items-center justify-center gap-1.5 sm:flex">
         {pageNumbers.map((number, index) =>
           number === null ? (
             <span
@@ -66,7 +71,7 @@ export function Pagination({ page, totalPages, onChange, lang = 'es' }: Props) {
         type="button"
         onClick={() => onChange(page + 1)}
         disabled={page === totalPages}
-        className={`${BUTTON_BASE} bh-btn-outline px-3`}
+        className={`${BUTTON_BASE} bh-btn-outline shrink-0 px-3`}
       >
         {t(lang, 'common.next')} →
       </button>

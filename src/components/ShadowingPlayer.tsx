@@ -56,7 +56,7 @@ const LED_ON = `${LED} bg-[var(--bh-accent)] shadow-[0_0_8px_var(--bh-accent)]`;
 const LED_OFF = `${LED} border border-[var(--bh-border-strong)]`;
 
 const SQUARE =
-  'flex h-7 min-w-7 items-center justify-center rounded-[3px] border font-mono text-[10px] font-semibold uppercase tracking-[0.06em] transition-colors';
+  'flex h-9 min-w-9 shrink-0 items-center justify-center rounded-[3px] border font-mono text-[10px] font-semibold uppercase tracking-[0.06em] transition-colors sm:h-7 sm:min-w-7';
 
 export function ShadowingPlayer({ urls, onHeightChange }: Props) {
   const { lang } = useSession();
@@ -419,7 +419,7 @@ export function ShadowingPlayer({ urls, onHeightChange }: Props) {
                     key={index}
                     ref={isActive ? activeRef : undefined}
                     onClick={() => jumpToCue(cue, index)}
-                    className={`cursor-pointer border-l-2 py-1.5 pl-3 pr-2 text-[17px] leading-relaxed transition-colors ${
+                    className={`cursor-pointer border-l-2 py-2 pl-3 pr-2 text-base leading-relaxed transition-colors sm:py-1.5 sm:text-[17px] ${
                       isActive
                         ? 'border-[var(--bh-accent)] bg-[var(--bh-accent-soft)] font-medium text-[var(--bh-text)]'
                         : inLoop
@@ -436,8 +436,8 @@ export function ShadowingPlayer({ urls, onHeightChange }: Props) {
         </div>
       </div>
 
-      {/* Dock de instrumento: superficie sólida, borde superior de 1 px. */}
-      <div className="border-t border-[var(--bh-border)] bg-[var(--bh-surface)] px-3 py-2.5 sm:px-6">
+      {/* Dock de instrumento: superficie sólida, borde superior de 1 px, safe-area en iOS. */}
+      <div className="pb-safe-3 border-t border-[var(--bh-border)] bg-[var(--bh-surface)] px-3 pt-2.5 sm:px-6 sm:py-2.5">
         <div className="mx-auto flex max-w-3xl flex-wrap items-center gap-2">
           <button
             type="button"
@@ -454,7 +454,7 @@ export function ShadowingPlayer({ urls, onHeightChange }: Props) {
           <div
             role="group"
             aria-label={t(lang, 'audio.part', { part: currentIndex + 1 })}
-            className="flex items-center gap-1"
+            className="no-scrollbar flex max-w-[46vw] items-center gap-1 overflow-x-auto sm:max-w-none"
           >
             {urls.map((_, index) => (
               <button
@@ -473,7 +473,7 @@ export function ShadowingPlayer({ urls, onHeightChange }: Props) {
             ))}
           </div>
 
-          <span className="shrink-0 font-mono text-[10px] tabular-nums tracking-[0.08em] text-[var(--bh-muted)]">
+          <span className="ml-auto shrink-0 font-mono text-[10px] tabular-nums tracking-[0.08em] text-[var(--bh-muted)] sm:ml-0">
             {formatTime(currentTime)} / {formatTime(duration)}
           </span>
 
@@ -494,7 +494,7 @@ export function ShadowingPlayer({ urls, onHeightChange }: Props) {
                 lastAutoPauseCueRef.current = -1;
                 activeCueRef.current = -1;
               }}
-              className="h-1 w-full cursor-pointer accent-[var(--bh-accent)]"
+              className="h-2 w-full cursor-pointer accent-[var(--bh-accent)] sm:h-1"
             />
             {loop && duration > 0 && (
               <div className="relative h-[2px] w-full bg-[var(--bh-surface-2)]">
@@ -521,7 +521,7 @@ export function ShadowingPlayer({ urls, onHeightChange }: Props) {
                 type="button"
                 onClick={() => setPlaybackRate(speed)}
                 aria-pressed={playbackRate === speed}
-                className={`${index > 0 ? 'border-l border-[var(--bh-border)]' : ''} px-1.5 py-1 font-mono text-[10px] tabular-nums transition-colors ${
+                className={`${index > 0 ? 'border-l border-[var(--bh-border)]' : ''} min-h-9 px-2 py-1 font-mono text-[10px] tabular-nums transition-colors sm:min-h-0 sm:px-1.5 ${
                   playbackRate === speed
                     ? 'bg-[var(--bh-accent)] text-[var(--bh-accent-fg)]'
                     : 'text-[var(--bh-muted)] hover:text-[var(--bh-text)]'
@@ -542,7 +542,7 @@ export function ShadowingPlayer({ urls, onHeightChange }: Props) {
               type="button"
               onClick={handleSetLoopStart}
               title={t(lang, 'audio.loopAB')}
-              className="h-6 w-6 rounded-[2px] border border-[var(--bh-border)] font-mono text-[9px] font-semibold text-[var(--bh-text)] transition-colors hover:border-[var(--bh-accent)] hover:text-[var(--bh-accent)]"
+              className="h-8 w-8 rounded-[2px] border border-[var(--bh-border)] font-mono text-[10px] font-semibold text-[var(--bh-text)] transition-colors hover:border-[var(--bh-accent)] hover:text-[var(--bh-accent)] sm:h-6 sm:w-6 sm:text-[9px]"
             >
               A
             </button>
@@ -550,7 +550,7 @@ export function ShadowingPlayer({ urls, onHeightChange }: Props) {
               type="button"
               onClick={handleSetLoopEnd}
               title={t(lang, 'audio.loopAB')}
-              className="h-6 w-6 rounded-[2px] border border-[var(--bh-border)] font-mono text-[9px] font-semibold text-[var(--bh-text)] transition-colors hover:border-[var(--bh-accent)] hover:text-[var(--bh-accent)]"
+              className="h-8 w-8 rounded-[2px] border border-[var(--bh-border)] font-mono text-[10px] font-semibold text-[var(--bh-text)] transition-colors hover:border-[var(--bh-accent)] hover:text-[var(--bh-accent)] sm:h-6 sm:w-6 sm:text-[9px]"
             >
               B
             </button>
@@ -560,7 +560,7 @@ export function ShadowingPlayer({ urls, onHeightChange }: Props) {
                 onClick={handleClearLoop}
                 aria-label={t(lang, 'audio.loopABOff')}
                 title={t(lang, 'audio.loopABOff')}
-                className="h-6 w-6 rounded-[2px] border border-[var(--bh-accent)] font-mono text-[9px] font-semibold text-[var(--bh-accent)] transition-colors hover:bg-[var(--bh-accent-soft)]"
+                className="h-8 w-8 rounded-[2px] border border-[var(--bh-accent)] font-mono text-[10px] font-semibold text-[var(--bh-accent)] transition-colors hover:bg-[var(--bh-accent-soft)] sm:h-6 sm:w-6 sm:text-[9px]"
               >
                 ✕
               </button>
@@ -573,7 +573,7 @@ export function ShadowingPlayer({ urls, onHeightChange }: Props) {
             onClick={toggleAutoPause}
             aria-pressed={autoPause}
             title={t(lang, 'audio.autoPause')}
-            className={`flex items-center gap-1.5 whitespace-nowrap rounded-[3px] border px-1.5 py-1 font-mono text-[9px] font-semibold uppercase tracking-[0.1em] transition-colors ${
+            className={`flex min-h-10 items-center gap-1.5 whitespace-nowrap rounded-[3px] border px-2 py-1 font-mono text-[9px] font-semibold uppercase tracking-[0.1em] transition-colors sm:min-h-0 sm:px-1.5 ${
               autoPause
                 ? 'border-[var(--bh-accent)] bg-[var(--bh-accent-soft)] text-[var(--bh-accent)]'
                 : 'border-[var(--bh-border)] text-[var(--bh-muted)] hover:border-[var(--bh-border-strong)] hover:text-[var(--bh-text)]'

@@ -227,8 +227,8 @@ export function PracticeDeck({ initialWords, lang = 'es' }: Props) {
   return (
     <section aria-label={t(lang, 'practice.title')}>
       {/* Direcciones + restantes */}
-      <div className="mb-4 flex flex-wrap items-center justify-between gap-3">
-        <div className="flex flex-wrap gap-1 rounded-[3px] border border-[var(--bh-border)] bg-[var(--bh-surface-2)] p-1">
+      <div className="mb-4 flex flex-col gap-2.5 sm:flex-row sm:flex-wrap sm:items-center sm:justify-between sm:gap-3">
+        <div className="grid w-full grid-cols-3 gap-1 rounded-[3px] border border-[var(--bh-border)] bg-[var(--bh-surface-2)] p-1 sm:flex sm:w-auto sm:flex-wrap">
           {DIRECTION_ORDER.map((key) => {
             const active = direction === key;
             return (
@@ -239,8 +239,8 @@ export function PracticeDeck({ initialWords, lang = 'es' }: Props) {
                 aria-pressed={active}
                 className={
                   active
-                    ? 'rounded-[2px] bg-vermilion px-3 py-1.5 font-mono text-[10px] font-semibold uppercase tracking-[0.08em] text-[var(--bh-accent-fg)] focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-vermilion'
-                    : 'rounded-[2px] px-3 py-1.5 font-mono text-[10px] font-medium uppercase tracking-[0.08em] text-[var(--bh-muted)] transition hover:text-[var(--bh-text)] focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-vermilion'
+                    ? 'min-h-10 rounded-[2px] bg-vermilion px-2 py-1.5 font-mono text-[10px] font-semibold uppercase tracking-[0.06em] text-[var(--bh-accent-fg)] focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-vermilion sm:min-h-0 sm:px-3 sm:tracking-[0.08em]'
+                    : 'min-h-10 rounded-[2px] px-2 py-1.5 font-mono text-[10px] font-medium uppercase tracking-[0.06em] text-[var(--bh-muted)] transition hover:text-[var(--bh-text)] focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-vermilion sm:min-h-0 sm:px-3 sm:tracking-[0.08em]'
                 }
               >
                 {labels[key]}
@@ -248,7 +248,7 @@ export function PracticeDeck({ initialWords, lang = 'es' }: Props) {
             );
           })}
         </div>
-        <span className="font-mono text-[10px] uppercase tracking-[0.14em] text-[var(--bh-muted)]">
+        <span className="self-end font-mono text-[10px] uppercase tracking-[0.14em] text-[var(--bh-muted)] sm:self-auto">
           {t(lang, 'practice.remaining', { count: remaining })}
         </span>
       </div>
@@ -307,11 +307,11 @@ export function PracticeDeck({ initialWords, lang = 'es' }: Props) {
                   <button
                     type="button"
                     onClick={() => setRevealed(true)}
-                    className="bh-btn-primary w-full"
+                    className="bh-btn-primary min-h-12 w-full sm:min-h-0"
                   >
                     {t(lang, 'practice.reveal')}
                   </button>
-                  <p className="mt-3 flex items-center justify-center gap-2 font-mono text-[10px] uppercase tracking-[0.12em] text-[var(--bh-muted)]">
+                  <p className="mt-3 hidden items-center justify-center gap-2 font-mono text-[10px] uppercase tracking-[0.12em] text-[var(--bh-muted)] sm:flex">
                     <kbd className="rounded-[2px] border border-[var(--bh-border)] bg-[var(--bh-surface-2)] px-1.5 py-0.5">
                       ␣
                     </kbd>
@@ -376,7 +376,7 @@ export function PracticeDeck({ initialWords, lang = 'es' }: Props) {
                     data-testid={`grade-${grade}`}
                     disabled={submitting}
                     onClick={() => handleGrade(grade)}
-                    className="group flex flex-col gap-1 rounded-[3px] border border-[var(--bh-border-strong)] bg-[var(--bh-surface-2)] px-3 py-2.5 text-left transition hover:border-vermilion hover:bg-[var(--bh-accent-soft)] focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-vermilion disabled:cursor-not-allowed disabled:opacity-50"
+                    className="group flex min-h-14 flex-col justify-between gap-1 rounded-[3px] border border-[var(--bh-border-strong)] bg-[var(--bh-surface-2)] px-3 py-3 text-left transition hover:border-vermilion hover:bg-[var(--bh-accent-soft)] focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-vermilion disabled:cursor-not-allowed disabled:opacity-50 sm:min-h-0 sm:py-2.5"
                   >
                     <span className="flex w-full items-center justify-between gap-2 font-mono text-[10px] text-[var(--bh-muted)] group-hover:text-vermilion">
                       <span>[{index + 1}]</span>
@@ -388,7 +388,7 @@ export function PracticeDeck({ initialWords, lang = 'es' }: Props) {
                   </button>
                 ))}
               </div>
-              <p className="mt-3 text-center font-mono text-[10px] uppercase tracking-[0.12em] text-[var(--bh-muted)]">
+              <p className="mt-3 hidden text-center font-mono text-[10px] uppercase tracking-[0.12em] text-[var(--bh-muted)] sm:block">
                 1–4
               </p>
             </div>

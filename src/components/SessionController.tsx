@@ -48,7 +48,7 @@ export function SessionController({
       <div
         className={
           drawerOpen
-            ? 'fixed right-0 top-12 z-50 w-full overflow-hidden border-l border-[var(--bh-border)] bg-[var(--bh-surface)] sm:w-[420px]'
+            ? 'fixed right-0 top-12 z-50 w-full overflow-hidden border-l border-[var(--bh-border)] bg-[var(--bh-surface)] max-sm:!bottom-0 sm:w-[420px]'
             : 'hidden'
         }
         style={drawerOpen ? { bottom: shadowing ? 0 : `${audioBarHeight}px` } : undefined}
