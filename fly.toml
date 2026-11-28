@@ -6,7 +6,7 @@
 # Anything bigger starts billing (see DEPLOY.md, section "Costes y límites").
 
 # Global name on Fly.io. If it is taken, pick another and update it here.
-app = "germar-tutor"
+app = "german-tutor"
 primary_region = "fra"
 
 # Swap absorbs short RAM spikes (e.g. while generating content). It is not a

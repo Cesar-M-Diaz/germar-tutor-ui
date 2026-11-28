@@ -18,13 +18,13 @@
 #   --force-db   reemplaza la vocab.db remota aunque ya tenga datos (guarda una copia).
 #
 # Variables de entorno:
-#   FLY_APP   app de Fly.io          (por defecto: germar-tutor)
+#   FLY_APP   app de Fly.io          (por defecto: german-tutor)
 #   FEED_SRC  carpeta local del feed (por defecto: ~/.hermes/cron/output/german-news-feed)
 #   DB_SRC    vocab.db local         (por defecto: ~/.germar-tutor/data/vocab.db)
 
 set -euo pipefail
 
-APP="${FLY_APP:-germar-tutor}"
+APP="${FLY_APP:-german-tutor}"
 FEED_SRC="${FEED_SRC:-$HOME/.hermes/cron/output/german-news-feed}"
 DB_SRC="${DB_SRC:-$HOME/.germar-tutor/data/vocab.db}"
 REMOTE_ARCHIVE="/data/import.tar.gz"
