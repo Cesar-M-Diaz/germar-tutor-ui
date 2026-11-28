@@ -16,17 +16,29 @@ export default defineConfig({
   // datos a otros dominios. Los atributos style renderizados en el servidor quedan
   // bloqueados: no los uses en SSR (React los aplica vía CSSOM tras hidratar, eso sí vale).
   security: {
+    // Astro 6 ignora X-Forwarded-Proto/Host tras el proxy TLS de Fly.io salvo
+    // que los dominios estén declarados aquí; sin esto `url.origin` cae a
+    // `http://localhost:8080` y `checkOrigin` responde 403 a POST sin body
+    // (p. ej. "Generar ahora", DELETE o el formulario de logout).
+    allowedDomains: [
+      { protocol: 'https', hostname: 'v-void.com' },
+      { protocol: 'https', hostname: 'www.v-void.com' },
+      { protocol: 'https', hostname: 'german-tutor.fly.dev' },
+      { protocol: 'http', hostname: 'localhost' },
+      { protocol: 'http', hostname: '127.0.0.1' },
+    ],
     csp: {
       directives: [
         "default-src 'self'",
-        // Foto de perfil de Google en la cabecera.
-        "img-src 'self' data: https://*.googleusercontent.com",
+        // Fotos de perfil de Google, GitHub y Auth0/Gravatar en la cabecera.
+        "img-src 'self' data: https://*.googleusercontent.com https://s.gravatar.com https://avatars.githubusercontent.com https://cdn.auth0.com",
         "media-src 'self'",
         "connect-src 'self'",
         "font-src 'self'",
         "object-src 'none'",
         "base-uri 'self'",
-        "form-action 'self'",
+        // Permite la redirección 302 tras POST /auth/logout hacia /v2/logout de Auth0.
+        "form-action 'self' https://*.auth0.com",
       ],
     },
   },
