@@ -1,30 +1,88 @@
+import type { BaseLanguage } from '../lib/preferences';
 import type { Session } from '../types/session';
+import { t } from '../lib/i18n';
 
 interface Props {
   session: Session;
+  /** Idioma de la interfaz; por defecto 'es' (compatibilidad con llamadas antiguas). */
+  lang?: BaseLanguage;
 }
 
-export function SessionCard({ session }: Props) {
-  const weekday = new Date(session.date).toLocaleDateString('es-ES', { weekday: 'long' });
+/** Abreviaturas fijas: evitar toLocaleDateString, que puede diferir entre SSR y cliente. */
+const MONTHS: Record<BaseLanguage, readonly string[]> = {
+  es: ['ene', 'feb', 'mar', 'abr', 'may', 'jun', 'jul', 'ago', 'sep', 'oct', 'nov', 'dic'],
+  en: ['Jan', 'Feb', 'Mar', 'Apr', 'May', 'Jun', 'Jul', 'Aug', 'Sep', 'Oct', 'Nov', 'Dec'],
+};
+
+/** dd mmm yyyy determinista (sin depender de la zona horaria del servidor). */
+function formatDate(lang: BaseLanguage, iso: string): string {
+  const [year, month, day] = iso.split('-').map(Number);
+  if (!year || !month || !day) return iso;
+  const monthLabel = MONTHS[lang][month - 1] ?? String(month).padStart(2, '0');
+  return `${String(day).padStart(2, '0')} ${monthLabel} ${year}`;
+}
+
+/** Etiqueta DE·ES / DE·EN / DE·ES/EN según los textos de referencia que existen en disco. */
+function languageBadge(session: Session): string {
+  const available =
+    session.availableBaseLanguages && session.availableBaseLanguages.length > 0
+      ? session.availableBaseLanguages
+      : (['es', 'en'] as const).filter((code) => Boolean(session.textFiles?.[code]));
+  const hasEs = available.includes('es');
+  const hasEn = available.includes('en');
+  if (hasEs && hasEn) return 'DE·ES/EN';
+  return hasEn ? 'DE·EN' : 'DE·ES';
+}
+
+/**
+ * Tarjeta del feed: tema + fecha en mono, título en el idioma base del usuario,
+ * subtítulo alemán y telemetría (idiomas, palabras, audio) en el pie.
+ */
+export function SessionCard({ session, lang = 'es' }: Props) {
+  const primaryTitle =
+    lang === 'en'
+      ? session.titleEn || session.titleEs
+      : session.titleEs || session.titleEn || session.titleDe;
+  const audioParts = session.audioFiles.length;
 
   return (
     <a
       href={`/session/${session.date}/${session.topic}/`}
-      className="block rounded-lg border border-zinc-800 bg-zinc-900 p-5 transition hover:border-zinc-600 light:border-zinc-200 light:bg-white light:hover:border-zinc-400"
+      className="bh-card group flex flex-col gap-4 p-5 transition-colors hover:border-[var(--bh-accent)] focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[var(--bh-accent)]"
     >
-      <div className="mb-2 flex items-center justify-between">
-        <span className="text-sm font-medium text-zinc-400 capitalize light:text-zinc-500">
-          {weekday}, {session.date}
-        </span>
-        <span className="rounded-full bg-zinc-800 px-2 py-0.5 text-xs text-zinc-300 light:bg-zinc-100 light:text-zinc-600">
-          {session.topic}
-        </span>
+      <div className="flex items-center justify-between gap-3">
+        <span className="bh-tag-accent max-w-[70%] truncate">{session.topic}</span>
+        <time
+          dateTime={session.date}
+          className="shrink-0 font-mono text-[10px] uppercase tracking-[0.14em] text-[var(--bh-muted)]"
+        >
+          {formatDate(lang, session.date)}
+        </time>
       </div>
-      <h2 className="mb-1 text-lg font-semibold">{session.titleEs}</h2>
-      <p className="mb-3 text-zinc-400 light:text-zinc-500">{session.titleDe}</p>
-      <div className="flex items-center gap-4 text-sm text-zinc-500 light:text-zinc-400">
-        <span>{session.audioFiles.length} parte(s) de audio</span>
-        {session.wordCount ? <span>{session.wordCount} palabras</span> : null}
+
+      <div>
+        <h2 className="font-display text-lg font-semibold leading-snug tracking-[-0.01em] text-[var(--bh-text)] transition-colors group-hover:text-[var(--bh-accent)]">
+          {primaryTitle}
+        </h2>
+        <p className="mt-1.5 text-sm leading-relaxed text-[var(--bh-muted)]">{session.titleDe}</p>
+      </div>
+
+      <div className="mt-auto flex items-end justify-between gap-3 border-t border-[var(--bh-border)] pt-3">
+        <div className="flex flex-wrap items-center gap-x-3 gap-y-1">
+          <span className="font-mono text-[10px] font-semibold uppercase tracking-[0.12em] text-[var(--bh-accent)]">
+            {languageBadge(session)}
+          </span>
+          <span className="font-mono text-[10px] uppercase tracking-[0.1em] text-[var(--bh-muted)]">
+            {session.wordCount ? `${t(lang, 'feed.words', { count: session.wordCount })} · ` : ''}
+            {t(lang, 'feed.audioParts', { count: audioParts })}
+          </span>
+        </div>
+        <span
+          aria-hidden="true"
+          className="shrink-0 font-mono text-sm leading-none text-[var(--bh-accent)] transition-transform duration-150 group-hover:-translate-y-0.5 group-hover:translate-x-0.5"
+        >
+          ↗
+        </span>
       </div>
     </a>
   );

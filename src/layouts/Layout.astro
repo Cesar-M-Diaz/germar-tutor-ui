@@ -1,30 +1,105 @@
 ---
 import '../styles/global.css';
+import { LanguageToggle } from '../components/LanguageToggle';
 import { ThemeToggle } from '../components/ThemeToggle';
+import { requestUser } from '../lib/auth/user';
+import { getDb } from '../lib/database';
+import { t } from '../lib/i18n';
+import type { BaseLanguage } from '../lib/preferences';
+import { resolveRequestLanguage } from '../lib/preferences';
+import { getDueWords } from '../lib/vocabulary';
 
 interface Props {
   title?: string;
   hideHeader?: boolean;
   fullBleed?: boolean;
+  /** Idioma ya resuelto por la página (las que lo tienen lo pasan para no resolverlo dos veces). */
+  lang?: BaseLanguage;
+  /** Pendientes de repaso ya contados por la página; si falta, Layout los cuenta. */
+  dueCount?: number;
 }
 
 const { title = 'German Learning Feed', hideHeader = false, fullBleed = false } = Astro.props;
+const { pathname } = Astro.url;
 // Usuario de la sesión (App.Locals en src/env.d.ts, fijado por el middleware de auth).
 const user = Astro.locals.user ?? null;
-const { pathname } = Astro.url;
+const { userId } = requestUser(Astro.locals);
 
-/** Navegación principal. El Admin va aparte, discreto: es una herramienta de mantenimiento. */
-const NAV = [
-  { href: '/generation', label: 'Generación' },
-  { href: '/settings', label: 'Configuración' },
+/**
+ * Idioma efectivo de la página: preferencias del usuario en BD → cookie germar_lang → 'es'.
+ * getDb() puede fallar en un arranque sin directorio de datos y la cabecera no debe tumbar
+ * la página: en ese caso se resuelve solo con la cookie (el mismo fallback de /login).
+ */
+function pageLanguage(): BaseLanguage {
+  if (Astro.props.lang) return Astro.props.lang;
+  try {
+    return resolveRequestLanguage({
+      cookies: Astro.cookies,
+      db: getDb(),
+      userId,
+      isAuthenticated: Boolean(Astro.locals.user),
+    });
+  } catch (err) {
+    console.error('[layout] no se pudo resolver el idioma:', err);
+    return resolveRequestLanguage({ cookies: Astro.cookies });
+  }
+}
+
+const lang = pageLanguage();
+
+/**
+ * Badge vermilion de Practicar: lo aporta la página cuando ya lo contó (feed) y, si no,
+ * se cuenta aquí — una sola consulta a getDueWords, nunca una por enlace.
+ */
+function pendingDueCount(): number {
+  if (typeof Astro.props.dueCount === 'number') return Astro.props.dueCount;
+  if (hideHeader) return 0;
+  try {
+    return getDueWords(getDb(), Date.now(), userId).length;
+  } catch (err) {
+    console.error('[layout] no se pudo contar el vocabulario pendiente:', err);
+    return 0;
+  }
+}
+
+const dueCount = pendingDueCount();
+
+interface NavItem {
+  href: string;
+  label: string;
+  badge?: number;
+}
+
+/** Navegación principal, traducida al idioma de la página. */
+const NAV: NavItem[] = [
+  { href: '/', label: t(lang, 'nav.feed') },
+  { href: '/practice', label: t(lang, 'nav.practice'), badge: dueCount },
+  { href: '/comprehension', label: t(lang, 'nav.comprehension') },
+  { href: '/vocab', label: t(lang, 'nav.vocab') },
+  { href: '/generation', label: t(lang, 'nav.generation') },
+  { href: '/settings', label: t(lang, 'nav.settings') },
 ];
-const isActive = (href: string) => pathname === href || pathname.startsWith(`${href}/`);
+
+/**
+ * Estilo compartido de los enlaces de navegación. En pantallas estrechas de escritorio
+ * (lg, 1024 px) la tipografía baja un punto para que las seis etiquetas quepan en la
+ * fila h-12 sin recortes; desde xl vuelve al tamaño de 10 px.
+ */
+const NAV_LINK_BASE =
+  'inline-flex shrink-0 items-center gap-1.5 whitespace-nowrap border-b-2 py-1 font-mono text-[10px] font-medium uppercase leading-none tracking-[0.14em] lg:text-[9px] lg:tracking-[0.1em] xl:text-[10px] xl:tracking-[0.12em]';
+
+const isActive = (href: string) =>
+  href === '/' ? pathname === '/' : pathname === href || pathname.startsWith(`${href}/`);
+
 const displayName = user ? user.name?.trim() || user.email : '';
-const initial = displayName.charAt(0).toUpperCase();
+const initial = displayName.charAt(0).toUpperCase() || '?';
+
+/** El badge nunca crece sin límite: 99+ mantiene la fila de navegación estable. */
+const badgeLabel = (count: number) => (count > 99 ? '99+' : String(count));
 ---
 
 <!doctype html>
-<html lang="es" class="dark">
+<html lang={lang} class="dark">
   <head>
     <meta charset="UTF-8" />
     <meta name="viewport" content="width=device-width, initial-scale=1.0" />
@@ -32,86 +107,118 @@ const initial = displayName.charAt(0).toUpperCase();
     <script is:inline src="/theme-init.js"></script>
     <title>{title}</title>
   </head>
-  <body class="min-h-screen">
-    {!hideHeader && (
-      <header class="sticky top-0 z-10 border-b border-zinc-800 bg-zinc-950/90 px-4 py-3 backdrop-blur sm:px-6 sm:py-4 light:border-zinc-200 light:bg-white/90">
-        <!--
-          Móvil (360px): fila 1 = marca + Admin + tema; fila 2 = navegación + cuenta.
-          Escritorio: una sola línea. sm:contents aplana los grupos y sm:order-* fija el orden:
-          marca, navegación, [Admin, cuenta, tema].
-        -->
-        <div class="mx-auto flex max-w-6xl flex-col gap-2 sm:flex-row sm:items-center sm:gap-6">
-          <div class="flex items-center justify-between gap-3 sm:contents">
-            <a href="/" class="text-base font-bold sm:order-1 sm:text-xl">German Learning Feed</a>
-            <div class="flex items-center gap-3 sm:contents">
-              <!-- Janitor tool: muted on purpose, it is not part of the study flow. -->
-              <a
-                href="/admin"
-                class="text-xs text-zinc-500 transition hover:text-zinc-300 sm:order-3 sm:ml-auto light:text-zinc-400 light:hover:text-zinc-600"
+  <body class="bh-grid-bg min-h-screen">
+    {
+      !hideHeader && (
+        <header class="sticky top-0 z-30 border-b border-[var(--bh-border)] bg-[var(--bh-surface)]/95 backdrop-blur">
+          <!--
+            Móvil (360px): fila 1 = marca + [idioma, tema]; fila 2 = navegación + cuenta.
+            Escritorio: una sola fila h-12; sm:contents disuelve el grupo de la fila 2 y
+            sm:order-* coloca marca, navegación, [idioma, tema] y cuenta en orden.
+          -->
+          <div class="mx-auto flex min-h-12 max-w-6xl flex-wrap items-center gap-x-3 gap-y-0 px-4 lg:h-12 lg:flex-nowrap lg:gap-6 lg:px-6">
+            <a
+              href="/"
+              class="order-1 flex h-12 shrink-0 items-center gap-2 font-mono text-[11px] font-semibold uppercase leading-none tracking-[0.14em] text-[var(--bh-text)] transition-colors hover:text-[var(--bh-accent)] lg:h-auto lg:tracking-[0.2em]"
+            >
+              <span class="bh-led" aria-hidden="true"></span>
+              <span>GERMAN.TUTOR</span>
+            </a>
+
+            <div class="order-2 ml-auto flex h-12 shrink-0 items-center gap-2 lg:order-3 lg:ml-0 lg:h-auto">
+              <LanguageToggle client:load currentLang={lang} />
+              <ThemeToggle
+                client:load
+                labels={{ dark: t(lang, 'nav.dark'), light: t(lang, 'nav.light') }}
+              />
+            </div>
+
+            <div class="order-3 flex w-full items-center gap-2 border-t border-[var(--bh-border)] lg:contents">
+              <nav
+                aria-label={t(lang, 'nav.menu')}
+                class="flex min-w-0 flex-1 items-center gap-3 overflow-x-auto py-2 [mask-image:linear-gradient(to_right,black_calc(100%_-_1.5rem),transparent)] sm:gap-2 sm:[mask-image:none] md:gap-2.5 lg:order-2 lg:py-0"
               >
-                Admin
-              </a>
-              <div class="sm:order-5">
-                <ThemeToggle client:load />
-              </div>
+                {
+                  NAV.map((item) => (
+                    <a
+                      href={item.href}
+                      aria-current={isActive(item.href) ? 'page' : undefined}
+                      class:list={[
+                        NAV_LINK_BASE,
+                        'transition-colors',
+                        isActive(item.href)
+                          ? 'border-[var(--bh-accent)] text-[var(--bh-text)]'
+                          : 'border-transparent text-[var(--bh-muted)] hover:text-[var(--bh-text)]',
+                      ]}
+                    >
+                      <span>{item.label}</span>
+                      {item.badge !== undefined && item.badge > 0 && (
+                        <span class="min-w-[1.05rem] rounded-[2px] bg-[var(--bh-accent)] px-1 py-px text-center font-mono text-[9px] font-bold leading-[1.4] tracking-normal text-[var(--bh-accent-fg)]">
+                          {badgeLabel(item.badge)}
+                        </span>
+                      )}
+                    </a>
+                  ))
+                }
+                <!-- Janitor tool: deliberadamente discreto, no forma parte del flujo de estudio. -->
+                <a
+                  href="/admin"
+                  aria-current={isActive('/admin') ? 'page' : undefined}
+                  class:list={[
+                    NAV_LINK_BASE,
+                    'border-transparent opacity-60 transition-opacity hover:opacity-100',
+                    isActive('/admin') ? 'text-[var(--bh-text)] opacity-100' : 'text-[var(--bh-muted)]',
+                  ]}
+                >
+                  {t(lang, 'nav.admin')}
+                </a>
+              </nav>
+
+              {user && (
+                <div class="flex shrink-0 items-center gap-2 lg:order-4">
+                  {user.picture ? (
+                    <img
+                      src={user.picture}
+                      alt={displayName}
+                      title={user.email}
+                      width="24"
+                      height="24"
+                      referrerpolicy="no-referrer"
+                      class="h-6 w-6 shrink-0 rounded-[3px] border border-[var(--bh-border-strong)] object-cover"
+                    />
+                  ) : (
+                    <span
+                      role="img"
+                      aria-label={displayName}
+                      title={user.email}
+                      class="flex h-6 w-6 shrink-0 items-center justify-center rounded-[3px] border border-[var(--bh-border-strong)] bg-[var(--bh-surface-2)] font-mono text-[10px] font-semibold text-[var(--bh-text)]"
+                    >
+                      {initial}
+                    </span>
+                  )}
+                  <form method="post" action="/auth/logout">
+                    <button
+                      type="submit"
+                      class="bh-btn-outline px-2 py-1.5 text-[9px] tracking-[0.12em]"
+                    >
+                      {t(lang, 'nav.logout')}
+                    </button>
+                  </form>
+                </div>
+              )}
             </div>
           </div>
-          <div class="flex items-center justify-between gap-3 sm:contents">
-            <nav aria-label="Principal" class="flex items-center gap-4 text-sm sm:order-2">
-              {NAV.map(({ href, label }) => (
-                <a
-                  href={href}
-                  aria-current={isActive(href) ? 'page' : undefined}
-                  class={
-                    isActive(href)
-                      ? 'font-semibold text-zinc-100 underline decoration-indigo-500 decoration-2 underline-offset-8 light:text-zinc-900'
-                      : 'text-zinc-400 transition hover:text-zinc-100 light:text-zinc-500 light:hover:text-zinc-900'
-                  }
-                >
-                  {label}
-                </a>
-              ))}
-            </nav>
-            {user && (
-              <div class="flex items-center gap-2 sm:order-4">
-                {user.picture ? (
-                  <img
-                    src={user.picture}
-                    alt={displayName}
-                    title={user.email}
-                    width="24"
-                    height="24"
-                    referrerpolicy="no-referrer"
-                    class="h-6 w-6 rounded-full"
-                  />
-                ) : (
-                  <span
-                    role="img"
-                    aria-label={displayName}
-                    title={user.email}
-                    class="flex h-6 w-6 items-center justify-center rounded-full bg-zinc-700 text-xs font-semibold text-zinc-100 light:bg-zinc-200 light:text-zinc-700"
-                  >
-                    {initial}
-                  </span>
-                )}
-                <form method="post" action="/auth/logout">
-                  <button
-                    type="submit"
-                    class="rounded-md border border-zinc-700 px-2 py-1 text-xs text-zinc-300 transition hover:bg-zinc-800 light:border-zinc-300 light:text-zinc-700 light:hover:bg-zinc-100"
-                  >
-                    Salir
-                  </button>
-                </form>
-              </div>
-            )}
-          </div>
-        </div>
-      </header>
-    )}
-    {fullBleed ? <slot /> : (
-      <main class="mx-auto max-w-6xl px-4 py-8 pb-32 sm:px-6">
+        </header>
+      )
+    }
+    {
+      fullBleed ? (
         <slot />
-      </main>
-    )}
+      ) : (
+        <main class="relative mx-auto max-w-6xl px-4 py-8 pb-32 sm:px-6">
+          <slot />
+        </main>
+      )
+    }
   </body>
 </html>
