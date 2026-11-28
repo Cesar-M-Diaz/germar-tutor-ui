@@ -1,15 +1,42 @@
 ---
 import Layout from '../layouts/Layout.astro';
 import { GenerationManager } from '../components/GenerationManager';
+import { requestUser } from '../lib/auth/user';
+import { getDb } from '../lib/database';
+import { resolveRequestLanguage } from '../lib/preferences';
+import { t } from '../lib/i18n';
+
+const { userId } = requestUser(Astro.locals);
+const lang = resolveRequestLanguage({
+  cookies: Astro.cookies,
+  db: getDb(),
+  userId,
+  isAuthenticated: Boolean(Astro.locals.user),
+});
+
+const layoutProps = { title: `${t(lang, 'generation.title')} — German Learning Feed`, lang };
 ---
 
-<Layout title="Generación — German Learning Feed">
-  <div class="mx-auto mb-8 max-w-3xl">
-    <h1 class="text-2xl font-bold sm:text-3xl">Generación</h1>
-    <p class="mt-2 text-zinc-400 light:text-zinc-500">
-      La app investiga las noticias del tema, escribe el texto en español, lo traduce al alemán y genera el audio con alineación para el shadowing.
-    </p>
-  </div>
+<Layout {...layoutProps}>
+  <div class="mx-auto max-w-4xl">
+    <header class="mb-8 border-b border-[var(--bh-border)] pb-6">
+      <a
+        href="/"
+        class="font-mono text-[10px] uppercase tracking-[0.18em] text-[var(--bh-muted)] transition hover:text-vermilion"
+      >
+        ← {t(lang, 'nav.feed')}
+      </a>
+      <p class="mt-4 font-mono text-[10px] uppercase tracking-[0.24em] text-vermilion">
+        {t(lang, 'nav.generation')} · 03
+      </p>
+      <h1 class="mt-2 font-display text-3xl font-semibold tracking-tight sm:text-4xl">
+        {t(lang, 'generation.title')}
+      </h1>
+      <p class="mt-2 max-w-xl text-sm text-[var(--bh-muted)]">
+        {t(lang, 'generation.subtitle')}
+      </p>
+    </header>
 
-  <GenerationManager client:load />
+    <GenerationManager lang={lang} client:load />
+  </div>
 </Layout>

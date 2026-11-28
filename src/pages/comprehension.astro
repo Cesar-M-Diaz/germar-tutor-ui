@@ -4,17 +4,45 @@ import { ComprehensionView } from '../components/ComprehensionView';
 import { scanSessions } from '../lib/sessions';
 import { requestUser } from '../lib/auth/user';
 import { getUserOutputDir } from '../lib/config';
+import { getDb } from '../lib/database';
+import { resolveRequestLanguage } from '../lib/preferences';
+import { t } from '../lib/i18n';
 
 const { userId } = requestUser(Astro.locals);
+const db = getDb();
+const lang = resolveRequestLanguage({
+  cookies: Astro.cookies,
+  db,
+  userId,
+  isAuthenticated: Boolean(Astro.locals.user),
+});
 const sessions = scanSessions(getUserOutputDir(userId));
+
+// `lang` viaja por spread: el prop aún no está declarado en Props del Layout
+// (lo añade el carril del shell) pero se pasa ya en tiempo de ejecución.
+const layoutProps = { title: `${t(lang, 'comprehension.title')} — German Learning Feed`, lang };
 ---
 
-<Layout title="Comprensión auditiva — German Learning Feed">
-  <div class="mb-8">
-    <a href="/" class="text-sm text-zinc-400 hover:text-zinc-200">← Volver al inicio</a>
-    <h1 class="mt-2 text-3xl font-bold">Comprensión auditiva</h1>
-    <p class="mt-1 text-zinc-400">Escucha el audio y practica con preguntas, verdadero/falso o dictado.</p>
-  </div>
+<Layout {...layoutProps}>
+  <div class="mx-auto max-w-4xl">
+    <header class="mb-8 border-b border-[var(--bh-border)] pb-6">
+      <a
+        href="/"
+        class="font-mono text-[10px] uppercase tracking-[0.18em] text-[var(--bh-muted)] transition hover:text-vermilion"
+      >
+        ← {t(lang, 'nav.feed')}
+      </a>
+      <p class="mt-4 font-mono text-[10px] uppercase tracking-[0.24em] text-vermilion">
+        {t(lang, 'nav.comprehension')} · 02
+      </p>
+      <h1 class="mt-2 font-display text-3xl font-semibold tracking-tight sm:text-4xl">
+        {t(lang, 'comprehension.title')}
+      </h1>
+      <p class="mt-2 max-w-xl text-sm text-[var(--bh-muted)]">
+        {t(lang, 'comprehension.subtitle')}
+      </p>
+    </header>
 
-  <ComprehensionView sessions={sessions} client:load />
+    <ComprehensionView sessions={sessions} lang={lang} client:load />
+  </div>
 </Layout>

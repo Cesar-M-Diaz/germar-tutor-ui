@@ -1,19 +1,37 @@
-import { useState, useEffect, useCallback, useRef, useMemo } from 'react';
+import { useState, useEffect, useCallback, useRef, useMemo, type ReactNode } from 'react';
 import type { Session } from '../types/session';
+import type { BaseLanguage } from '../lib/preferences';
 import type { ComprehensionMode, OpenQuestion, MCItem } from '../types/comprehension';
 import { generateQuestions, evaluateAnswer } from '../lib/comprehension';
+import { t } from '../lib/i18n';
 import { ModelSelector } from './ModelSelector';
 
 interface Props {
   sessions: Session[];
+  /** Idioma base de la interfaz y de la referencia; por defecto español. */
+  lang?: BaseLanguage;
 }
 
-const MODES: { key: ComprehensionMode; label: string }[] = [
-  { key: 'open', label: 'Preguntas' },
-  { key: 'mc', label: 'V / F' },
+const MODES: { key: ComprehensionMode; labelKey: 'comprehension.modeOpen' | 'comprehension.modeTrueFalse' }[] = [
+  { key: 'open', labelKey: 'comprehension.modeOpen' },
+  { key: 'mc', labelKey: 'comprehension.modeTrueFalse' },
 ];
 
 const SPEEDS = [0.5, 0.75, 1];
+
+/**
+ * Micro-etiquetas que el diccionario compartido (src/lib/i18n.ts, otro carril)
+ * todavía no expone; se mantienen bilingües para no dejar huecos.
+ */
+const COPY: Record<BaseLanguage, { mode: string; audioProgress: string }> = {
+  es: { mode: 'Modo', audioProgress: 'Progreso del audio' },
+  en: { mode: 'Mode', audioProgress: 'Audio progress' },
+};
+
+const FIELD =
+  'w-full rounded-[3px] border border-[var(--bh-border-strong)] bg-[var(--bh-bg)] px-3 py-2 text-sm text-[var(--bh-text)] placeholder:text-[var(--bh-muted)] focus:border-vermilion focus:outline-none focus:ring-2 focus:ring-vermilion/25';
+
+const LABEL = 'mb-1 block font-mono text-[10px] uppercase tracking-[0.16em] text-[var(--bh-muted)]';
 
 /** Clave de localStorage compartida con SessionContext ("providerId:modelId"). */
 const MODEL_STORAGE_KEY = 'germar-active-model';
@@ -35,7 +53,39 @@ function partNumber(file: string): number | null {
   return m ? Number(m[1]) : null;
 }
 
-export function ComprehensionView({ sessions }: Props) {
+/** Verdict/veredicto: caja Bauhaus con borde izquierdo esmeralda o vermilion. */
+function Verdict({
+  correct,
+  label,
+  children,
+}: {
+  correct: boolean;
+  label: string;
+  children?: ReactNode;
+}) {
+  return (
+    <div
+      className={
+        correct
+          ? 'border-l-2 border-l-emerald-500 bg-emerald-500/5 py-1 pl-3'
+          : 'border-l-2 border-l-red-500 bg-red-500/5 py-1 pl-3'
+      }
+    >
+      <p
+        className={
+          correct
+            ? 'font-mono text-[10px] uppercase tracking-[0.16em] text-emerald-400 light:text-emerald-700'
+            : 'font-mono text-[10px] uppercase tracking-[0.16em] text-red-400 light:text-red-700'
+        }
+      >
+        {label}
+      </p>
+      {children}
+    </div>
+  );
+}
+
+export function ComprehensionView({ sessions, lang = 'es' }: Props) {
   // Sesiones con audio, ordenadas por fecha desc.
   const withAudio = useMemo(
     () =>
@@ -88,8 +138,8 @@ export function ComprehensionView({ sessions }: Props) {
   }, []);
 
   const session = useMemo(() => {
-    const [d, t] = sessionKey.split('|');
-    return withAudio.find((s) => s.date === d && s.topic === t) ?? null;
+    const [d, t0] = sessionKey.split('|');
+    return withAudio.find((s) => s.date === d && s.topic === t0) ?? null;
   }, [sessionKey, withAudio]);
 
   const parts = useMemo(
@@ -136,77 +186,103 @@ export function ComprehensionView({ sessions }: Props) {
     loadCues();
   }, [loadCues]);
 
+  const copy = COPY[lang];
+
   if (withAudio.length === 0) {
     return (
-      <div className="py-20 text-center text-zinc-400 light:text-zinc-500">
-        No hay sesiones con audio disponibles.
+      <div className="bh-card flex flex-col items-center px-6 py-16 text-center">
+        <span className="bh-led mb-4" aria-hidden="true" />
+        <p className="max-w-sm text-sm text-[var(--bh-muted)]">{t(lang, 'comprehension.empty')}</p>
+        <a href="/" className="bh-btn-outline mt-6">
+          {t(lang, 'nav.feed')}
+        </a>
       </div>
     );
   }
 
+  const partOptions = parts.map((n) => ({ value: n, label: `${t(lang, 'comprehension.part')} ${n}` }));
+
   return (
-    <div className="mx-auto max-w-3xl">
-      {/* Panel de controles: modelo + selectores + modo + reproductor, todo alineado. */}
-      <div className="mb-6 rounded-xl border border-zinc-800 bg-zinc-900 p-4 light:border-zinc-200 light:bg-white">
-        <div className="mb-3 flex items-center gap-3 text-sm">
-          <span className="font-medium text-zinc-400 light:text-zinc-500">Modelo</span>
-          <ModelSelector activeProvider={providerId} activeModel={modelId} onSelect={handleSelectModel} />
+    <div>
+      {/* Panel de controles: modelo + selectores + modo + reproductor. */}
+      <div className="bh-card mb-6">
+        <div className="flex flex-wrap items-center gap-3 border-b border-[var(--bh-border)] bg-[var(--bh-surface-2)] px-4 py-2.5">
+          <span className="font-mono text-[10px] uppercase tracking-[0.16em] text-[var(--bh-muted)]">
+            {t(lang, 'generation.model')}
+          </span>
+          <ModelSelector
+            activeProvider={providerId}
+            activeModel={modelId}
+            onSelect={handleSelectModel}
+          />
         </div>
-        <div className="grid grid-cols-2 gap-3 sm:grid-cols-3">
-          <label className="col-span-2 flex flex-col gap-1 text-sm sm:col-span-1">
-            <span className="font-medium text-zinc-400 light:text-zinc-500">Sesión</span>
+
+        <div className="grid gap-3 p-4 sm:grid-cols-12">
+          <label className="flex flex-col gap-1 sm:col-span-5">
+            <span className={LABEL}>{t(lang, 'comprehension.session')}</span>
             <select
               value={sessionKey}
               onChange={(e) => {
                 setSessionKey(e.target.value);
                 setPartIndex(0);
               }}
-              className="w-full rounded-md border border-zinc-700 bg-zinc-900 px-3 py-2 text-zinc-100 light:border-zinc-300 light:bg-white light:text-zinc-900"
+              className={FIELD}
             >
               {withAudio.map((s) => (
                 <option key={`${s.date}-${s.topic}`} value={`${s.date}|${s.topic}`}>
-                  {s.date} · {s.titleEs || s.topic}
+                  {s.date} · {(lang === 'en' && s.titleEn) || s.titleEs || s.topic}
                 </option>
               ))}
             </select>
           </label>
 
-          <label className="flex flex-col gap-1 text-sm">
-            <span className="font-medium text-zinc-400 light:text-zinc-500">Parte</span>
+          <label className="flex flex-col gap-1 sm:col-span-3">
+            <span className={LABEL}>{t(lang, 'comprehension.part')}</span>
             <select
               value={partIndex}
               onChange={(e) => setPartIndex(Number(e.target.value))}
-              className="w-full rounded-md border border-zinc-700 bg-zinc-900 px-3 py-2 text-zinc-100 light:border-zinc-300 light:bg-white light:text-zinc-900"
+              className={FIELD}
             >
-              {parts.map((n, i) => (
-                <option key={n} value={i}>Parte {n}</option>
+              {partOptions.map((option, i) => (
+                <option key={option.value} value={i}>
+                  {option.label}
+                </option>
               ))}
             </select>
           </label>
 
-          <div className="flex flex-col gap-1 text-sm">
-            <span className="font-medium text-zinc-400 light:text-zinc-500">Modo</span>
-            <div className="flex gap-1 rounded-md border border-zinc-700 p-1 light:border-zinc-300">
-              {MODES.map(({ key, label }) => (
-                <button
-                  key={key}
-                  onClick={() => setMode(key)}
-                  aria-pressed={mode === key}
-                  className={`flex-1 rounded px-2.5 py-1.5 text-xs font-medium transition ${
-                    mode === key
-                      ? 'bg-indigo-500 text-white'
-                      : 'text-zinc-400 hover:text-zinc-200 light:text-zinc-500 light:hover:text-zinc-700'
-                  }`}
-                >
-                  {label}
-                </button>
-              ))}
+          <div className="flex flex-col gap-1 sm:col-span-4">
+            <span className={LABEL}>{copy.mode}</span>
+            <div className="flex gap-1 rounded-[3px] border border-[var(--bh-border)] bg-[var(--bh-bg)] p-1">
+              {MODES.map(({ key, labelKey }) => {
+                const active = mode === key;
+                return (
+                  <button
+                    key={key}
+                    type="button"
+                    onClick={() => setMode(key)}
+                    aria-pressed={active}
+                    className={
+                      active
+                        ? 'flex-1 rounded-[2px] bg-vermilion px-2 py-1.5 font-mono text-[9px] font-semibold uppercase tracking-[0.02em] text-[var(--bh-accent-fg)] focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-vermilion'
+                        : 'flex-1 rounded-[2px] px-2 py-1.5 font-mono text-[9px] font-medium uppercase tracking-[0.02em] text-[var(--bh-muted)] transition hover:text-[var(--bh-text)] focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-vermilion'
+                    }
+                  >
+                    {t(lang, labelKey)}
+                  </button>
+                );
+              })}
             </div>
           </div>
         </div>
 
-        <div className="mt-3 border-t border-zinc-800 pt-3 light:border-zinc-200">
-          <MiniPlayer key={audioUrl} url={audioUrl} />
+        <div className="border-t border-[var(--bh-border)] px-4 py-3">
+          <MiniPlayer
+            key={audioUrl}
+            url={audioUrl}
+            lang={lang}
+            progressLabel={copy.audioProgress}
+          />
         </div>
       </div>
 
@@ -220,6 +296,7 @@ export function ComprehensionView({ sessions }: Props) {
             germanText={partText}
             providerId={providerId}
             modelId={modelId}
+            lang={lang}
           />
         )}
         {mode === 'mc' && (
@@ -231,6 +308,7 @@ export function ComprehensionView({ sessions }: Props) {
             germanText={partText}
             providerId={providerId}
             modelId={modelId}
+            lang={lang}
           />
         )}
       </div>
@@ -240,7 +318,15 @@ export function ComprehensionView({ sessions }: Props) {
 
 // --- Reproductor mínimo: play/pausa + seek + velocidad, sin transcripción ---
 
-function MiniPlayer({ url }: { url: string }) {
+function MiniPlayer({
+  url,
+  lang,
+  progressLabel,
+}: {
+  url: string;
+  lang: BaseLanguage;
+  progressLabel: string;
+}) {
   const audioRef = useRef<HTMLAudioElement>(null);
   const [playing, setPlaying] = useState(false);
   const [time, setTime] = useState(0);
@@ -275,14 +361,15 @@ function MiniPlayer({ url }: { url: string }) {
     };
   }, []);
 
-  const fmt = (t: number) => {
-    if (!isFinite(t)) return '0:00';
-    return `${Math.floor(t / 60)}:${String(Math.floor(t % 60)).padStart(2, '0')}`;
+  const fmt = (value: number) => {
+    if (!isFinite(value)) return '0:00';
+    return `${Math.floor(value / 60)}:${String(Math.floor(value % 60)).padStart(2, '0')}`;
   };
 
   return (
     <div className="flex flex-wrap items-center gap-3">
       <button
+        type="button"
         onClick={() => {
           const a = audioRef.current;
           if (!a) return;
@@ -290,12 +377,15 @@ function MiniPlayer({ url }: { url: string }) {
             a.pause();
             setPlaying(false);
           } else {
-            a.play().then(() => setPlaying(true)).catch(() => setPlaying(false));
+            a.play()
+              .then(() => setPlaying(true))
+              .catch(() => setPlaying(false));
           }
         }}
-        className="rounded-md bg-indigo-500 px-4 py-2 text-sm font-semibold text-white hover:bg-indigo-600"
+        className="bh-btn-primary px-3 py-2 text-[10px]"
       >
-        {playing ? 'Pausa' : '▶ Reproducir'}
+        <span aria-hidden="true">{playing ? '❚❚' : '▶'}</span>
+        {playing ? t(lang, 'audio.pause') : t(lang, 'audio.play')}
       </button>
       <input
         type="range"
@@ -304,24 +394,26 @@ function MiniPlayer({ url }: { url: string }) {
         step={0.1}
         value={time}
         onChange={(e) => {
-          const t = Number(e.target.value);
-          if (audioRef.current) audioRef.current.currentTime = t;
-          setTime(t);
+          const next = Number(e.target.value);
+          if (audioRef.current) audioRef.current.currentTime = next;
+          setTime(next);
         }}
-        aria-label="Progreso del audio"
-        className="min-w-24 flex-1 accent-indigo-500"
+        aria-label={progressLabel}
+        className="min-w-24 flex-1 accent-vermilion"
       />
-      <span className="shrink-0 font-mono text-xs text-zinc-400 tabular-nums light:text-zinc-500">
+      <span className="shrink-0 font-mono text-xs tabular-nums text-[var(--bh-muted)]">
         {fmt(time)} / {fmt(duration)}
       </span>
       <select
         value={rate}
         onChange={(e) => setRate(Number(e.target.value))}
-        aria-label="Velocidad de reproducción"
-        className="shrink-0 rounded-md border border-zinc-700 bg-zinc-900 px-2 py-2 text-xs text-zinc-200 light:border-zinc-300 light:bg-white light:text-zinc-700"
+        aria-label={t(lang, 'audio.speed')}
+        className="shrink-0 rounded-[3px] border border-[var(--bh-border-strong)] bg-[var(--bh-bg)] px-2 py-1.5 font-mono text-[11px] text-[var(--bh-text)]"
       >
-        {SPEEDS.map((s) => (
-          <option key={s} value={s}>{s}×</option>
+        {SPEEDS.map((speed) => (
+          <option key={speed} value={speed}>
+            {speed}×
+          </option>
         ))}
       </select>
       <audio
@@ -346,6 +438,7 @@ function OpenMode({
   germanText,
   providerId,
   modelId,
+  lang,
 }: {
   date: string;
   topic: string;
@@ -353,6 +446,7 @@ function OpenMode({
   germanText: string;
   providerId: string;
   modelId: string;
+  lang: BaseLanguage;
 }) {
   const [questions, setQuestions] = useState<OpenQuestion[]>([]);
   const [answers, setAnswers] = useState<Record<string, string>>({});
@@ -360,30 +454,35 @@ function OpenMode({
   const [evaluatingId, setEvaluatingId] = useState<string | null>(null);
   const [error, setError] = useState<string | null>(null);
 
+  const canGenerate = Boolean(germanText) && Boolean(providerId) && Boolean(modelId) && !loading;
+
   const handleGenerate = useCallback(async () => {
-    if (!germanText) {
-      setError('Esta parte no tiene texto de alineación.');
-      return;
-    }
-    if (!providerId || !modelId) {
-      setError('Selecciona un modelo arriba.');
-      return;
-    }
+    if (!germanText || !providerId || !modelId) return;
     setLoading(true);
     setError(null);
     setQuestions([]);
     setAnswers({});
     try {
-      const res = await generateQuestions({ date, topic, part, mode: 'open', providerId, modelId });
+      const res = await generateQuestions({
+        date,
+        topic,
+        part,
+        mode: 'open',
+        providerId,
+        modelId,
+        // La API resuelve el idioma de las explicaciones con este campo; el
+        // helper cliente aún no lo declara en su tipo.
+        baseLanguage: lang,
+      } as Parameters<typeof generateQuestions>[0]);
       if (res.mode === 'open') {
         setQuestions(res.questions.map((q, i) => ({ id: `q${i}`, question: q })));
       }
     } catch (e) {
-      setError(e instanceof Error ? e.message : 'Error generando preguntas.');
+      setError(e instanceof Error ? e.message : t(lang, 'common.error'));
     } finally {
       setLoading(false);
     }
-  }, [germanText, providerId, modelId, date, topic, part]);
+  }, [germanText, providerId, modelId, date, topic, part, lang]);
 
   const handleEvaluate = useCallback(
     async (q: OpenQuestion) => {
@@ -399,60 +498,96 @@ function OpenMode({
           part,
           providerId,
           modelId,
-        });
-        setQuestions((prev) =>
-          prev.map((x) => (x.id === q.id ? { ...x, evaluation: res } : x)),
-        );
+          baseLanguage: lang,
+        } as Parameters<typeof evaluateAnswer>[0]);
+        setQuestions((prev) => prev.map((x) => (x.id === q.id ? { ...x, evaluation: res } : x)));
       } catch (e) {
-        setError(e instanceof Error ? e.message : 'Error evaluando.');
+        setError(e instanceof Error ? e.message : t(lang, 'common.error'));
       } finally {
         setEvaluatingId(null);
       }
     },
-    [answers, date, topic, part, providerId, modelId],
+    [answers, date, topic, part, providerId, modelId, lang],
   );
 
   return (
     <div>
-      <button
-        onClick={handleGenerate}
-        disabled={loading}
-        className="mb-4 rounded-md bg-indigo-500 px-4 py-2 text-sm font-semibold text-white hover:bg-indigo-600 disabled:opacity-50"
-      >
-        {loading ? 'Generando…' : questions.length ? 'Regenerar preguntas' : 'Generar preguntas'}
-      </button>
-      {error && <p className="mb-4 text-sm text-red-400">{error}</p>}
-      <div className="space-y-5">
-        {questions.map((q, i) => (
-          <div key={q.id} className="rounded-lg border border-zinc-800 bg-zinc-900 p-4 light:border-zinc-200 light:bg-white">
-            <p className="mb-2 font-medium text-zinc-100 light:text-zinc-900">{i + 1}. {q.question}</p>
+      <div className="mb-4 flex flex-wrap items-center gap-3">
+        <button
+          type="button"
+          onClick={handleGenerate}
+          disabled={!canGenerate}
+          className="bh-btn-primary"
+        >
+          {loading ? t(lang, 'comprehension.generating') : t(lang, 'comprehension.generate')}
+        </button>
+        {!germanText && (
+          <p className="font-mono text-[10px] uppercase tracking-[0.1em] text-[var(--bh-muted)]">
+            {t(lang, 'audio.noCues')}
+          </p>
+        )}
+      </div>
+
+      {error && (
+        <p
+          role="alert"
+          className="mb-4 rounded-[3px] border border-red-500/50 bg-red-500/10 px-3 py-2 text-sm text-red-400 light:text-red-700"
+        >
+          {error}
+        </p>
+      )}
+
+      <ol className="space-y-3">
+        {questions.map((q, index) => (
+          <li key={q.id} className="bh-card p-4">
+            <p className="flex items-start gap-2">
+              <span className="mt-0.5 font-mono text-[10px] tabular-nums text-vermilion">
+                {String(index + 1).padStart(2, '0')}
+              </span>
+              <span className="text-sm font-medium text-[var(--bh-text)]">{q.question}</span>
+            </p>
             <textarea
               value={answers[q.id] ?? ''}
-              onChange={(e) => setAnswers((p) => ({ ...p, [q.id]: e.target.value }))}
-              placeholder="Tu respuesta en español…"
+              onChange={(e) => setAnswers((prev) => ({ ...prev, [q.id]: e.target.value }))}
+              placeholder={t(lang, 'comprehension.enterAnswer')}
+              aria-label={t(lang, 'comprehension.enterAnswer')}
               rows={2}
-              className="w-full rounded-md border border-zinc-700 bg-zinc-950 px-3 py-2 text-sm text-zinc-100 light:border-zinc-300 light:bg-white light:text-zinc-900"
+              className={`mt-3 ${FIELD}`}
             />
-            <div className="mt-2 flex items-center gap-3">
+            <div className="mt-3 flex flex-wrap items-center gap-3">
               <button
+                type="button"
                 onClick={() => handleEvaluate(q)}
                 disabled={evaluatingId === q.id || !(answers[q.id]?.trim())}
-                className="rounded-md bg-emerald-600 px-3 py-1.5 text-xs font-semibold text-white hover:bg-emerald-700 disabled:opacity-50"
+                className="bh-btn-outline px-3 py-1.5 text-[10px]"
               >
-                {evaluatingId === q.id ? 'Evaluando…' : 'Evaluar'}
+                {evaluatingId === q.id
+                  ? t(lang, 'comprehension.evaluating')
+                  : t(lang, 'comprehension.evaluate')}
               </button>
-              {q.evaluation && (
-                <span className={`text-xs font-semibold ${q.evaluation.correct ? 'text-emerald-400' : 'text-amber-400'}`}>
-                  {q.evaluation.correct ? '✓ Correcto' : '✗ Revisar'}
-                </span>
-              )}
             </div>
             {q.evaluation && (
-              <p className="mt-2 text-sm text-zinc-300 light:text-zinc-700">{q.evaluation.feedback}</p>
+              <div className="mt-3">
+                <Verdict
+                  correct={q.evaluation.correct}
+                  label={
+                    q.evaluation.correct
+                      ? t(lang, 'comprehension.correct')
+                      : t(lang, 'comprehension.incorrect')
+                  }
+                >
+                  <p className="mt-1 text-sm text-[var(--bh-text)]">
+                    <span className="mr-2 font-mono text-[9px] uppercase tracking-[0.14em] text-[var(--bh-muted)]">
+                      {t(lang, 'comprehension.feedback')}
+                    </span>
+                    {q.evaluation.feedback}
+                  </p>
+                </Verdict>
+              </div>
             )}
-          </div>
+          </li>
         ))}
-      </div>
+      </ol>
     </div>
   );
 }
@@ -466,6 +601,7 @@ function MCMode({
   germanText,
   providerId,
   modelId,
+  lang,
 }: {
   date: string;
   topic: string;
@@ -473,6 +609,7 @@ function MCMode({
   germanText: string;
   providerId: string;
   modelId: string;
+  lang: BaseLanguage;
 }) {
   const [items, setItems] = useState<MCItem[]>([]);
   const [picks, setPicks] = useState<Record<string, boolean>>({});
@@ -480,103 +617,145 @@ function MCMode({
   const [checked, setChecked] = useState(false);
   const [error, setError] = useState<string | null>(null);
 
+  const canGenerate = Boolean(germanText) && Boolean(providerId) && Boolean(modelId) && !loading;
+
   const handleGenerate = useCallback(async () => {
-    if (!germanText) {
-      setError('Esta parte no tiene texto de alineación.');
-      return;
-    }
-    if (!providerId || !modelId) {
-      setError('Selecciona un modelo arriba.');
-      return;
-    }
+    if (!germanText || !providerId || !modelId) return;
     setLoading(true);
     setError(null);
     setItems([]);
     setPicks({});
     setChecked(false);
     try {
-      const res = await generateQuestions({ date, topic, part, mode: 'mc', providerId, modelId });
+      const res = await generateQuestions({
+        date,
+        topic,
+        part,
+        mode: 'mc',
+        providerId,
+        modelId,
+        baseLanguage: lang,
+      } as Parameters<typeof generateQuestions>[0]);
       if (res.mode === 'mc') {
-        setItems(res.items.map((it, i) => ({ id: `m${i}`, ...it })));
+        setItems(res.items.map((item, i) => ({ id: `m${i}`, ...item })));
       }
     } catch (e) {
-      setError(e instanceof Error ? e.message : 'Error generando afirmaciones.');
+      setError(e instanceof Error ? e.message : t(lang, 'common.error'));
     } finally {
       setLoading(false);
     }
-  }, [germanText, providerId, modelId, date, topic, part]);
+  }, [germanText, providerId, modelId, date, topic, part, lang]);
 
-  const score = checked ? items.filter((it) => picks[it.id] === it.answer).length : 0;
+  const score = checked ? items.filter((item) => picks[item.id] === item.answer).length : 0;
+  const answered = items.length > 0 && items.every((item) => picks[item.id] !== undefined);
 
   return (
     <div>
-      <div className="mb-4 flex items-center gap-3">
+      <div className="mb-4 flex flex-wrap items-center gap-3">
         <button
+          type="button"
           onClick={handleGenerate}
-          disabled={loading}
-          className="rounded-md bg-indigo-500 px-4 py-2 text-sm font-semibold text-white hover:bg-indigo-600 disabled:opacity-50"
+          disabled={!canGenerate}
+          className="bh-btn-primary"
         >
-          {loading ? 'Generando…' : items.length ? 'Regenerar' : 'Generar afirmaciones'}
+          {loading ? t(lang, 'comprehension.generating') : t(lang, 'comprehension.generate')}
         </button>
         {items.length > 0 && !checked && (
           <button
+            type="button"
             onClick={() => setChecked(true)}
-            className="rounded-md bg-emerald-600 px-4 py-2 text-sm font-semibold text-white hover:bg-emerald-700"
+            disabled={!answered}
+            className="bh-btn-outline"
           >
-            Comprobar
+            {t(lang, 'common.confirm')}
           </button>
         )}
         {checked && (
-          <span className="text-sm font-semibold text-zinc-200 light:text-zinc-800">
-            {score} / {items.length} correctas
+          <span className="font-mono text-[11px] uppercase tracking-[0.1em] text-[var(--bh-muted)]">
+            {t(lang, 'comprehension.score', { correct: score, total: items.length })}
           </span>
         )}
+        {!germanText && (
+          <p className="font-mono text-[10px] uppercase tracking-[0.1em] text-[var(--bh-muted)]">
+            {t(lang, 'audio.noCues')}
+          </p>
+        )}
       </div>
-      {error && <p className="mb-4 text-sm text-red-400">{error}</p>}
-      <div className="space-y-3">
-        {items.map((it, i) => {
-          const picked = picks[it.id];
-          const isCorrect = checked && picked === it.answer;
+
+      {error && (
+        <p
+          role="alert"
+          className="mb-4 rounded-[3px] border border-red-500/50 bg-red-500/10 px-3 py-2 text-sm text-red-400 light:text-red-700"
+        >
+          {error}
+        </p>
+      )}
+
+      <ol className="space-y-3">
+        {items.map((item, index) => {
+          const picked = picks[item.id];
+          const isCorrect = checked && picked === item.answer;
           return (
-            <div
-              key={it.id}
-              className={`rounded-lg border p-4 ${
+            <li
+              key={item.id}
+              className={
                 checked
                   ? isCorrect
-                    ? 'border-emerald-700 bg-emerald-900/20 light:border-emerald-300 light:bg-emerald-50'
-                    : 'border-red-800 bg-red-900/20 light:border-red-300 light:bg-red-50'
-                  : 'border-zinc-800 bg-zinc-900 light:border-zinc-200 light:bg-white'
-              }`}
+                    ? 'border-l-2 border-l-emerald-500 bg-emerald-500/5 py-3 pl-4 pr-4'
+                    : 'border-l-2 border-l-red-500 bg-red-500/5 py-3 pl-4 pr-4'
+                  : 'bh-card p-4'
+              }
             >
-              <p className="mb-3 font-medium text-zinc-100 light:text-zinc-900">{i + 1}. {it.statement}</p>
-              <div className="flex gap-2">
-                {[true, false].map((v) => (
-                  <button
-                    key={String(v)}
-                    onClick={() => !checked && setPicks((p) => ({ ...p, [it.id]: v }))}
-                    disabled={checked}
-                    className={`rounded-md px-3 py-1.5 text-xs font-semibold transition ${
-                      picked === v
-                        ? checked
-                          ? v === it.answer
-                            ? 'bg-emerald-600 text-white'
-                            : 'bg-red-600 text-white'
-                          : 'bg-indigo-500 text-white'
-                        : 'border border-zinc-700 text-zinc-300 light:border-zinc-300 light:text-zinc-700'
-                    }`}
-                  >
-                    {v ? 'Verdadero' : 'Falso'}
-                  </button>
-                ))}
+              <p className="flex items-start gap-2">
+                <span className="mt-0.5 font-mono text-[10px] tabular-nums text-vermilion">
+                  {String(index + 1).padStart(2, '0')}
+                </span>
+                <span className="text-sm font-medium text-[var(--bh-text)]">{item.statement}</span>
+              </p>
+              <div className="mt-3 flex items-center gap-2">
+                {[true, false].map((value) => {
+                  const isPicked = picked === value;
+                  const stateClass = isPicked
+                    ? checked
+                      ? value === item.answer
+                        ? 'border-emerald-500 bg-emerald-500/15 text-emerald-400 light:text-emerald-700'
+                        : 'border-red-500 bg-red-500/15 text-red-400 light:text-red-700'
+                      : 'border-vermilion bg-[var(--bh-accent-soft)] text-vermilion'
+                    : 'border-[var(--bh-border-strong)] text-[var(--bh-muted)] hover:text-[var(--bh-text)]';
+                  return (
+                    <button
+                      key={String(value)}
+                      type="button"
+                      onClick={() => !checked && setPicks((prev) => ({ ...prev, [item.id]: value }))}
+                      disabled={checked}
+                      aria-pressed={isPicked}
+                      aria-label={value ? t(lang, 'common.yes') : t(lang, 'common.no')}
+                      className={`flex h-8 w-9 items-center justify-center rounded-[3px] border font-mono text-sm transition disabled:cursor-default ${stateClass}`}
+                    >
+                      <span aria-hidden="true">{value ? '✓' : '✗'}</span>
+                    </button>
+                  );
+                })}
+                {checked && (
+                  <div className="ml-auto">
+                    <Verdict
+                      correct={isCorrect}
+                      label={
+                        isCorrect
+                          ? t(lang, 'comprehension.correct')
+                          : t(lang, 'comprehension.incorrect')
+                      }
+                    />
+                  </div>
+                )}
               </div>
               {checked && (
-                <p className="mt-2 text-xs text-zinc-400 light:text-zinc-500">{it.explanation}</p>
+                <p className="mt-2 text-xs text-[var(--bh-muted)]">{item.explanation}</p>
               )}
-            </div>
+            </li>
           );
         })}
-      </div>
+      </ol>
     </div>
   );
 }
-

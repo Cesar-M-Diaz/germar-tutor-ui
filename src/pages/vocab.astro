@@ -3,18 +3,57 @@ import Layout from '../layouts/Layout.astro';
 import { VocabManager } from '../components/VocabManager';
 import { requestUser } from '../lib/auth/user';
 import { getDb } from '../lib/database';
-import { getAllWords } from '../lib/vocabulary';
+import { countDueVocabulary, getAllWords } from '../lib/vocabulary';
+import { resolveRequestLanguage } from '../lib/preferences';
+import { t } from '../lib/i18n';
 
 const { userId } = requestUser(Astro.locals);
-const words = getAllWords(getDb(), userId);
+const db = getDb();
+const lang = resolveRequestLanguage({
+  cookies: Astro.cookies,
+  db,
+  userId,
+  isAuthenticated: Boolean(Astro.locals.user),
+});
+const words = getAllWords(db, userId);
+const dueCount = countDueVocabulary(db, Date.now(), userId);
+
+const layoutProps = { title: `${t(lang, 'vocab.title')} — German Learning Feed`, lang };
 ---
 
-<Layout title="Vocabulario — German Learning Feed">
-  <div class="mb-8">
-    <a href="/" class="text-sm text-zinc-400 hover:text-zinc-200">← Volver al inicio</a>
-    <h1 class="mt-2 text-2xl font-bold sm:text-3xl">Vocabulario</h1>
-    <p class="mt-1 text-zinc-400">Todas tus palabras guardadas. Administra, borra y revisa cuáles ya están aprendidas.</p>
-  </div>
+<Layout {...layoutProps}>
+  <div class="mx-auto max-w-4xl">
+    <header class="mb-8 border-b border-[var(--bh-border)] pb-6">
+      <a
+        href="/"
+        class="font-mono text-[10px] uppercase tracking-[0.18em] text-[var(--bh-muted)] transition hover:text-vermilion"
+      >
+        ← {t(lang, 'nav.feed')}
+      </a>
+      <div class="mt-4 flex flex-wrap items-end justify-between gap-4">
+        <div>
+          <p class="font-mono text-[10px] uppercase tracking-[0.24em] text-vermilion">
+            {t(lang, 'nav.vocab')} · 04
+          </p>
+          <h1 class="mt-2 font-display text-3xl font-semibold tracking-tight sm:text-4xl">
+            {t(lang, 'vocab.title')}
+          </h1>
+          <p class="mt-2 max-w-xl text-sm text-[var(--bh-muted)]">
+            {t(lang, 'vocab.subtitle')}
+          </p>
+        </div>
+        <div class="flex flex-wrap items-center gap-2">
+          {dueCount > 0 && (
+            <span class="bh-tag-accent">{t(lang, 'vocab.dueToday', { count: dueCount })}</span>
+          )}
+          <a href="/practice" class="bh-btn-outline">
+            {t(lang, 'nav.practice')}
+            <span aria-hidden="true">→</span>
+          </a>
+        </div>
+      </div>
+    </header>
 
-  <VocabManager initialWords={words} client:load />
+    <VocabManager initialWords={words} lang={lang} client:load />
+  </div>
 </Layout>
