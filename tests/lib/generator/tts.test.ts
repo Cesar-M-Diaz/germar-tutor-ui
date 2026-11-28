@@ -536,4 +536,50 @@ describe('synthesizePart y synthesizePreview con Google AI directo', () => {
     expect(mp3.equals(FAKE_MP3)).toBe(true);
     expect(String(fetchMock.mock.calls[0][0])).toContain('generativelanguage.googleapis.com');
   });
+
+  it('con Google AI y pausas breves (0.14 s) usa la mejor síntesis completa sin disparar N peticiones frase a frase', async () => {
+    const first = speech(SENTENCES, [0.14, 0.5, 0.5]);
+    const second = speech(SENTENCES, [0.16, 0.5, 0.5]);
+    fetchMock
+      .mockResolvedValueOnce(googleAudioResponse(first.pcm))
+      .mockResolvedValueOnce(googleAudioResponse(second.pcm));
+    const logs: string[] = [];
+
+    await run({ provider: 'google', log: (line) => logs.push(line) });
+
+    // Solo las 2 llamadas completas: nunca dispara las 4 llamadas frase a frase.
+    expect(fetchMock).toHaveBeenCalledTimes(2);
+    expect(encodes[0].stdin.equals(second.pcm)).toBe(true);
+    expect(logs[0]).toMatch(/pausa breve \(0\.16 s/);
+    expect(readSidecar().cues.map((c) => c.text)).toEqual(SENTENCES);
+  });
+
+  it('si el reintento de Google AI devuelve 429, aprovecha la primera síntesis completa utilizable', async () => {
+    const first = speech(SENTENCES, [0.15, 0.5, 0.5]);
+    fetchMock
+      .mockResolvedValueOnce(googleAudioResponse(first.pcm))
+      .mockImplementation(async () => errorResponse(429, '{"error":{"details":[{"retryDelay":"2s"}]}}'));
+    const logs: string[] = [];
+
+    await run({ provider: 'google', log: (line) => logs.push(line) });
+
+    expect(encodes[0].stdin.equals(first.pcm)).toBe(true);
+    expect(logs[0]).toMatch(/límite de peticiones en reintento/);
+    expect(readSidecar().cues.map((c) => c.text)).toEqual(SENTENCES);
+  });
+
+  it('si el respaldo frase a frase recibe 429, conserva la síntesis completa en lugar de abortar la generación', async () => {
+    const merged = speech(SENTENCES, [0, 0, 0]);
+    fetchMock
+      .mockResolvedValueOnce(googleAudioResponse(merged.pcm))
+      .mockResolvedValueOnce(googleAudioResponse(merged.pcm))
+      .mockImplementation(async () => errorResponse(429));
+    const logs: string[] = [];
+
+    await run({ provider: 'google', log: (line) => logs.push(line) });
+
+    expect(encodes[0].stdin.equals(merged.pcm)).toBe(true);
+    expect(logs.some((line) => /límite de peticiones en frase a frase/.test(line))).toBe(true);
+    expect(readSidecar().cues.map((c) => c.text)).toEqual(SENTENCES);
+  });
 });

@@ -39,12 +39,18 @@ export const MP3_DELAY_SECONDS = 1105 / 24000;
 const SENTENCE_GAP_SECONDS = 0.35;
 const REQUEST_TIMEOUT_MS = 120_000;
 const DEFAULT_BACKOFF_MS: readonly number[] = [2_000, 5_000];
+/** Espera para HTTP 429 cuando el proveedor limita RPM (p. ej. Google AI Studio: 3-10 RPM). */
+const RATE_LIMIT_BACKOFF_MS: readonly number[] = [15_000, 30_000, 45_000];
+const MAX_RETRY_AFTER_MS = 65_000;
+const MIN_USABLE_RATIO = 0.35;
+const MAX_USABLE_RATIO = 2.8;
 const FFMPEG_TIMEOUT_MS = 120_000;
 const FFMPEG_STDERR_CHARS = 300;
 const MP3_BITRATE = '48k';
 
 const CANCELLED_MESSAGE = 'Generación cancelada';
 const GOOGLE_AUTH_BODY_RE = /API_KEY_INVALID|INVALID_ARGUMENT.*API key/i;
+const GOOGLE_RETRY_DELAY_RE = /"retryDelay"\s*:\s*"(\d+(?:\.\d+)?)s"/i;
 
 function providerLabel(provider: TtsProvider): string {
   return provider === 'google' ? 'Google AI' : 'OpenRouter';
@@ -73,11 +79,19 @@ function missingKeyMessage(provider: TtsProvider): string {
 /** Error para mostrar al usuario. `retryable` marca los fallos transitorios (red, timeout, 429, 5xx). */
 export class TtsError extends Error {
   readonly retryable: boolean;
+  readonly rateLimited: boolean;
+  readonly retryAfterMs?: number;
 
-  constructor(message: string, retryable = false) {
+  constructor(
+    message: string,
+    retryable = false,
+    options?: { rateLimited?: boolean; retryAfterMs?: number },
+  ) {
     super(message);
     this.name = 'TtsError';
     this.retryable = retryable;
+    this.rateLimited = options?.rateLimited ?? false;
+    this.retryAfterMs = options?.retryAfterMs;
   }
 }
 
@@ -138,6 +152,8 @@ interface SpeechRequest {
   signal?: AbortSignal;
   timeoutMs: number;
   backoffMs: readonly number[];
+  /** True si el llamante pasó backoffMs explícito (p. ej. tests); si no, 429 usa esperas largas. */
+  customBackoff: boolean;
 }
 
 /** Key del proveedor de TTS para el usuario (BD; entorno solo para el propietario). */
@@ -171,20 +187,48 @@ export async function synthesizePart(input: SynthesizePartInput): Promise<void> 
   const request = { provider, apiKey: ttsApiKey(provider, userId), model, voice, signal, ...transportOf(input.transport) };
 
   const whole = await synthesizeWhole(text, sentences, request);
-  let audio: Synthesized;
+  let audio: Synthesized = toSynthesized(whole);
   if (whole.alignment.confidence.ok) {
     log('Audio: parte alineada');
-    audio = { pcm: whole.pcm, starts: whole.alignment.starts, speechEnd: whole.alignment.speechEnd };
   } else {
     const firstReason = whole.alignment.confidence.reason ?? 'sin alineación';
-    const retry = await synthesizeWhole(text, sentences, request);
-    if (retry.alignment.confidence.ok) {
-      log(`Audio: reintento (la primera síntesis no cuadró: ${firstReason})`);
-      audio = { pcm: retry.pcm, starts: retry.alignment.starts, speechEnd: retry.alignment.speechEnd };
-    } else {
-      const retryReason = retry.alignment.confidence.reason ?? 'sin alineación';
-      log(`Audio: frase a frase (la síntesis completa no cuadró ni en el reintento: ${retryReason})`);
-      audio = await synthesizeEachSentence(sentences, request);
+    let retry: WholeSynthesis | null = null;
+    try {
+      retry = await synthesizeWhole(text, sentences, request);
+    } catch (err) {
+      if (err instanceof TtsError && err.rateLimited && hasUsableWholeAlignment(whole.alignment)) {
+        log(`Audio: límite de peticiones en reintento; usando la primera síntesis completa (${firstReason})`);
+      } else {
+        throw err;
+      }
+    }
+
+    if (retry) {
+      if (retry.alignment.confidence.ok) {
+        log(`Audio: reintento (la primera síntesis no cuadró: ${firstReason})`);
+        audio = toSynthesized(retry);
+      } else {
+        const retryReason = retry.alignment.confidence.reason ?? 'sin alineación';
+        const bestWhole = pickBetterWhole(whole, retry);
+        if (provider === 'google' && hasUsableWholeAlignment(bestWhole.alignment)) {
+          log(
+            `Audio: parte alineada con pausa breve (${bestWhole.alignment.confidence.minChosenGap.toFixed(2)} s; se evita frase a frase en Google AI para cuidar el límite de peticiones)`,
+          );
+          audio = toSynthesized(bestWhole);
+        } else {
+          log(`Audio: frase a frase (la síntesis completa no cuadró ni en el reintento: ${retryReason})`);
+          try {
+            audio = await synthesizeEachSentence(sentences, request);
+          } catch (err) {
+            if (err instanceof TtsError && err.rateLimited && bestWhole.alignment.starts.length === sentences.length) {
+              log(`Audio: límite de peticiones en frase a frase; usando la mejor síntesis completa (${retryReason})`);
+              audio = toSynthesized(bestWhole);
+            } else {
+              throw err;
+            }
+          }
+        }
+      }
     }
   }
 
@@ -219,11 +263,50 @@ interface Synthesized {
   speechEnd: number;
 }
 
+interface WholeSynthesis {
+  pcm: Buffer;
+  alignment: AlignmentResult;
+}
+
+function toSynthesized(whole: WholeSynthesis): Synthesized {
+  return { pcm: whole.pcm, starts: whole.alignment.starts, speechEnd: whole.alignment.speechEnd };
+}
+
+/**
+ * True cuando la DP encontró pausas reales para cada frontera y las duraciones de las frases
+ * están dentro de rango (es decir, el único fallo fue una pausa algo corta, p. ej. 0,14 s).
+ */
+function hasUsableWholeAlignment(alignment: AlignmentResult): boolean {
+  const { minChosenGap, minDurationRatio, maxDurationRatio } = alignment.confidence;
+  return (
+    Number.isFinite(minChosenGap) &&
+    minChosenGap > 0 &&
+    Number.isFinite(minDurationRatio) &&
+    Number.isFinite(maxDurationRatio) &&
+    minDurationRatio >= MIN_USABLE_RATIO &&
+    maxDurationRatio <= MAX_USABLE_RATIO
+  );
+}
+
+/** Elige la síntesis completa mejor alineada (priorizando ratios válidos y mayor pausa mínima). */
+function pickBetterWhole(first: WholeSynthesis, second: WholeSynthesis): WholeSynthesis {
+  const firstUsable = hasUsableWholeAlignment(first.alignment);
+  const secondUsable = hasUsableWholeAlignment(second.alignment);
+  if (firstUsable !== secondUsable) return secondUsable ? second : first;
+  const firstGap = Number.isFinite(first.alignment.confidence.minChosenGap)
+    ? first.alignment.confidence.minChosenGap
+    : -1;
+  const secondGap = Number.isFinite(second.alignment.confidence.minChosenGap)
+    ? second.alignment.confidence.minChosenGap
+    : -1;
+  return secondGap > firstGap ? second : first;
+}
+
 async function synthesizeWhole(
   text: string,
   sentences: readonly string[],
   request: Omit<SpeechRequest, 'input'>,
-): Promise<{ pcm: Buffer; alignment: AlignmentResult }> {
+): Promise<WholeSynthesis> {
   const pcm = await requestPcm({ ...request, input: text });
   const alignment = alignSentences(sentences, pcmToSamples(pcm), SAMPLE_RATE);
   return { pcm, alignment };
@@ -261,10 +344,11 @@ function buildCues(sentences: readonly string[], starts: readonly number[], spee
   });
 }
 
-function transportOf(options?: SpeechTransportOptions): Pick<SpeechRequest, 'timeoutMs' | 'backoffMs'> {
+function transportOf(options?: SpeechTransportOptions): Pick<SpeechRequest, 'timeoutMs' | 'backoffMs' | 'customBackoff'> {
   return {
     timeoutMs: options?.requestTimeoutMs ?? REQUEST_TIMEOUT_MS,
     backoffMs: options?.backoffMs ?? DEFAULT_BACKOFF_MS,
+    customBackoff: options?.backoffMs !== undefined,
   };
 }
 
@@ -298,9 +382,15 @@ async function requestPcm(request: SpeechRequest): Promise<Buffer> {
       return await requestPcmOnce(request);
     } catch (err) {
       throwIfCancelled(request.signal);
-      const canRetry = err instanceof TtsError && err.retryable && attempt < request.backoffMs.length;
-      if (!canRetry) throw err;
-      await sleep(request.backoffMs[attempt], request.signal);
+      if (!(err instanceof TtsError) || !err.retryable) throw err;
+      const schedule =
+        err.rateLimited && !request.customBackoff ? RATE_LIMIT_BACKOFF_MS : request.backoffMs;
+      if (attempt >= schedule.length) throw err;
+      const waitMs =
+        err.rateLimited && !request.customBackoff && err.retryAfterMs !== undefined
+          ? Math.max(schedule[attempt], err.retryAfterMs)
+          : schedule[attempt];
+      await sleep(waitMs, request.signal);
     }
   }
 }
@@ -340,8 +430,9 @@ async function requestOpenRouterPcmOnce(request: SpeechRequest): Promise<Buffer>
   }
 
   if (!response.ok) {
+    const retryAfterMs = response.status === 429 ? parseRetryAfterHeader(response.headers.get('retry-after')) : undefined;
     discardBody(response);
-    throw httpError('openrouter', response.status);
+    throw httpError('openrouter', response.status, retryAfterMs);
   }
   if (!isPcmMime(response.headers.get('content-type') ?? '')) {
     discardBody(response);
@@ -399,14 +490,19 @@ async function requestGooglePcmOnce(request: SpeechRequest): Promise<Buffer> {
   }
 
   if (!response.ok) {
-    // Google puede devolver HTTP 400 con API_KEY_INVALID en el cuerpo. Se inspecciona un
-    // fragmento acotado solo para clasificarlo; nunca se expone ni se registra el texto.
-    const sample = response.status === 400 ? await readTextSnippet(response, 2048) : '';
-    if (response.status !== 400) discardBody(response);
+    // Google puede devolver HTTP 400 con API_KEY_INVALID o HTTP 429 con retryDelay en el cuerpo.
+    // Se inspecciona un fragmento acotado solo para clasificarlo; nunca se expone ni se registra el texto.
+    const shouldInspect = response.status === 400 || response.status === 429;
+    const sample = shouldInspect ? await readTextSnippet(response, 2048) : '';
+    if (!shouldInspect) discardBody(response);
     if (response.status === 400 && GOOGLE_AUTH_BODY_RE.test(sample)) {
       throw httpError('google', 401);
     }
-    throw httpError('google', response.status);
+    const retryAfterMs =
+      response.status === 429
+        ? parseRetryAfterHeader(response.headers.get('retry-after')) ?? parseGoogleRetryDelay(sample)
+        : undefined;
+    throw httpError('google', response.status, retryAfterMs);
   }
 
   let body: unknown;
@@ -500,12 +596,32 @@ function extractWavPcm(wav: Buffer): Buffer {
   return pcm;
 }
 
-function httpError(provider: TtsProvider, status: number): TtsError {
+function parseRetryAfterHeader(raw: string | null): number | undefined {
+  if (!raw) return undefined;
+  const seconds = Number(raw.trim());
+  if (!Number.isFinite(seconds) || seconds <= 0) return undefined;
+  return Math.min(MAX_RETRY_AFTER_MS, Math.ceil(seconds * 1000) + 1000);
+}
+
+function parseGoogleRetryDelay(sample: string): number | undefined {
+  const match = GOOGLE_RETRY_DELAY_RE.exec(sample);
+  if (!match) return undefined;
+  const seconds = Number(match[1]);
+  if (!Number.isFinite(seconds) || seconds <= 0) return undefined;
+  return Math.min(MAX_RETRY_AFTER_MS, Math.ceil(seconds * 1000) + 1000);
+}
+
+function httpError(provider: TtsProvider, status: number, retryAfterMs?: number): TtsError {
   const label = providerLabel(provider);
   if (status === 401 || status === 403) {
     return new TtsError(`${label} rechazó la API key (HTTP ${status}). Revísala en /settings.`);
   }
-  if (status === 429) return new TtsError(`${label} está limitando las peticiones (HTTP 429).`, true);
+  if (status === 429) {
+    return new TtsError(`${label} está limitando las peticiones (HTTP 429).`, true, {
+      rateLimited: true,
+      retryAfterMs,
+    });
+  }
   if (status >= 500) return new TtsError(`${label} no responde (HTTP ${status}).`, true);
   return new TtsError(`${label} rechazó la petición de audio (HTTP ${status}).`);
 }
@@ -515,7 +631,7 @@ function discardBody(response: Response): void {
 }
 
 async function readTextSnippet(response: Response, maxBytes: number): Promise<string> {
-  if (!response.body) return '';
+  if (!response.body || response.body.locked) return '';
   const reader = response.body.getReader();
   const chunks: Buffer[] = [];
   let size = 0;
