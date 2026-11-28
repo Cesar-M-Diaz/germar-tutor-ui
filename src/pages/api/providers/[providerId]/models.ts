@@ -1,8 +1,9 @@
 import type { APIRoute } from 'astro';
+import { requestUser } from '../../../../lib/auth/user';
 import { getProviderConfig, getProviderApiKey, fetchProviderModels } from '../../../../lib/providers';
 import { methodNotAllowed } from '../../../../lib/api';
 
-export const GET: APIRoute = async ({ params }) => {
+export const GET: APIRoute = async ({ params, locals }) => {
   const { providerId } = params;
   if (!providerId) {
     return new Response(JSON.stringify({ error: 'Missing providerId' }), {
@@ -19,7 +20,8 @@ export const GET: APIRoute = async ({ params }) => {
     });
   }
 
-  if (!getProviderApiKey(providerId)) {
+  const { userId } = requestUser(locals);
+  if (!getProviderApiKey(providerId, userId)) {
     return new Response(JSON.stringify({ error: 'Provider not configured' }), {
       status: 404,
       headers: { 'Content-Type': 'application/json' },
@@ -27,7 +29,7 @@ export const GET: APIRoute = async ({ params }) => {
   }
 
   try {
-    const models = await fetchProviderModels(providerId);
+    const models = await fetchProviderModels(providerId, { userId });
     return new Response(JSON.stringify({ models }), {
       headers: { 'Content-Type': 'application/json' },
     });

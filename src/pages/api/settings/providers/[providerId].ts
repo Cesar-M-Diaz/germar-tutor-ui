@@ -1,4 +1,5 @@
 import type { APIRoute } from 'astro';
+import { requestUser } from '../../../../lib/auth/user';
 import { getDb } from '../../../../lib/database';
 import {
   deleteProviderKey,
@@ -46,8 +47,8 @@ function findConfigurable(
   return { id: config.id, limits: PROVIDER_KEY_LIMITS };
 }
 
-/** Guarda la key (cifrada) y devuelve el estado del proveedor o servicio, nunca la key. */
-export const PUT: APIRoute = async ({ params, request }) => {
+/** Guarda la key (cifrada) del usuario y devuelve el estado del proveedor o servicio, nunca la key. */
+export const PUT: APIRoute = async ({ params, request, locals }) => {
   if (!isJsonRequest(request)) return jsonError(415, 'Content-Type debe ser application/json');
   const target = findConfigurable(params.providerId);
   if (target instanceof Response) return target;
@@ -70,34 +71,36 @@ export const PUT: APIRoute = async ({ params, request }) => {
     return jsonError(400, 'El token no puede contener espacios');
   }
 
+  const { userId } = requestUser(locals);
   try {
-    setProviderKey(getDb(), target.id, apiKey);
+    setProviderKey(getDb(), target.id, apiKey, userId);
   } catch (err) {
     // El detalle (p. ej. SECRETS_KEY ausente) queda en el log del servidor, no en la respuesta.
     console.error('[settings] PUT provider key error:', err);
     return jsonError(500, 'No se pudo guardar el token');
   }
-  clearModelCache(target.id);
+  clearModelCache(target.id, userId);
 
-  const entry = getProviderSettingsEntry(target.id);
+  const entry = getProviderSettingsEntry(target.id, userId);
   if (!entry) return jsonError(500, 'No se pudo leer el estado del proveedor');
   return new Response(JSON.stringify(entry), {
     headers: { 'Content-Type': 'application/json' },
   });
 };
 
-/** Borra la key guardada desde la UI. Si hay variable de entorno, esa sigue activa. */
-export const DELETE: APIRoute = ({ params }) => {
+/** Borra la key guardada del usuario desde la UI. */
+export const DELETE: APIRoute = ({ params, locals }) => {
   const target = findConfigurable(params.providerId);
   if (target instanceof Response) return target;
 
+  const { userId } = requestUser(locals);
   try {
-    deleteProviderKey(getDb(), target.id);
+    deleteProviderKey(getDb(), target.id, userId);
   } catch (err) {
     console.error('[settings] DELETE provider key error:', err);
     return jsonError(500, 'No se pudo eliminar el token');
   }
-  clearModelCache(target.id);
+  clearModelCache(target.id, userId);
   return new Response(null, { status: 204 });
 };
 

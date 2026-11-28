@@ -1,4 +1,5 @@
 import type { APIRoute } from 'astro';
+import { requestUser } from '../../../../lib/auth/user';
 import { getDb } from '../../../../lib/database';
 import { deleteTopic, TopicValidationError, updateTopic } from '../../../../lib/generator/topics';
 import { isRecord, jsonError, methodNotAllowed } from '../../../../lib/api';
@@ -37,7 +38,7 @@ async function readJsonObject(request: Request): Promise<JsonBody> {
  * PATCH /api/generation/topics/:id → topic. Solo se leen name, instructions, days y
  * enabled; el slug no cambia. 404 si el tema no existe.
  */
-export const PATCH: APIRoute = async ({ params, request }) => {
+export const PATCH: APIRoute = async ({ params, request, locals }) => {
   const { id } = params;
   if (!id) return jsonError(400, 'Missing id');
 
@@ -48,7 +49,8 @@ export const PATCH: APIRoute = async ({ params, request }) => {
   }
 
   try {
-    const topic = updateTopic(getDb(), id, parsed.body);
+    const { userId } = requestUser(locals);
+    const topic = updateTopic(getDb(), id, parsed.body, userId);
     if (!topic) return jsonError(404, 'Not found');
     return json(topic);
   } catch (err) {
@@ -59,12 +61,13 @@ export const PATCH: APIRoute = async ({ params, request }) => {
 };
 
 /** DELETE /api/generation/topics/:id → 204. Sus runs conservan topic_name. */
-export const DELETE: APIRoute = ({ params }) => {
+export const DELETE: APIRoute = ({ params, locals }) => {
   const { id } = params;
   if (!id) return jsonError(400, 'Missing id');
 
   try {
-    if (!deleteTopic(getDb(), id)) return jsonError(404, 'Not found');
+    const { userId } = requestUser(locals);
+    if (!deleteTopic(getDb(), id, userId)) return jsonError(404, 'Not found');
     return new Response(null, { status: 204 });
   } catch (err) {
     console.error('[generation] DELETE /api/generation/topics/:id error:', err);

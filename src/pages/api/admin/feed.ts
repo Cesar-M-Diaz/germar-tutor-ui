@@ -1,13 +1,15 @@
 import type { APIRoute } from 'astro';
-import { getOutputDir } from '../../../lib/config';
+import { requestUser } from '../../../lib/auth/user';
+import { getUserOutputDir } from '../../../lib/config';
 import { analyzeFeed, deleteFeedFiles } from '../../../lib/feedAdmin';
 import { jsonError, methodNotAllowed } from '../../../lib/api';
 
 const JSON_HEADERS = { 'Content-Type': 'application/json' };
 
-export const GET: APIRoute = async () => {
+export const GET: APIRoute = async ({ locals }) => {
   try {
-    const report = analyzeFeed(getOutputDir());
+    const { userId } = requestUser(locals);
+    const report = analyzeFeed(getUserOutputDir(userId));
     return new Response(JSON.stringify(report), { headers: JSON_HEADERS });
   } catch (err) {
     console.error('[admin/feed] GET /api/admin/feed error:', err);
@@ -15,7 +17,7 @@ export const GET: APIRoute = async () => {
   }
 };
 
-export const DELETE: APIRoute = async ({ request }) => {
+export const DELETE: APIRoute = async ({ request, locals }) => {
   let body: unknown;
   try {
     body = await request.json();
@@ -29,7 +31,8 @@ export const DELETE: APIRoute = async ({ request }) => {
   }
 
   try {
-    const result = deleteFeedFiles(getOutputDir(), files as string[]);
+    const { userId } = requestUser(locals);
+    const result = deleteFeedFiles(getUserOutputDir(userId), files as string[]);
     return new Response(JSON.stringify(result), { headers: JSON_HEADERS });
   } catch (err) {
     console.error('[admin/feed] DELETE /api/admin/feed error:', err);

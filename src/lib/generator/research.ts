@@ -9,6 +9,7 @@ import { isIP } from 'node:net';
 import { XMLParser } from 'fast-xml-parser';
 import type { GenerationTopic, ResearchProvider } from '../../types/generation';
 import { isRecord } from '../api';
+import { DEFAULT_USER_ID, isOwnerUser } from '../auth/user';
 import { getDb } from '../database';
 import { getProviderKey } from '../providerCredentials';
 import { getProviderApiKey } from '../providers';
@@ -574,19 +575,27 @@ export interface SearchBackends {
   tavilyDisabled: boolean;
 }
 
-/** Clave de Tavily (base de datos, o TAVILY_API_KEY) y URL de SearXNG. Nunca registra la clave. */
-export function resolveBackends(log: Logger = () => {}): SearchBackends {
-  return { tavilyKey: resolveTavilyKey(), searxngUrl: resolveSearxngUrl(log), tavilyDisabled: false };
+/** Clave de Tavily del usuario (BD; TAVILY_API_KEY y SEARXNG_URL solo para el propietario). */
+export function resolveBackends(log: Logger = () => {}, userId: string = DEFAULT_USER_ID): SearchBackends {
+  return {
+    tavilyKey: resolveTavilyKey(userId),
+    searxngUrl: isOwnerUser(userId) ? resolveSearxngUrl(log) : null,
+    tavilyDisabled: false,
+  };
 }
 
-function resolveTavilyKey(): string | null {
+function resolveTavilyKey(userId: string = DEFAULT_USER_ID): string | null {
   try {
-    const stored = getProviderKey(getDb(), 'tavily')?.trim();
+    const stored = (
+      userId === DEFAULT_USER_ID
+        ? getProviderKey(getDb(), 'tavily')
+        : getProviderKey(getDb(), 'tavily', userId)
+    )?.trim();
     if (stored) return stored;
   } catch {
-    // Sin base de datos o sin credencial de 'tavily': se prueba la variable de entorno.
+    // Sin base de datos o sin credencial de 'tavily': se prueba la variable de entorno (solo propietario).
   }
-  return process.env.TAVILY_API_KEY?.trim() || null;
+  return isOwnerUser(userId) ? process.env.TAVILY_API_KEY?.trim() || null : null;
 }
 
 function resolveSearxngUrl(log: Logger): string | null {
@@ -995,11 +1004,15 @@ const GOOGLE_AUTH_RE = /API_KEY_INVALID|INVALID_ARGUMENT.*API key/i;
 /** Modelo Gemini estable para búsqueda web con Grounding + URL Context cuando el modelo principal no es de Google. */
 export const GOOGLE_GROUNDING_DEFAULT_MODEL = 'gemini-3.8-flash';
 
-function resolveGoogleKey(): string | null {
+function resolveGoogleKey(userId: string = DEFAULT_USER_ID): string | null {
   try {
-    return getProviderApiKey('google')?.trim() || null;
+    return (
+      userId === DEFAULT_USER_ID
+        ? getProviderApiKey('google')
+        : getProviderApiKey('google', userId)
+    )?.trim() || null;
   } catch {
-    return process.env.GEMINI_API_KEY?.trim() || null;
+    return isOwnerUser(userId) ? process.env.GEMINI_API_KEY?.trim() || null : null;
   }
 }
 
@@ -1154,13 +1167,15 @@ export async function researchTopic(input: {
   sessionDate: string;
   log: Logger;
   signal?: AbortSignal;
+  userId?: string;
   researchProvider?: ResearchProvider;
   googleModelId?: string;
 }): Promise<ResearchResult> {
   const { model, topic, sessionDate, log, signal, googleModelId } = input;
+  const userId = input.userId ?? DEFAULT_USER_ID;
   const mode: ResearchProvider = input.researchProvider ?? 'auto';
-  const backends = resolveBackends(log);
-  const googleKey = resolveGoogleKey();
+  const backends = resolveBackends(log, userId);
+  const googleKey = resolveGoogleKey(userId);
 
   if (mode === 'google') {
     if (!googleKey) {

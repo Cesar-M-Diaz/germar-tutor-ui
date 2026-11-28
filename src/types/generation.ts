@@ -110,6 +110,8 @@ export const DEFAULT_GENERATION_SETTINGS: GenerationSettings = {
  */
 export interface RunGenerationInput {
   runId: string;
+  /** Propietario de la generación (`'default'` si se omite). */
+  userId?: string;
   topic: GenerationTopic;
   settings: GenerationSettings;
   /** Fecha de la sesión YYYY-MM-DD (calculada por quien llama en settings.timezone). */

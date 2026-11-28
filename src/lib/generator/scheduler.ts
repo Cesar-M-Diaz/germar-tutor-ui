@@ -2,7 +2,7 @@ import type { Database as DatabaseType } from 'better-sqlite3';
 import type { GenerationSettings, GenerationTopic, Weekday } from '../../types/generation';
 import { getDb } from '../database';
 import { getGenerationSettings, sessionDateFor } from './settings';
-import { listTopics } from './topics';
+import { listTopics, listTopicUserIds } from './topics';
 import { AlreadyScheduledError, getScheduledTopicIds, recoverInterruptedRuns } from './runs';
 import { enqueueRun, TopicNotFoundError } from './queue';
 
@@ -72,31 +72,33 @@ export interface SchedulerTickDeps {
   enqueue?: typeof enqueueRun;
 }
 
-/** Un ciclo del scheduler: encola los temas vencidos. Devuelve cuántos encoló. */
+/** Un ciclo del scheduler: encola los temas vencidos de cada usuario. Devuelve cuántos encoló. */
 export function runSchedulerTick(deps: SchedulerTickDeps = {}): number {
   const db = (deps.getDb ?? getDb)();
   const now = deps.now ? deps.now() : new Date();
   const enqueue = deps.enqueue ?? enqueueRun;
 
-  const settings = getGenerationSettings(db);
-  const sessionDate = sessionDateFor(now, settings.timezone);
-  const due = computeDueTopics({
-    now,
-    settings,
-    topics: listTopics(db),
-    scheduledRunsToday: getScheduledTopicIds(db, sessionDate),
-  });
-
   let queued = 0;
-  for (const topic of due) {
-    try {
-      enqueue({ topicId: topic.id, trigger: 'schedule' });
-      queued += 1;
-      console.log(`[scheduler] encolado "${topic.name}" para ${sessionDate}`);
-    } catch (err) {
-      // Otro proceso o un tick anterior ya lo programó, o el tema desapareció: nada que hacer.
-      if (err instanceof AlreadyScheduledError || err instanceof TopicNotFoundError) continue;
-      console.error(`[scheduler] no se pudo encolar "${topic.name}"`, err);
+  for (const userId of listTopicUserIds(db)) {
+    const settings = getGenerationSettings(db, userId);
+    const sessionDate = sessionDateFor(now, settings.timezone);
+    const due = computeDueTopics({
+      now,
+      settings,
+      topics: listTopics(db, userId),
+      scheduledRunsToday: getScheduledTopicIds(db, sessionDate, userId),
+    });
+
+    for (const topic of due) {
+      try {
+        enqueue(userId === 'default' ? { topicId: topic.id, trigger: 'schedule' } : { topicId: topic.id, trigger: 'schedule', userId });
+        queued += 1;
+        console.log(`[scheduler] encolado "${topic.name}" para ${sessionDate}`);
+      } catch (err) {
+        // Otro proceso o un tick anterior ya lo programó, o el tema desapareció: nada que hacer.
+        if (err instanceof AlreadyScheduledError || err instanceof TopicNotFoundError) continue;
+        console.error(`[scheduler] no se pudo encolar "${topic.name}"`, err);
+      }
     }
   }
   return queued;

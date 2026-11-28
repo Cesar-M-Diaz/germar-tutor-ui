@@ -2,12 +2,14 @@
 import Layout from '../layouts/Layout.astro';
 import { PracticeDeck } from '../components/PracticeDeck';
 import { StatsPanel } from '../components/StatsPanel';
+import { requestUser } from '../lib/auth/user';
 import { getDb } from '../lib/database';
 import { getDueWords } from '../lib/vocabulary';
 import { getStats } from '../lib/stats';
 
-const words = getDueWords(getDb(), Date.now());
-const stats = getStats(getDb(), Date.now());
+const { userId } = requestUser(Astro.locals);
+const words = getDueWords(getDb(), Date.now(), userId);
+const stats = getStats(getDb(), Date.now(), userId);
 ---
 
 <Layout title="Practicar — German Learning Feed">

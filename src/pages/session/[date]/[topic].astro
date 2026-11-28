@@ -2,7 +2,8 @@
 import Layout from '../../../layouts/Layout.astro';
 import { SessionReader } from '../../../components/SessionReader';
 import { loadSession } from '../../../lib/sessions';
-import { getOutputDir } from '../../../lib/config';
+import { requestUser } from '../../../lib/auth/user';
+import { getUserOutputDir } from '../../../lib/config';
 import { remark } from 'remark';
 import html from 'remark-html';
 import remarkGfm from 'remark-gfm';
@@ -12,7 +13,8 @@ if (!date || !topic) {
   return Astro.redirect('/404');
 }
 
-const session = loadSession(getOutputDir(), date, topic);
+const { userId } = requestUser(Astro.locals);
+const session = loadSession(getUserOutputDir(userId), date, topic);
 if (!session) {
   return Astro.redirect('/404');
 }

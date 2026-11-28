@@ -7,6 +7,7 @@ import { getDataDir } from './config';
 const SCHEMA_SQL = `
 CREATE TABLE IF NOT EXISTS vocabulary (
   id TEXT PRIMARY KEY,
+  user_id TEXT NOT NULL DEFAULT 'default',
   word TEXT NOT NULL,
   translation TEXT,
   context TEXT,
@@ -24,11 +25,13 @@ CREATE TABLE IF NOT EXISTS vocabulary (
 );
 
 CREATE TABLE IF NOT EXISTS practice_log (
-  day TEXT PRIMARY KEY,
+  user_id TEXT NOT NULL DEFAULT 'default',
+  day TEXT NOT NULL,
   words_added INTEGER NOT NULL DEFAULT 0,
   reviews INTEGER NOT NULL DEFAULT 0,
   first_at INTEGER NOT NULL,
-  last_at INTEGER NOT NULL
+  last_at INTEGER NOT NULL,
+  PRIMARY KEY (user_id, day)
 );
 `;
 
@@ -39,11 +42,17 @@ const INDEX_SQL = `
 CREATE INDEX IF NOT EXISTS idx_vocabulary_session
   ON vocabulary(session_date, session_topic);
 
+CREATE INDEX IF NOT EXISTS idx_vocabulary_user_session
+  ON vocabulary(user_id, session_date, session_topic);
+
 CREATE INDEX IF NOT EXISTS idx_vocabulary_created
   ON vocabulary(created_at DESC);
 
 CREATE INDEX IF NOT EXISTS idx_vocabulary_due
   ON vocabulary(due_at);
+
+CREATE INDEX IF NOT EXISTS idx_vocabulary_user_due
+  ON vocabulary(user_id, due_at);
 
 CREATE INDEX IF NOT EXISTS idx_practice_log_last
   ON practice_log(last_at DESC);
@@ -59,6 +68,99 @@ const V1_COLUMNS: Array<{ name: string; def: string }> = [
   { name: 'due_at', def: 'INTEGER' },
   { name: 'last_reviewed', def: 'INTEGER' },
 ];
+
+function hasColumn(db: DatabaseType, table: string, column: string): boolean {
+  const cols = db.prepare(`PRAGMA table_info(${table})`).all() as { name: string }[];
+  return cols.some((c) => c.name === column);
+}
+
+/**
+ * v5 — aislamiento multi-usuario por `user_id` (las filas existentes pasan a `'default'`).
+ * Recrea las tablas que necesitan clave primaria/única compuesta con `user_id`.
+ */
+function migrateToV5(db: DatabaseType): void {
+  db.transaction(() => {
+    if (!hasColumn(db, 'vocabulary', 'user_id')) {
+      db.exec(`ALTER TABLE vocabulary ADD COLUMN user_id TEXT NOT NULL DEFAULT 'default'`);
+    }
+
+    if (!hasColumn(db, 'practice_log', 'user_id')) {
+      db.exec(`
+        CREATE TABLE practice_log_v5 (
+          user_id TEXT NOT NULL DEFAULT 'default',
+          day TEXT NOT NULL,
+          words_added INTEGER NOT NULL DEFAULT 0,
+          reviews INTEGER NOT NULL DEFAULT 0,
+          first_at INTEGER NOT NULL,
+          last_at INTEGER NOT NULL,
+          PRIMARY KEY (user_id, day)
+        );
+        INSERT INTO practice_log_v5 (user_id, day, words_added, reviews, first_at, last_at)
+        SELECT 'default', day, words_added, reviews, first_at, last_at FROM practice_log;
+        DROP TABLE practice_log;
+        ALTER TABLE practice_log_v5 RENAME TO practice_log;
+      `);
+    }
+
+    if (!hasColumn(db, 'provider_credentials', 'user_id')) {
+      db.exec(`
+        CREATE TABLE provider_credentials_v5 (
+          user_id TEXT NOT NULL DEFAULT 'default',
+          provider_id TEXT NOT NULL,
+          api_key_enc TEXT NOT NULL,
+          key_hint TEXT,
+          created_at INTEGER NOT NULL,
+          updated_at INTEGER NOT NULL,
+          PRIMARY KEY (user_id, provider_id)
+        );
+        INSERT INTO provider_credentials_v5 (user_id, provider_id, api_key_enc, key_hint, created_at, updated_at)
+        SELECT 'default', provider_id, api_key_enc, key_hint, created_at, updated_at FROM provider_credentials;
+        DROP TABLE provider_credentials;
+        ALTER TABLE provider_credentials_v5 RENAME TO provider_credentials;
+      `);
+    }
+
+    if (!hasColumn(db, 'app_settings', 'user_id')) {
+      db.exec(`
+        CREATE TABLE app_settings_v5 (
+          user_id TEXT NOT NULL DEFAULT 'default',
+          key TEXT NOT NULL,
+          value TEXT NOT NULL,
+          PRIMARY KEY (user_id, key)
+        );
+        INSERT INTO app_settings_v5 (user_id, key, value)
+        SELECT 'default', key, value FROM app_settings;
+        DROP TABLE app_settings;
+        ALTER TABLE app_settings_v5 RENAME TO app_settings;
+      `);
+    }
+
+    if (!hasColumn(db, 'generation_topics', 'user_id')) {
+      db.exec(`
+        CREATE TABLE generation_topics_v5 (
+          id TEXT PRIMARY KEY,
+          user_id TEXT NOT NULL DEFAULT 'default',
+          name TEXT NOT NULL,
+          slug TEXT NOT NULL,
+          instructions TEXT NOT NULL DEFAULT '',
+          days TEXT NOT NULL DEFAULT '[]',
+          enabled INTEGER NOT NULL DEFAULT 1,
+          created_at INTEGER NOT NULL,
+          updated_at INTEGER NOT NULL,
+          UNIQUE (user_id, slug)
+        );
+        INSERT INTO generation_topics_v5 (id, user_id, name, slug, instructions, days, enabled, created_at, updated_at)
+        SELECT id, 'default', name, slug, instructions, days, enabled, created_at, updated_at FROM generation_topics;
+        DROP TABLE generation_topics;
+        ALTER TABLE generation_topics_v5 RENAME TO generation_topics;
+      `);
+    }
+
+    if (!hasColumn(db, 'generation_runs', 'user_id')) {
+      db.exec(`ALTER TABLE generation_runs ADD COLUMN user_id TEXT NOT NULL DEFAULT 'default'`);
+    }
+  })();
+}
 
 /** Apply additive migrations gated by PRAGMA user_version. */
 function runMigrations(db: DatabaseType): void {
@@ -81,37 +183,34 @@ function runMigrations(db: DatabaseType): void {
     }
   }
 
-  // v3: practice_log table (created via SCHEMA_SQL on fresh DBs; the IF NOT
-  // EXISTS re-run in SCHEMA_SQL makes it safe on existing DBs too). No ALTER
-  // needed — kept as a version marker for future migrations.
   if (version < 3) {
     db.exec(`
       CREATE TABLE IF NOT EXISTS practice_log (
-        day TEXT PRIMARY KEY,
+        user_id TEXT NOT NULL DEFAULT 'default',
+        day TEXT NOT NULL,
         words_added INTEGER NOT NULL DEFAULT 0,
         reviews INTEGER NOT NULL DEFAULT 0,
         first_at INTEGER NOT NULL,
-        last_at INTEGER NOT NULL
+        last_at INTEGER NOT NULL,
+        PRIMARY KEY (user_id, day)
       );
     `);
   }
 
-  // v4: tablas de la app desplegada (login, credenciales, generación). Todas
-  // son nuevas (CREATE IF NOT EXISTS en APP_TABLES_SQL), sin ALTER.
-  db.pragma(`user_version = ${Math.max(version, 4)}`);
+  if (version < 5) {
+    migrateToV5(db);
+  }
+
+  db.pragma(`user_version = ${Math.max(version, 5)}`);
 }
 
 /**
- * v4 — tablas de la app en línea. Contrato compartido por varios módulos:
- * - auth_sessions: sesiones de login con Google. `id` es el sha256 (hex) del
- *   token; el token en claro solo vive en la cookie.
- * - provider_credentials: API keys de proveedores de IA cifradas (AES-256-GCM,
- *   ver src/lib/secrets.ts). `provider_id` = id de providers.config.json.
- * - app_settings: ajustes clave → JSON (p. ej. 'generation').
- * - generation_topics: temas que la app genera y en qué días (`days` = JSON
- *   con números de día 0=domingo … 6=sábado).
- * - generation_runs: historial de generaciones. El índice único parcial evita
- *   que el scheduler genere dos veces el mismo tema el mismo día.
+ * v4/v5 — tablas de la app en línea con aislamiento por `user_id`.
+ * - auth_sessions: sesiones de login (Auth0 o Google). `id` es el sha256 (hex) del token.
+ * - provider_credentials: API keys cifradas por `(user_id, provider_id)`.
+ * - app_settings: ajustes por `(user_id, key)`.
+ * - generation_topics: temas por usuario (`UNIQUE (user_id, slug)`).
+ * - generation_runs: historial de generaciones por usuario.
  */
 const APP_TABLES_SQL = `
 CREATE TABLE IF NOT EXISTS auth_sessions (
@@ -124,31 +223,38 @@ CREATE TABLE IF NOT EXISTS auth_sessions (
 );
 
 CREATE TABLE IF NOT EXISTS provider_credentials (
-  provider_id TEXT PRIMARY KEY,
+  user_id TEXT NOT NULL DEFAULT 'default',
+  provider_id TEXT NOT NULL,
   api_key_enc TEXT NOT NULL,
   key_hint TEXT,
   created_at INTEGER NOT NULL,
-  updated_at INTEGER NOT NULL
+  updated_at INTEGER NOT NULL,
+  PRIMARY KEY (user_id, provider_id)
 );
 
 CREATE TABLE IF NOT EXISTS app_settings (
-  key TEXT PRIMARY KEY,
-  value TEXT NOT NULL
+  user_id TEXT NOT NULL DEFAULT 'default',
+  key TEXT NOT NULL,
+  value TEXT NOT NULL,
+  PRIMARY KEY (user_id, key)
 );
 
 CREATE TABLE IF NOT EXISTS generation_topics (
   id TEXT PRIMARY KEY,
+  user_id TEXT NOT NULL DEFAULT 'default',
   name TEXT NOT NULL,
-  slug TEXT NOT NULL UNIQUE,
+  slug TEXT NOT NULL,
   instructions TEXT NOT NULL DEFAULT '',
   days TEXT NOT NULL DEFAULT '[]',
   enabled INTEGER NOT NULL DEFAULT 1,
   created_at INTEGER NOT NULL,
-  updated_at INTEGER NOT NULL
+  updated_at INTEGER NOT NULL,
+  UNIQUE (user_id, slug)
 );
 
 CREATE TABLE IF NOT EXISTS generation_runs (
   id TEXT PRIMARY KEY,
+  user_id TEXT NOT NULL DEFAULT 'default',
   topic_id TEXT,
   topic_name TEXT NOT NULL,
   trigger TEXT NOT NULL CHECK (trigger IN ('schedule', 'manual')),
@@ -165,7 +271,9 @@ CREATE TABLE IF NOT EXISTS generation_runs (
 
 const APP_INDEX_SQL = `
 CREATE INDEX IF NOT EXISTS idx_auth_sessions_expires ON auth_sessions(expires_at);
+CREATE INDEX IF NOT EXISTS idx_generation_topics_user ON generation_topics(user_id);
 CREATE INDEX IF NOT EXISTS idx_generation_runs_started ON generation_runs(started_at DESC);
+CREATE INDEX IF NOT EXISTS idx_generation_runs_user_started ON generation_runs(user_id, started_at DESC);
 CREATE UNIQUE INDEX IF NOT EXISTS idx_generation_runs_scheduled_once
   ON generation_runs(topic_id, session_date) WHERE trigger = 'schedule';
 `;

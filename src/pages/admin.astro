@@ -2,9 +2,11 @@
 import Layout from '../layouts/Layout.astro';
 import { FeedAdmin } from '../components/FeedAdmin';
 import { analyzeFeed } from '../lib/feedAdmin';
-import { getOutputDir } from '../lib/config';
+import { requestUser } from '../lib/auth/user';
+import { getUserOutputDir } from '../lib/config';
 
-const report = analyzeFeed(getOutputDir());
+const { userId } = requestUser(Astro.locals);
+const report = analyzeFeed(getUserOutputDir(userId));
 ---
 
 <Layout title="Administración del feed">

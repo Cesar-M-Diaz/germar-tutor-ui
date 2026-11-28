@@ -1,6 +1,7 @@
 import type { APIRoute } from 'astro';
 import { randomUUID } from 'node:crypto';
 import { generateText } from 'ai';
+import { requestUser } from '../../../../../lib/auth/user';
 import { getDb } from '../../../../../lib/database';
 import { getServiceDefinition, resolveServiceKey } from '../../../../../lib/providerCredentials';
 import {
@@ -38,13 +39,12 @@ function failure(providerId: string, err: unknown): Response {
 }
 
 /**
- * Prueba un servicio (p. ej. Tavily) con su key efectiva, guardada o de entorno. Es una
- * única llamada real: los servicios no tienen lista de modelos.
+ * Prueba un servicio (p. ej. Tavily) con la key efectiva del usuario.
  */
-async function testService(serviceId: string): Promise<Response> {
+async function testService(serviceId: string, userId: string): Promise<Response> {
   let resolved: ReturnType<typeof resolveServiceKey>;
   try {
-    resolved = resolveServiceKey(getDb(), serviceId);
+    resolved = resolveServiceKey(getDb(), serviceId, userId);
   } catch (err) {
     console.error('[settings] no se pudo leer el servicio para probarlo:', err);
     return jsonError(500, 'No se pudo leer el token');
@@ -57,29 +57,28 @@ async function testService(serviceId: string): Promise<Response> {
 }
 
 /**
- * Prueba la conexión con la key efectiva. Proveedores de IA: lista de modelos sin caché y
- * una completion mínima. Servicios: su llamada de prueba. Responde 200 con
- * `{ ok, models?, error? }` en cualquier resultado de la prueba; los errores de la petición
- * en sí usan 4xx.
+ * Prueba la conexión con la key efectiva del usuario.
  */
-export const POST: APIRoute = async ({ params, request }) => {
+export const POST: APIRoute = async ({ params, request, locals }) => {
   if (!isJsonRequest(request)) return jsonError(415, 'Content-Type debe ser application/json');
+  const { userId } = requestUser(locals);
 
   const service = params.providerId ? getServiceDefinition(params.providerId) : null;
-  if (service) return testService(service.id);
+  if (service) return testService(service.id, userId);
 
   const config = params.providerId ? getProviderConfig(params.providerId) : null;
   if (!config) return jsonError(404, 'Provider not found');
   if (!CONFIGURABLE_PROVIDERS.includes(config.id)) {
     return jsonError(400, 'Este proveedor todavía no admite configuración desde la UI');
   }
-  if (!getProviderApiKey(config.id)) {
+  const apiKey = getProviderApiKey(config.id, userId);
+  if (!apiKey) {
     return jsonError(400, 'No hay ningún token configurado para este proveedor');
   }
 
   let models: ModelInfo[];
   try {
-    models = await fetchProviderModels(config.id, { bypassCache: true });
+    models = await fetchProviderModels(config.id, { bypassCache: true, userId });
   } catch (err) {
     return failure(config.id, err);
   }
@@ -91,7 +90,7 @@ export const POST: APIRoute = async ({ params, request }) => {
   // OpenRouter: /models es público (no valida la key) y una completion contra el primer
   // modelo puede no estar disponible para la cuenta. /api/v1/key valida la key sin coste.
   if (config.id === 'openrouter') {
-    const probe = await probeOpenRouterKey(getProviderApiKey(config.id) as string);
+    const probe = await probeOpenRouterKey(apiKey);
     if (!probe.ok) console.warn(`[settings] prueba de conexión fallida (openrouter): ${probe.error}`);
     return resultResponse(probe.ok ? { ok: true, models: models.length } : probe);
   }
@@ -104,7 +103,7 @@ export const POST: APIRoute = async ({ params, request }) => {
 
   try {
     await generateText({
-      model: getModel(config.id, models[0].id, { sessionId: randomUUID() }),
+      model: getModel(config.id, models[0].id, { sessionId: randomUUID(), userId }),
       prompt: 'Responde solo con: ok',
       maxOutputTokens: 5,
       // Una prueba debe fallar rápido y en el momento: sin reintentos automáticos.

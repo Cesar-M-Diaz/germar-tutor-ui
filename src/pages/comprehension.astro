@@ -2,9 +2,11 @@
 import Layout from '../layouts/Layout.astro';
 import { ComprehensionView } from '../components/ComprehensionView';
 import { scanSessions } from '../lib/sessions';
-import { getOutputDir } from '../lib/config';
+import { requestUser } from '../lib/auth/user';
+import { getUserOutputDir } from '../lib/config';
 
-const sessions = scanSessions(getOutputDir());
+const { userId } = requestUser(Astro.locals);
+const sessions = scanSessions(getUserOutputDir(userId));
 ---
 
 <Layout title="Comprensión auditiva — German Learning Feed">

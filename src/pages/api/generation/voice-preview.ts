@@ -3,6 +3,7 @@ import fs from 'node:fs';
 import path from 'node:path';
 import type { APIRoute } from 'astro';
 import { isRecord, jsonError, methodNotAllowed } from '../../../lib/api';
+import { requestUser } from '../../../lib/auth/user';
 import { getDataDir } from '../../../lib/config';
 import { MissingApiKeyError, TtsError, synthesizePreview } from '../../../lib/generator/tts';
 import {
@@ -87,11 +88,12 @@ function audioResponse(mp3: Buffer): Response {
   });
 }
 
-/** Respuesta de audio para un proveedor/modelo/voz ya validados: caché de disco o síntesis (y se cachea). */
+/** Respuesta de audio para un proveedor/modelo/voz ya validados: caché de disco o síntesis con la key del usuario. */
 async function previewResponse(
   provider: TtsProvider,
   model: TtsModel,
   voice: string,
+  userId: string,
   signal: AbortSignal,
 ): Promise<Response> {
   const file = cacheFile(provider, model, voice);
@@ -99,7 +101,7 @@ async function previewResponse(
   if (cached) return audioResponse(cached);
 
   try {
-    const mp3 = await synthesizePreview({ provider, model, voice, text: PREVIEW_TEXT, signal });
+    const mp3 = await synthesizePreview({ provider, userId, model, voice, text: PREVIEW_TEXT, signal });
     writeCache(file, mp3);
     return audioResponse(mp3);
   } catch (err) {
@@ -110,28 +112,18 @@ async function previewResponse(
   }
 }
 
-/**
- * GET /api/generation/voice-preview?model=…&voice=…[&provider=…] → audio/mpeg de la frase de prueba.
- * Lo usa directamente un <audio src> creado en el gesto del clic: así iOS Safari permite
- * reproducirlo y la CSP (media-src 'self') lo acepta, cosa que no pasa con una URL blob:.
- * Es seguro como GET: la cookie de sesión es SameSite=Lax (no viaja en <audio>/<img> de
- * otros sitios) y las combinaciones posibles son finitas, cada una cacheada tras la primera.
- */
-export const GET: APIRoute = async ({ url, request }) => {
+export const GET: APIRoute = async ({ url, request, locals }) => {
   const provider = parseProvider(url.searchParams.get('provider'));
   const model = url.searchParams.get('model');
   const voice = url.searchParams.get('voice');
   if (!provider) return jsonError(400, 'Proveedor de voz no válido');
   if (!isTtsModel(model)) return jsonError(400, 'Modelo de voz no válido');
   if (!isVoice(voice)) return jsonError(400, 'Voz no válida');
-  return previewResponse(provider, model, voice, request.signal);
+  const { userId } = requestUser(locals);
+  return previewResponse(provider, model, voice, userId, request.signal);
 };
 
-/**
- * POST /api/generation/voice-preview {provider?, model, voice} → audio/mpeg de la frase de prueba.
- * La primera vez llama al proveedor elegido; después sale del caché de disco.
- */
-export const POST: APIRoute = async ({ request }) => {
+export const POST: APIRoute = async ({ request, locals }) => {
   const parsed = await readJsonObject(request);
   if (!parsed.ok) return parsed.response;
 
@@ -140,7 +132,8 @@ export const POST: APIRoute = async ({ request }) => {
   if (!provider) return jsonError(400, 'Proveedor de voz no válido');
   if (!isTtsModel(model)) return jsonError(400, 'Modelo de voz no válido');
   if (!isVoice(voice)) return jsonError(400, 'Voz no válida');
-  return previewResponse(provider, model, voice, request.signal);
+  const { userId } = requestUser(locals);
+  return previewResponse(provider, model, voice, userId, request.signal);
 };
 
 export const ALL: APIRoute = () => methodNotAllowed(['GET', 'POST']);

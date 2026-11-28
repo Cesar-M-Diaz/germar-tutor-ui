@@ -14,6 +14,7 @@ import { spawn } from 'node:child_process';
 import fs from 'node:fs';
 import type { TtsModel, TtsProvider } from '../../types/generation';
 import { isRecord } from '../api';
+import { DEFAULT_USER_ID } from '../auth/user';
 import { splitSentences } from '../cloze';
 import { getProviderApiKey } from '../providers';
 import { alignSentences, type AlignmentResult } from './align';
@@ -102,6 +103,8 @@ export interface SynthesizePartInput {
   cuesPath: string;
   /** Proveedor de TTS (`openrouter` por defecto para compatibilidad). */
   provider?: TtsProvider;
+  /** Usuario cuyas credenciales se usan (`'default'` por defecto). */
+  userId?: string;
   model: TtsModel;
   voice: string;
   signal?: AbortSignal;
@@ -112,6 +115,7 @@ export interface SynthesizePartInput {
 
 export interface SynthesizePreviewInput {
   provider?: TtsProvider;
+  userId?: string;
   model: TtsModel;
   voice: string;
   text: string;
@@ -136,16 +140,19 @@ interface SpeechRequest {
   backoffMs: readonly number[];
 }
 
-/** Key del proveedor de TTS (BD primero, luego variable de entorno). Lanza MissingApiKeyError si no hay. */
-export function ttsApiKey(provider: TtsProvider = 'openrouter'): string {
-  const key = getProviderApiKey(provider)?.trim();
+/** Key del proveedor de TTS para el usuario (BD; entorno solo para el propietario). */
+export function ttsApiKey(
+  provider: TtsProvider = 'openrouter',
+  userId: string = DEFAULT_USER_ID,
+): string {
+  const key = (userId === DEFAULT_USER_ID ? getProviderApiKey(provider) : getProviderApiKey(provider, userId))?.trim();
   if (!key) throw new MissingApiKeyError(provider);
   return key;
 }
 
 /** Key de OpenRouter (BD primero, luego OPENROUTER_API_KEY). Lanza MissingApiKeyError si no hay. */
-export function openRouterApiKey(): string {
-  return ttsApiKey('openrouter');
+export function openRouterApiKey(userId: string = DEFAULT_USER_ID): string {
+  return ttsApiKey('openrouter', userId);
 }
 
 /**
@@ -155,12 +162,13 @@ export function openRouterApiKey(): string {
 export async function synthesizePart(input: SynthesizePartInput): Promise<void> {
   const { text, audioPath, cuesPath, model, voice, signal } = input;
   const provider: TtsProvider = input.provider ?? 'openrouter';
+  const userId = input.userId ?? DEFAULT_USER_ID;
   const log = input.log ?? (() => {});
   const sentences = splitSentences(text);
   if (sentences.length === 0) throw new TtsError('El texto de la parte está vacío.');
   throwIfCancelled(signal);
 
-  const request = { provider, apiKey: ttsApiKey(provider), model, voice, signal, ...transportOf(input.transport) };
+  const request = { provider, apiKey: ttsApiKey(provider, userId), model, voice, signal, ...transportOf(input.transport) };
 
   const whole = await synthesizeWhole(text, sentences, request);
   let audio: Synthesized;
@@ -192,9 +200,10 @@ export async function synthesizePart(input: SynthesizePartInput): Promise<void> 
 export async function synthesizePreview(input: SynthesizePreviewInput): Promise<Buffer> {
   throwIfCancelled(input.signal);
   const provider: TtsProvider = input.provider ?? 'openrouter';
+  const userId = input.userId ?? DEFAULT_USER_ID;
   const pcm = await requestPcm({
     provider,
-    apiKey: ttsApiKey(provider),
+    apiKey: ttsApiKey(provider, userId),
     model: input.model,
     voice: input.voice,
     input: input.text,

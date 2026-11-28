@@ -415,7 +415,10 @@ describe('comprehension model session id', () => {
     await generatePost(req(GENERATE_URL, generateBody));
 
     const sessionIds = mockedGetModel.mock.calls.map((call) => call[2].sessionId);
-    expect(mockedGetModel).toHaveBeenCalledWith('test', 'm', { sessionId: expect.stringMatching(UUID_RE) });
+    expect(mockedGetModel).toHaveBeenCalledWith('test', 'm', {
+      sessionId: expect.stringMatching(UUID_RE),
+      userId: 'default',
+    });
     expect(sessionIds).toHaveLength(2);
     expect(sessionIds[0]).not.toBe(sessionIds[1]);
   });
@@ -427,7 +430,10 @@ describe('comprehension model session id', () => {
     await evaluatePost(req(EVALUATE_URL, evaluateBody));
 
     const sessionIds = mockedGetModel.mock.calls.map((call) => call[2].sessionId);
-    expect(mockedGetModel).toHaveBeenCalledWith('test', 'm', { sessionId: expect.stringMatching(UUID_RE) });
+    expect(mockedGetModel).toHaveBeenCalledWith('test', 'm', {
+      sessionId: expect.stringMatching(UUID_RE),
+      userId: 'default',
+    });
     expect(sessionIds).toHaveLength(2);
     expect(sessionIds[0]).not.toBe(sessionIds[1]);
   });

@@ -57,7 +57,12 @@ function buildFingerprint(outputDir: string, files: string[]): string {
 export function scanSessions(outputDir: string): Session[] {
   if (!fs.existsSync(outputDir)) return [];
 
-  const files = fs.readdirSync(outputDir);
+  // Ignora subdirectorios (como `.users/` de feeds privados de otros usuarios) para que
+  // sus escrituras no invaliden la huella ni contaminen la lista del propietario.
+  const files = fs
+    .readdirSync(outputDir, { withFileTypes: true })
+    .filter((entry) => !entry.isDirectory())
+    .map((entry) => entry.name);
   const fingerprint = buildFingerprint(outputDir, files);
 
   const cached = scanCache.get(outputDir);

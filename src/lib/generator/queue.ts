@@ -5,6 +5,7 @@ import type {
   RunGenerationInput,
   RunGenerationResult,
 } from '../../types/generation';
+import { DEFAULT_USER_ID } from '../auth/user';
 import { getDb } from '../database';
 import { getTopic } from './topics';
 import { getGenerationSettings, sessionDateFor } from './settings';
@@ -45,6 +46,7 @@ export type GenerationRunner = (input: RunGenerationInput) => Promise<RunGenerat
 export interface EnqueueRunInput {
   topicId: string;
   trigger: GenerationTrigger;
+  userId?: string;
 }
 
 export interface GenerationLogger {
@@ -95,6 +97,7 @@ export function toShortError(err: unknown): string {
 
 interface Job {
   runId: string;
+  userId: string;
   topicId: string;
   sessionDate: string;
   controller: AbortController;
@@ -132,13 +135,14 @@ export function createQueue(options: GenerationQueueOptions): GenerationQueue {
     active = job;
     try {
       const db = getDb();
-      const topic = getTopic(db, job.topicId);
+      const topic = getTopic(db, job.topicId, job.userId);
       if (!topic) throw new Error('El tema se eliminó antes de generarse');
-      const settings = getGenerationSettings(db);
+      const settings = getGenerationSettings(db, job.userId);
       logger.info(`[generator] iniciando "${topic.name}" (${job.sessionDate}, run ${job.runId})`);
 
       const result = await runner({
         runId: job.runId,
+        userId: job.userId,
         topic,
         settings,
         sessionDate: job.sessionDate,
@@ -186,16 +190,16 @@ export function createQueue(options: GenerationQueueOptions): GenerationQueue {
       });
   }
 
-  function enqueueRun({ topicId, trigger }: EnqueueRunInput): GenerationRun {
+  function enqueueRun({ topicId, trigger, userId = DEFAULT_USER_ID }: EnqueueRunInput): GenerationRun {
     const db = getDb();
-    const topic = getTopic(db, topicId);
+    const topic = getTopic(db, topicId, userId);
     if (!topic) throw new TopicNotFoundError(topicId);
-    if (trigger === 'manual' && getRunningRun(db, topicId)) throw new TopicBusyError(topicId);
+    if (trigger === 'manual' && getRunningRun(db, topicId, userId)) throw new TopicBusyError(topicId);
 
-    const settings = getGenerationSettings(db);
+    const settings = getGenerationSettings(db, userId);
     const sessionDate = sessionDateFor(now(), settings.timezone);
-    const run = createRun(db, { topic, trigger, sessionDate });
-    pending.push({ runId: run.id, topicId, sessionDate, controller: new AbortController() });
+    const run = createRun(db, { topic, trigger, sessionDate, userId });
+    pending.push({ runId: run.id, userId, topicId, sessionDate, controller: new AbortController() });
     kick();
     return run;
   }

@@ -3,6 +3,7 @@ import path from 'node:path';
 import { randomUUID } from 'node:crypto';
 import { createOpenAICompatible } from '@ai-sdk/openai-compatible';
 import type { LanguageModel } from 'ai';
+import { DEFAULT_USER_ID, isOwnerUser } from './auth/user';
 import { getDb } from './database';
 import {
   getProviderKey,
@@ -105,32 +106,33 @@ function errorMessageOf(err: unknown): string {
 }
 
 /**
- * Key efectiva de un proveedor: la guardada desde la UI (cifrada en BD) gana sobre la
- * variable de entorno `apiKeyEnv`. Si la BD no se puede leer o descifrar, se registra
- * (sin material secreto) y se usa la variable de entorno.
+ * Key efectiva de un proveedor para un usuario: la guardada desde la UI (cifrada en BD)
+ * gana sobre la variable de entorno `apiKeyEnv`. Las variables de entorno del servidor
+ * SOLO se usan como respaldo para el propietario (`default`), nunca para otros usuarios.
  */
-function resolveProviderKey(config: ProviderConfig): ResolvedKey | null {
+function resolveProviderKey(config: ProviderConfig, userId: string = DEFAULT_USER_ID): ResolvedKey | null {
   try {
-    const stored = getProviderKey(getDb(), config.id);
+    const stored = getProviderKey(getDb(), config.id, userId);
     if (stored) return { apiKey: stored, source: 'db' };
   } catch (err) {
     console.error(`[providers] no se pudo leer la key guardada de ${config.id}: ${errorMessageOf(err)}`);
   }
+  if (!isOwnerUser(userId)) return null;
   const fromEnv = process.env[config.apiKeyEnv];
   return fromEnv ? { apiKey: fromEnv, source: 'env' } : null;
 }
 
-/** Key efectiva del proveedor (BD, luego entorno), o null si no hay ninguna. */
-export function getProviderApiKey(providerId: string): string | null {
+/** Key efectiva del proveedor para el usuario (BD; entorno solo para el propietario), o null. */
+export function getProviderApiKey(providerId: string, userId: string = DEFAULT_USER_ID): string | null {
   const config = getProviderConfig(providerId);
-  return config ? (resolveProviderKey(config)?.apiKey ?? null) : null;
+  return config ? (resolveProviderKey(config, userId)?.apiKey ?? null) : null;
 }
 
-/** Proveedores con key disponible desde cualquier fuente, indicando cuál. Nunca expone keys ni URLs. */
-export function getAvailableProviders(): AvailableProvider[] {
+/** Proveedores con key disponible para el usuario. Nunca expone keys ni URLs. */
+export function getAvailableProviders(userId: string = DEFAULT_USER_ID): AvailableProvider[] {
   const available: AvailableProvider[] = [];
   for (const provider of loadProvidersConfig().providers) {
-    const resolved = resolveProviderKey(provider);
+    const resolved = resolveProviderKey(provider, userId);
     if (resolved) available.push({ id: provider.id, name: provider.name, source: resolved.source });
   }
   return available;
@@ -167,6 +169,7 @@ function toSettingsEntry(
 function providerEntry(
   config: ProviderConfig,
   credentials: ReadonlyMap<string, ProviderCredentialSummary>,
+  userId: string,
 ): ProviderSettingsEntry {
   return toSettingsEntry(
     {
@@ -176,7 +179,7 @@ function providerEntry(
       configurable: CONFIGURABLE_PROVIDERS.includes(config.id),
       description: PROVIDER_DESCRIPTIONS[config.id] ?? null,
     },
-    resolveProviderKey(config),
+    resolveProviderKey(config, userId),
     credentials.get(config.id),
   );
 }
@@ -184,6 +187,7 @@ function providerEntry(
 function serviceEntry(
   service: ServiceDefinition,
   credentials: ReadonlyMap<string, ProviderCredentialSummary>,
+  userId: string,
 ): ProviderSettingsEntry {
   return toSettingsEntry(
     {
@@ -193,36 +197,52 @@ function serviceEntry(
       configurable: true,
       description: service.description,
     },
-    resolveServiceKey(getDb(), service.id),
+    resolveServiceKey(getDb(), service.id, userId),
     credentials.get(service.id),
   );
 }
 
 /**
- * Catálogo de Ajustes: los proveedores de IA del config seguidos de los servicios, con el
- * estado de cada key (sin secretos).
+ * Catálogo de Ajustes del usuario: los proveedores de IA del config seguidos de los servicios,
+ * con el estado de cada key del usuario (sin secretos).
  */
-export function listProviderSettings(): ProviderSettingsEntry[] {
-  const credentials = new Map(listProviderCredentials(getDb()).map((c) => [c.provider_id, c]));
+export function listProviderSettings(userId: string = DEFAULT_USER_ID): ProviderSettingsEntry[] {
+  const credentials = new Map(listProviderCredentials(getDb(), userId).map((c) => [c.provider_id, c]));
   return [
-    ...loadProvidersConfig().providers.map((p) => providerEntry(p, credentials)),
-    ...SERVICE_CATALOG.map((s) => serviceEntry(s, credentials)),
+    ...loadProvidersConfig().providers.map((p) => providerEntry(p, credentials, userId)),
+    ...SERVICE_CATALOG.map((s) => serviceEntry(s, credentials, userId)),
   ];
 }
 
-/** Estado de una entrada del catálogo (proveedor o servicio), o null si el id no existe. */
-export function getProviderSettingsEntry(providerId: string): ProviderSettingsEntry | null {
-  const credentials = new Map(listProviderCredentials(getDb()).map((c) => [c.provider_id, c]));
+/** Estado de una entrada del catálogo (proveedor o servicio) para el usuario, o null si el id no existe. */
+export function getProviderSettingsEntry(
+  providerId: string,
+  userId: string = DEFAULT_USER_ID,
+): ProviderSettingsEntry | null {
+  const credentials = new Map(listProviderCredentials(getDb(), userId).map((c) => [c.provider_id, c]));
   const config = getProviderConfig(providerId);
-  if (config) return providerEntry(config, credentials);
+  if (config) return providerEntry(config, credentials, userId);
   const service = getServiceDefinition(providerId);
-  return service ? serviceEntry(service, credentials) : null;
+  return service ? serviceEntry(service, credentials, userId) : null;
+}
+
+function modelCacheKey(providerId: string, userId: string): string {
+  return `${userId}:${providerId}`;
 }
 
 /** Invalida la lista de modelos cacheada de un proveedor (o de todos si no se indica). */
-export function clearModelCache(providerId?: string): void {
-  if (providerId === undefined) _modelCache.clear();
-  else _modelCache.delete(providerId);
+export function clearModelCache(providerId?: string, userId?: string): void {
+  if (providerId === undefined) {
+    _modelCache.clear();
+    return;
+  }
+  if (userId !== undefined) {
+    _modelCache.delete(modelCacheKey(providerId, userId));
+    return;
+  }
+  for (const key of _modelCache.keys()) {
+    if (key.endsWith(`:${providerId}`)) _modelCache.delete(key);
+  }
 }
 
 export function isReasoningEffort(value: unknown): value is ReasoningEffort {
@@ -286,13 +306,14 @@ const identifiedFetch = (input: string | URL | Request, init?: RequestInit): Pro
 export function getModel(
   providerId: string,
   modelId: string,
-  opts: { sessionId?: string } = {},
+  opts: { sessionId?: string; userId?: string } = {},
 ): LanguageModel {
   const providerConfig = getProviderConfig(providerId);
   if (!providerConfig) {
     throw new Error(`Unknown provider: ${providerId}`);
   }
-  const apiKey = getProviderApiKey(providerId);
+  const userId = opts.userId ?? DEFAULT_USER_ID;
+  const apiKey = getProviderApiKey(providerId, userId);
   if (!apiKey) {
     throw new Error(`Provider ${providerId} is not configured`);
   }
@@ -315,9 +336,11 @@ function modelIdOf(item: unknown): string | null {
 
 export async function fetchProviderModels(
   providerId: string,
-  opts: { bypassCache?: boolean } = {},
+  opts: { bypassCache?: boolean; userId?: string } = {},
 ): Promise<ModelInfo[]> {
-  const cached = _modelCache.get(providerId);
+  const userId = opts.userId ?? DEFAULT_USER_ID;
+  const cacheKey = modelCacheKey(providerId, userId);
+  const cached = _modelCache.get(cacheKey);
   if (!opts.bypassCache && cached && cached.expires > Date.now()) {
     return cached.data;
   }
@@ -326,7 +349,7 @@ export async function fetchProviderModels(
   if (!providerConfig) {
     throw new Error(`Unknown provider: ${providerId}`);
   }
-  const apiKey = getProviderApiKey(providerId);
+  const apiKey = getProviderApiKey(providerId, userId);
   if (!apiKey) {
     throw new Error(`Provider ${providerId} is not configured`);
   }
@@ -358,7 +381,7 @@ export async function fetchProviderModels(
     return [{ id, name: id }];
   });
 
-  _modelCache.set(providerId, { data: models, expires: Date.now() + CACHE_TTL_MS });
+  _modelCache.set(cacheKey, { data: models, expires: Date.now() + CACHE_TTL_MS });
   return models;
 }
 

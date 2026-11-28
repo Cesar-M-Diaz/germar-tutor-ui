@@ -1,10 +1,12 @@
 ---
 import Layout from '../layouts/Layout.astro';
 import { VocabManager } from '../components/VocabManager';
+import { requestUser } from '../lib/auth/user';
 import { getDb } from '../lib/database';
 import { getAllWords } from '../lib/vocabulary';
 
-const words = getAllWords(getDb());
+const { userId } = requestUser(Astro.locals);
+const words = getAllWords(getDb(), userId);
 ---
 
 <Layout title="Vocabulario — German Learning Feed">

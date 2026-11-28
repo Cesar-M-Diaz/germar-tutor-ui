@@ -280,7 +280,7 @@ describe('google mode', () => {
     const res = (await onRequest(context, next as any)) as Response;
     expect(res.status).toBe(200);
     expect(next).toHaveBeenCalledOnce();
-    expect(context.locals.user).toEqual(USER);
+    expect(context.locals.user).toEqual({ ...USER, userId: 'default', isOwner: true });
     expect(context.cookies.sets).toHaveLength(0);
   });
 

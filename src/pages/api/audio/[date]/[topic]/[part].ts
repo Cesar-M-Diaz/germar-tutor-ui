@@ -2,7 +2,8 @@ import type { APIRoute } from 'astro';
 import fs from 'node:fs';
 import path from 'node:path';
 import { Readable } from 'node:stream';
-import { getOutputDir, getAllowedAudioDir } from '../../../../../lib/config';
+import { requestUser } from '../../../../../lib/auth/user';
+import { getUserOutputDir, getAllowedAudioDir } from '../../../../../lib/config';
 
 // Los `.ogg` del feed contienen MP3, tanto los legados de edge-tts como los del generador.
 // Chrome sniffa el contenido, pero Safari/iOS puede rechazar `audio/ogg` con bytes MP3,
@@ -128,15 +129,16 @@ function baseHeaders(size: number, mtimeMs: number, contentType: string): Header
   return headers;
 }
 
-export const GET: APIRoute = async ({ request, params }) => {
+export const GET: APIRoute = async ({ request, params, locals }) => {
   const { date, topic, part } = params;
   if (!date || !topic || !part) {
     return new Response('Missing params', { status: 400 });
   }
 
+  const { userId } = requestUser(locals);
   const fileName = `${date}-${topic}-${part}.ogg`;
-  const filePath = path.resolve(getOutputDir(), fileName);
-  const allowedDir = getAllowedAudioDir();
+  const filePath = path.resolve(getUserOutputDir(userId), fileName);
+  const allowedDir = getAllowedAudioDir(userId);
 
   if (!filePath.startsWith(allowedDir + path.sep) && filePath !== allowedDir) {
     return new Response('Forbidden', { status: 403 });

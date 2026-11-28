@@ -1,4 +1,5 @@
 import type { APIRoute } from 'astro';
+import { requestUser } from '../../../../../lib/auth/user';
 import { enqueueRun, TopicBusyError, TopicNotFoundError } from '../../../../../lib/generator/queue';
 import { jsonError, methodNotAllowed } from '../../../../../lib/api';
 
@@ -7,12 +8,13 @@ import { jsonError, methodNotAllowed } from '../../../../../lib/api';
  * (se procesa en segundo plano). 404 si el tema no existe; 409 si ya hay un run
  * en curso para ese tema.
  */
-export const POST: APIRoute = ({ params }) => {
+export const POST: APIRoute = ({ params, locals }) => {
   const { id } = params;
   if (!id) return jsonError(400, 'Missing id');
 
   try {
-    const run = enqueueRun({ topicId: id, trigger: 'manual' });
+    const { userId } = requestUser(locals);
+    const run = enqueueRun({ topicId: id, trigger: 'manual', userId });
     return new Response(JSON.stringify({ run }), {
       status: 202,
       headers: { 'Content-Type': 'application/json' },

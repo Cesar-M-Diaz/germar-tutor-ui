@@ -249,7 +249,10 @@ describe('POST /api/chat session id', () => {
     const res = await POST(req({ ...baseBody(), id: 'chat-AbC_123' }));
 
     expect(res.status).toBe(200);
-    expect(mockedGetModel).toHaveBeenCalledWith('test', 'test-model', { sessionId: 'chat-AbC_123' });
+    expect(mockedGetModel).toHaveBeenCalledWith('test', 'test-model', {
+      sessionId: 'chat-AbC_123',
+      userId: 'default',
+    });
   });
 
   it('generates a fresh uuid per request when the body has no chat id', async () => {

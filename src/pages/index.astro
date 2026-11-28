@@ -2,18 +2,17 @@
 import Layout from '../layouts/Layout.astro';
 import { SessionList } from '../components/SessionList';
 import { scanSessions } from '../lib/sessions';
-import { getOutputDir } from '../lib/config';
+import { requestUser } from '../lib/auth/user';
+import { getUserOutputDir } from '../lib/config';
 import { getDb } from '../lib/database';
+import { countDueVocabulary, countVocabulary } from '../lib/vocabulary';
 
-const sessions = scanSessions(getOutputDir());
+const { userId } = requestUser(Astro.locals);
+const sessions = scanSessions(getUserOutputDir(userId));
 // Counts only: no need to load every vocabulary row to measure them.
 const db = getDb();
-const dueCount = (
-  db
-    .prepare('SELECT COUNT(*) AS c FROM vocabulary WHERE due_at IS NULL OR due_at <= ?')
-    .get(Date.now()) as { c: number }
-).c;
-const vocabCount = (db.prepare('SELECT COUNT(*) AS c FROM vocabulary').get() as { c: number }).c;
+const dueCount = countDueVocabulary(db, Date.now(), userId);
+const vocabCount = countVocabulary(db, userId);
 ---
 
 <Layout>

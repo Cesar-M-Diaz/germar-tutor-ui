@@ -2,7 +2,8 @@ import type { APIRoute } from 'astro';
 import { randomUUID } from 'node:crypto';
 import { generateText } from 'ai';
 import { loadAudioCues } from '../../../lib/sessions';
-import { getOutputDir } from '../../../lib/config';
+import { requestUser } from '../../../lib/auth/user';
+import { getUserOutputDir } from '../../../lib/config';
 import { getModel, getProviderConfig } from '../../../lib/providers';
 import {
   extractJson,
@@ -24,7 +25,8 @@ Evalúas si la respuesta demuestra comprensión correcta del contenido (no exige
 Devuelves SIEMPRE JSON válido: {"correct": true|false, "feedback": "explicación breve en español"}.
 Si es incorrecto o incompleto, feedback explica qué faltó o qué se malinterpretó, citando el dato del texto.`;
 
-export const POST: APIRoute = async ({ request }) => {
+export const POST: APIRoute = async ({ request, locals }) => {
+  const { userId } = requestUser(locals);
   let body: unknown;
   try {
     body = await request.json();
@@ -55,8 +57,8 @@ export const POST: APIRoute = async ({ request }) => {
     return jsonError(400, `userAnswer must be at most ${MAX_ANSWER_CHARS} characters`);
   }
 
-  // El texto alemán (fuente de verdad) se lee del feed, nunca del cliente.
-  const cues = loadAudioCues(getOutputDir(), date, topic, part);
+  // El texto alemán (fuente de verdad) se lee del feed del usuario, nunca del cliente.
+  const cues = loadAudioCues(getUserOutputDir(userId), date, topic, part);
   if (!cues || !isNonEmptyString(cues.text)) {
     return jsonError(404, 'No hay cues de alineación para esta parte (requiere audio regenerado).');
   }
@@ -68,7 +70,7 @@ export const POST: APIRoute = async ({ request }) => {
   let model;
   try {
     // Cada evaluación es una petición independiente: sesión nueva por petición.
-    model = getModel(providerId, modelId, { sessionId: randomUUID() });
+    model = getModel(providerId, modelId, { sessionId: randomUUID(), userId });
   } catch (err) {
     console.error('[comprehension/evaluate] getModel error:', err);
     return jsonError(400, 'Proveedor no disponible o no configurado.');

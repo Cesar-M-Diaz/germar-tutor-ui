@@ -1,5 +1,6 @@
 import type { Database as DatabaseType } from 'better-sqlite3';
 import type { Stats, DayActivity } from '../types/stats';
+import { DEFAULT_USER_ID } from './auth/user';
 
 /** Devuelve 'YYYY-MM-DD' en hora local para un epoch ms. */
 export function localDay(epochMs: number): string {
@@ -12,35 +13,40 @@ export function localDay(epochMs: number): string {
 
 /**
  * Registra un evento de actividad (palabra nueva o repaso) en el log diario.
- * Idempotente por día: inserta o incrementa atómicamente (UPSERT).
+ * Idempotente por (usuario, día): inserta o incrementa atómicamente (UPSERT).
  */
 export function recordActivity(
   db: DatabaseType,
   event: { kind: 'word' | 'review'; at: number },
+  userId: string = DEFAULT_USER_ID,
 ): void {
   const day = localDay(event.at);
   const incWords = event.kind === 'word' ? 1 : 0;
   const incReviews = event.kind === 'review' ? 1 : 0;
 
   db.prepare(
-    `INSERT INTO practice_log (day, words_added, reviews, first_at, last_at)
-     VALUES (@day, @incWords, @incReviews, @at, @at)
-     ON CONFLICT(day) DO UPDATE SET
+    `INSERT INTO practice_log (user_id, day, words_added, reviews, first_at, last_at)
+     VALUES (@user_id, @day, @incWords, @incReviews, @at, @at)
+     ON CONFLICT(user_id, day) DO UPDATE SET
        words_added = words_added + @incWords,
        reviews = reviews + @incReviews,
        last_at = @at`,
-  ).run({ day, incWords, incReviews, at: event.at });
+  ).run({ user_id: userId, day, incWords, incReviews, at: event.at });
 }
 
-/** Total acumulado de palabras guardadas. */
-function countTotalWords(db: DatabaseType): number {
-  const row = db.prepare('SELECT COUNT(*) AS c FROM vocabulary').get() as { c: number };
+/** Total acumulado de palabras guardadas del usuario. */
+function countTotalWords(db: DatabaseType, userId: string): number {
+  const row = db
+    .prepare('SELECT COUNT(*) AS c FROM vocabulary WHERE user_id = ?')
+    .get(userId) as { c: number };
   return row.c;
 }
 
-/** Suma total de repasos desde el log. */
-function countTotalReviews(db: DatabaseType): number {
-  const row = db.prepare('SELECT COALESCE(SUM(reviews), 0) AS c FROM practice_log').get() as { c: number };
+/** Suma total de repasos del usuario desde el log. */
+function countTotalReviews(db: DatabaseType, userId: string): number {
+  const row = db
+    .prepare('SELECT COALESCE(SUM(reviews), 0) AS c FROM practice_log WHERE user_id = ?')
+    .get(userId) as { c: number };
   return row.c;
 }
 
@@ -77,7 +83,11 @@ function computeStreak(rows: DayActivity[], today: string, yesterday: string): n
  * La racha se calcula sobre todo el historial de practice_log; la ventana
  * de 7 días aplica únicamente a `last7Days`.
  */
-export function getStats(db: DatabaseType, now: number = Date.now()): Stats {
+export function getStats(
+  db: DatabaseType,
+  now: number = Date.now(),
+  userId: string = DEFAULT_USER_ID,
+): Stats {
   const today = localDay(now);
   const yesterdayObj = new Date(now);
   yesterdayObj.setDate(yesterdayObj.getDate() - 1);
@@ -92,21 +102,19 @@ export function getStats(db: DatabaseType, now: number = Date.now()): Stats {
     .prepare(
       `SELECT day, words_added, reviews
        FROM practice_log
-       WHERE day >= ?
+       WHERE user_id = ? AND day >= ?
        ORDER BY day ASC`,
     )
-    .all(since) as DayActivity[];
+    .all(userId, since) as DayActivity[];
 
-  // La racha camina sobre TODO el historial (una fila por día; la tabla es
-  // pequeña), no sobre la ventana de 7 días: si no, una racha real de >7
-  // días se reportaría truncada a 7.
   const streakRows = db
     .prepare(
       `SELECT day, words_added, reviews
        FROM practice_log
+       WHERE user_id = ?
        ORDER BY day ASC`,
     )
-    .all() as DayActivity[];
+    .all(userId) as DayActivity[];
 
   const last7Days = [...rows].reverse(); // más reciente primero
 
@@ -118,8 +126,8 @@ export function getStats(db: DatabaseType, now: number = Date.now()): Stats {
   return {
     streak: computeStreak(streakRows, today, yesterday),
     practicedToday,
-    totalWords: countTotalWords(db),
-    totalReviews: countTotalReviews(db),
+    totalWords: countTotalWords(db, userId),
+    totalReviews: countTotalReviews(db, userId),
     last7Days,
   };
 }

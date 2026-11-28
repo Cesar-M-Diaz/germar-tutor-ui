@@ -1,4 +1,5 @@
 import type { APIRoute } from 'astro';
+import { requestUser } from '../../../lib/auth/user';
 import { getDb } from '../../../lib/database';
 import {
   insertWord,
@@ -21,15 +22,16 @@ function isLanguage(value: unknown): value is 'de' | 'es' {
   return value === 'de' || value === 'es';
 }
 
-export const GET: APIRoute = async ({ url }) => {
+export const GET: APIRoute = async ({ url, locals }) => {
   try {
+    const { userId } = requestUser(locals);
     const db = getDb();
     const date = url.searchParams.get('date');
     const topic = url.searchParams.get('topic');
 
     const words = date && topic
-      ? getWordsBySession(db, date, topic)
-      : getAllWords(db);
+      ? getWordsBySession(db, date, topic, userId)
+      : getAllWords(db, userId);
 
     return new Response(JSON.stringify({ words }), {
       headers: { 'Content-Type': 'application/json' },
@@ -44,7 +46,7 @@ export const GET: APIRoute = async ({ url }) => {
  * POST /api/vocabulary — alta de una palabra. Solo se copian los campos conocidos
  * (el resto del body se ignora); id, fechas y estado SRS los asigna el servidor.
  */
-export const POST: APIRoute = async ({ request }) => {
+export const POST: APIRoute = async ({ request, locals }) => {
   let body: unknown;
   try {
     body = await request.json();
@@ -106,8 +108,9 @@ export const POST: APIRoute = async ({ request }) => {
   };
 
   try {
+    const { userId } = requestUser(locals);
     const db = getDb();
-    const created = insertWord(db, newWord);
+    const created = insertWord(db, newWord, userId);
 
     return new Response(JSON.stringify(created), {
       status: 201,

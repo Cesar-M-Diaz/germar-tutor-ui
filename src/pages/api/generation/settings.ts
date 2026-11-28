@@ -1,4 +1,5 @@
 import type { APIRoute } from 'astro';
+import { requestUser } from '../../../lib/auth/user';
 import { getDb } from '../../../lib/database';
 import {
   getGenerationSettings,
@@ -35,10 +36,11 @@ async function readJsonObject(request: Request): Promise<JsonBody> {
   return { ok: true, body };
 }
 
-/** GET /api/generation/settings → ajustes efectivos (defaults + lo guardado). */
-export const GET: APIRoute = () => {
+/** GET /api/generation/settings → ajustes efectivos del usuario (defaults + lo guardado). */
+export const GET: APIRoute = ({ locals }) => {
   try {
-    return json(getGenerationSettings(getDb()));
+    const { userId } = requestUser(locals);
+    return json(getGenerationSettings(getDb(), userId));
   } catch (err) {
     console.error('[generation] GET /api/generation/settings error:', err);
     return jsonError(500, 'Internal error');
@@ -46,15 +48,15 @@ export const GET: APIRoute = () => {
 };
 
 /**
- * PUT /api/generation/settings → ajustes resultantes. Acepta un subconjunto de
- * campos (se mezclan con los actuales). 400 con `field` si alguno no es válido.
+ * PUT /api/generation/settings → ajustes resultantes del usuario.
  */
-export const PUT: APIRoute = async ({ request }) => {
+export const PUT: APIRoute = async ({ request, locals }) => {
   const parsed = await readJsonObject(request);
   if (!parsed.ok) return parsed.response;
 
   try {
-    return json(updateGenerationSettings(getDb(), parsed.body));
+    const { userId } = requestUser(locals);
+    return json(updateGenerationSettings(getDb(), parsed.body, userId));
   } catch (err) {
     if (err instanceof SettingsValidationError) return fieldError(err);
     console.error('[generation] PUT /api/generation/settings error:', err);

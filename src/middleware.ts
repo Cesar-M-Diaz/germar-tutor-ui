@@ -19,6 +19,7 @@ import { createHash, timingSafeEqual } from 'node:crypto';
 import { jsonError } from './lib/api';
 import { authCookieAttributes, getAppUrl, getAuthMode } from './lib/auth/config';
 import { SESSION_COOKIE, sessionCookieOptions, validateSession } from './lib/auth/sessions';
+import { isOwnerUser, resolveUserIdForEmail } from './lib/auth/user';
 import { getDb } from './lib/database';
 import { ensureSchedulerStarted } from './lib/generator/scheduler';
 
@@ -34,9 +35,11 @@ const REALM = 'germar-tutor';
 const LOCAL_HOSTS = new Set(['localhost', '127.0.0.1', '[::1]']);
 const BASIC_RE = /^Basic\s+([A-Za-z0-9+/]+={0,2})\s*$/i;
 
-/** Accesibles sin sesión en modo 'google'. /auth/logout funciona con o sin sesión. */
+/** Accesibles sin sesión en modo 'auth0' o 'google'. /auth/logout funciona con o sin sesión. */
 const PUBLIC_PATHS = new Set([
   '/login',
+  '/auth/auth0',
+  '/auth/auth0/callback',
   '/auth/google',
   '/auth/google/callback',
   '/auth/logout',
@@ -134,8 +137,8 @@ function redirectTo(location: string): Response {
   return new Response(null, { status: 302, headers: { Location: location } });
 }
 
-/** Modo 'google': las rutas públicas pasan; el resto necesita una sesión válida. */
-async function authorizeGoogle(context: APIContext, next: MiddlewareNext): Promise<Response> {
+/** Modo 'auth0' o 'google': las rutas públicas pasan; el resto necesita una sesión válida. */
+async function authorizeSession(context: APIContext, next: MiddlewareNext): Promise<Response> {
   const url = new URL(context.request.url);
   if (isPublicPath(url.pathname)) return next();
 
@@ -143,7 +146,12 @@ async function authorizeGoogle(context: APIContext, next: MiddlewareNext): Promi
   if (token) {
     const session = validateSession(getDb(), token, Date.now());
     if (session) {
-      context.locals.user = session.user;
+      const userId = resolveUserIdForEmail(session.user.email, process.env);
+      context.locals.user = {
+        ...session.user,
+        userId,
+        isOwner: isOwnerUser(userId),
+      };
       if (session.renewed) {
         context.cookies.set(SESSION_COOKIE, token, sessionCookieOptions(getAppUrl()));
       }
@@ -188,12 +196,12 @@ export function isMisconfiguredProduction(env: NodeJS.ProcessEnv = process.env):
 
 async function authorize(context: APIContext, next: MiddlewareNext): Promise<Response> {
   const mode = getAuthMode(process.env);
-  if (mode === 'google') return authorizeGoogle(context, next);
+  if (mode === 'auth0' || mode === 'google') return authorizeSession(context, next);
 
   if (isMisconfiguredProduction(process.env)) {
     if (normalizePath(new URL(context.request.url).pathname) === '/api/health') return next();
     console.error(
-      '[auth] Producción sin autenticación configurada (GOOGLE_CLIENT_ID/GOOGLE_CLIENT_SECRET o APP_PASSWORD): se bloquea todo el acceso.',
+      '[auth] Producción sin autenticación configurada (AUTH0_*, GOOGLE_CLIENT_ID/GOOGLE_CLIENT_SECRET o APP_PASSWORD): se bloquea todo el acceso.',
     );
     return new Response('Servicio no disponible: el acceso no está configurado.', {
       status: 503,

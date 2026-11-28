@@ -1,4 +1,5 @@
 import type { APIRoute } from 'astro';
+import { requestUser } from '../../../lib/auth/user';
 import { getDb } from '../../../lib/database';
 import {
   deleteWord,
@@ -18,12 +19,13 @@ function isTextOrNull(value: unknown): value is string | null {
   return value === null || typeof value === 'string';
 }
 
-export const DELETE: APIRoute = async ({ params }) => {
+export const DELETE: APIRoute = async ({ params, locals }) => {
   const { id } = params;
   if (!id) return jsonError(400, 'Missing id');
 
+  const { userId } = requestUser(locals);
   const db = getDb();
-  const deleted = deleteWord(db, id);
+  const deleted = deleteWord(db, id, userId);
 
   if (!deleted) return jsonError(404, 'Not found');
 
@@ -35,7 +37,7 @@ export const DELETE: APIRoute = async ({ params }) => {
  * esos campos (el resto del body se ignora); `null` o texto vacío en translation/context
  * borra el valor. Responde con la palabra actualizada.
  */
-export const PATCH: APIRoute = async ({ params, request }) => {
+export const PATCH: APIRoute = async ({ params, request, locals }) => {
   const { id } = params;
   if (!id) return jsonError(400, 'Missing id');
 
@@ -83,8 +85,9 @@ export const PATCH: APIRoute = async ({ params, request }) => {
   }
 
   try {
+    const { userId } = requestUser(locals);
     const db = getDb();
-    const updated = updateWord(db, id, patch);
+    const updated = updateWord(db, id, patch, userId);
 
     if (!updated) return jsonError(404, 'Not found');
 
@@ -97,7 +100,7 @@ export const PATCH: APIRoute = async ({ params, request }) => {
   }
 };
 
-export const POST: APIRoute = async ({ params, request }) => {
+export const POST: APIRoute = async ({ params, request, locals }) => {
   const { id } = params;
   if (!id) return jsonError(400, 'Missing id');
 
@@ -112,8 +115,9 @@ export const POST: APIRoute = async ({ params, request }) => {
     return jsonError(400, 'Missing or invalid field: grade (again|hard|good|easy)');
   }
 
+  const { userId } = requestUser(locals);
   const db = getDb();
-  const updated = reviewWord(db, id, body.grade as ReviewGrade, Date.now());
+  const updated = reviewWord(db, id, body.grade as ReviewGrade, Date.now(), userId);
 
   if (!updated) return jsonError(404, 'Not found');
 

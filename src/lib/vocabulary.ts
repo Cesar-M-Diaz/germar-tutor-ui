@@ -1,8 +1,12 @@
 import type { Database as DatabaseType } from 'better-sqlite3';
 import { v4 as uuidv4 } from 'uuid';
 import type { Vocabulary, NewVocabulary, ReviewGrade, VocabularyPatch } from '../types/vocabulary';
+import { DEFAULT_USER_ID } from './auth/user';
 import { applyReview, FRESH_STATE } from './srs';
 import { recordActivity } from './stats';
+
+const VOCAB_COLUMNS =
+  'id, word, translation, context, ai_note, session_date, session_topic, language, created_at, ease_factor, interval_days, repetitions, due_at, last_reviewed, cloze_sentence';
 
 /** Longitudes máximas (caracteres) de los campos de texto; las rutas de API las validan. */
 export const VOCAB_MAX_LENGTH = {
@@ -22,19 +26,24 @@ export function normalizeOptionalText(value: string | null | undefined): string 
   return trimmed === '' ? null : trimmed;
 }
 
-export function insertWord(db: DatabaseType, input: NewVocabulary): Vocabulary {
+export function insertWord(
+  db: DatabaseType,
+  input: NewVocabulary,
+  userId: string = DEFAULT_USER_ID,
+): Vocabulary {
   const id = uuidv4();
   const created_at = Date.now();
   const language = input.language ?? 'de';
 
   const insert = db.prepare(`
-    INSERT INTO vocabulary (id, word, translation, context, ai_note, cloze_sentence, session_date, session_topic, language, created_at)
-    VALUES (@id, @word, @translation, @context, @ai_note, @cloze_sentence, @session_date, @session_topic, @language, @created_at)
+    INSERT INTO vocabulary (id, user_id, word, translation, context, ai_note, cloze_sentence, session_date, session_topic, language, created_at)
+    VALUES (@id, @user_id, @word, @translation, @context, @ai_note, @cloze_sentence, @session_date, @session_topic, @language, @created_at)
   `);
 
   db.transaction(() => {
     insert.run({
       id,
+      user_id: userId,
       word: input.word,
       translation: input.translation ?? null,
       context: input.context ?? null,
@@ -45,7 +54,7 @@ export function insertWord(db: DatabaseType, input: NewVocabulary): Vocabulary {
       language,
       created_at,
     });
-    recordActivity(db, { kind: 'word', at: created_at });
+    recordActivity(db, { kind: 'word', at: created_at }, userId);
   })();
 
   return {
@@ -71,27 +80,32 @@ export function getWordsBySession(
   db: DatabaseType,
   session_date: string,
   session_topic: string,
+  userId: string = DEFAULT_USER_ID,
 ): Vocabulary[] {
   return db.prepare(`
-    SELECT * FROM vocabulary
-    WHERE session_date = ? AND session_topic = ?
+    SELECT ${VOCAB_COLUMNS} FROM vocabulary
+    WHERE user_id = ? AND session_date = ? AND session_topic = ?
     ORDER BY created_at DESC, rowid DESC
-  `).all(session_date, session_topic) as Vocabulary[];
+  `).all(userId, session_date, session_topic) as Vocabulary[];
 }
 
-export function getAllWords(db: DatabaseType): Vocabulary[] {
+export function getAllWords(db: DatabaseType, userId: string = DEFAULT_USER_ID): Vocabulary[] {
   return db.prepare(`
-    SELECT * FROM vocabulary ORDER BY created_at DESC, rowid DESC
-  `).all() as Vocabulary[];
+    SELECT ${VOCAB_COLUMNS} FROM vocabulary
+    WHERE user_id = ?
+    ORDER BY created_at DESC, rowid DESC
+  `).all(userId) as Vocabulary[];
 }
 
-export function deleteWord(db: DatabaseType, id: string): boolean {
-  const result = db.prepare('DELETE FROM vocabulary WHERE id = ?').run(id);
+export function deleteWord(db: DatabaseType, id: string, userId: string = DEFAULT_USER_ID): boolean {
+  const result = db.prepare('DELETE FROM vocabulary WHERE id = ? AND user_id = ?').run(id, userId);
   return result.changes > 0;
 }
 
-export function getWordById(db: DatabaseType, id: string): Vocabulary | null {
-  const row = db.prepare('SELECT * FROM vocabulary WHERE id = ?').get(id);
+export function getWordById(db: DatabaseType, id: string, userId: string = DEFAULT_USER_ID): Vocabulary | null {
+  const row = db
+    .prepare(`SELECT ${VOCAB_COLUMNS} FROM vocabulary WHERE id = ? AND user_id = ?`)
+    .get(id, userId);
   return (row as Vocabulary | undefined) ?? null;
 }
 
@@ -109,6 +123,7 @@ export function updateWord(
   db: DatabaseType,
   id: string,
   patch: VocabularyPatch,
+  userId: string = DEFAULT_USER_ID,
 ): Vocabulary | null {
   const values: Partial<Record<EditableColumn, string | null>> = {};
 
@@ -125,28 +140,40 @@ export function updateWord(
   }
 
   const columns = EDITABLE_COLUMNS.filter((column) => column in values);
-  if (columns.length === 0) return getWordById(db, id);
+  if (columns.length === 0) return getWordById(db, id, userId);
 
   const assignments = columns.map((column) => `${column} = @${column}`).join(', ');
   const result = db
-    .prepare(`UPDATE vocabulary SET ${assignments} WHERE id = @id`)
-    .run({ ...values, id });
+    .prepare(`UPDATE vocabulary SET ${assignments} WHERE id = @id AND user_id = @user_id`)
+    .run({ ...values, id, user_id: userId });
 
-  return result.changes === 0 ? null : getWordById(db, id);
+  return result.changes === 0 ? null : getWordById(db, id, userId);
 }
 
 /**
  * Words due for review at or before `now`: never-reviewed words (due_at IS NULL)
  * plus overdue words. Ordered so the most overdue / newest come first.
  */
-export function getDueWords(db: DatabaseType, now: number): Vocabulary[] {
+export function getDueWords(db: DatabaseType, now: number, userId: string = DEFAULT_USER_ID): Vocabulary[] {
   return db
     .prepare(
-      `SELECT * FROM vocabulary
-       WHERE due_at IS NULL OR due_at <= ?
+      `SELECT ${VOCAB_COLUMNS} FROM vocabulary
+       WHERE user_id = ? AND (due_at IS NULL OR due_at <= ?)
        ORDER BY (due_at IS NULL) DESC, due_at ASC, created_at DESC`,
     )
-    .all(now) as Vocabulary[];
+    .all(userId, now) as Vocabulary[];
+}
+
+export function countVocabulary(db: DatabaseType, userId: string = DEFAULT_USER_ID): number {
+  return (db.prepare('SELECT COUNT(*) AS c FROM vocabulary WHERE user_id = ?').get(userId) as { c: number }).c;
+}
+
+export function countDueVocabulary(db: DatabaseType, now: number, userId: string = DEFAULT_USER_ID): number {
+  return (
+    db
+      .prepare('SELECT COUNT(*) AS c FROM vocabulary WHERE user_id = ? AND (due_at IS NULL OR due_at <= ?)')
+      .get(userId, now) as { c: number }
+  ).c;
 }
 
 /** Apply an SM-2 review grade to a word and persist the new SRS state. */
@@ -155,8 +182,9 @@ export function reviewWord(
   id: string,
   grade: ReviewGrade,
   now: number,
+  userId: string = DEFAULT_USER_ID,
 ): Vocabulary | null {
-  const word = getWordById(db, id);
+  const word = getWordById(db, id, userId);
   if (!word) return null;
 
   const prev = {
@@ -171,12 +199,12 @@ export function reviewWord(
   const update = db.prepare(
     `UPDATE vocabulary
      SET ease_factor = ?, interval_days = ?, repetitions = ?, due_at = ?, last_reviewed = ?
-     WHERE id = ?`,
+     WHERE id = ? AND user_id = ?`,
   );
 
   db.transaction(() => {
-    update.run(next.ease_factor, next.interval_days, next.repetitions, next.due_at, next.last_reviewed, id);
-    recordActivity(db, { kind: 'review', at: now });
+    update.run(next.ease_factor, next.interval_days, next.repetitions, next.due_at, next.last_reviewed, id, userId);
+    recordActivity(db, { kind: 'review', at: now }, userId);
   })();
 
   return { ...word, ...next };

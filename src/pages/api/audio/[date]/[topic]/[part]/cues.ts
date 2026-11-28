@@ -1,7 +1,8 @@
 import type { APIRoute } from 'astro';
 import crypto from 'node:crypto';
 import path from 'node:path';
-import { getOutputDir, getAllowedAudioDir } from '../../../../../../lib/config';
+import { requestUser } from '../../../../../../lib/auth/user';
+import { getUserOutputDir, getAllowedAudioDir } from '../../../../../../lib/config';
 import { loadAudioCues } from '../../../../../../lib/sessions';
 
 const CACHE_CONTROL = 'public, max-age=300';
@@ -12,7 +13,7 @@ function weakEtagEqual(a: string, b: string): boolean {
   return strip(a) === strip(b);
 }
 
-export const GET: APIRoute = async ({ request, params }) => {
+export const GET: APIRoute = async ({ request, params, locals }) => {
   const { date, topic, part } = params;
   if (!date || !topic || !part) {
     return new Response(JSON.stringify({ error: 'Missing params' }), {
@@ -21,9 +22,11 @@ export const GET: APIRoute = async ({ request, params }) => {
     });
   }
 
-  // Path-traversal guard: el sidecar debe vivir dentro del sandbox del feed.
-  const sidecar = path.resolve(getOutputDir(), `${date}-${topic}-${part}.cues.json`);
-  const allowedDir = getAllowedAudioDir();
+  const { userId } = requestUser(locals);
+  const outputDir = getUserOutputDir(userId);
+  // Path-traversal guard: el sidecar debe vivir dentro del sandbox del feed del usuario.
+  const sidecar = path.resolve(outputDir, `${date}-${topic}-${part}.cues.json`);
+  const allowedDir = getAllowedAudioDir(userId);
   if (!sidecar.startsWith(allowedDir + path.sep) && sidecar !== allowedDir) {
     return new Response(JSON.stringify({ error: 'Forbidden' }), {
       status: 403,
@@ -31,7 +34,7 @@ export const GET: APIRoute = async ({ request, params }) => {
     });
   }
 
-  const cues = loadAudioCues(getOutputDir(), date, topic, part);
+  const cues = loadAudioCues(outputDir, date, topic, part);
   if (!cues) {
     return new Response(JSON.stringify({ error: 'No cues for this part' }), {
       status: 404,

@@ -216,7 +216,11 @@ function sessionFiles(group: SessionGroup): string[] {
 export function analyzeFeed(outputDir: string): FeedReport {
   let names: string[];
   try {
-    names = fs.readdirSync(outputDir);
+    // Subdirectorios (p. ej. `.users/` de feeds de otros usuarios) no son archivos del feed.
+    names = fs
+      .readdirSync(outputDir, { withFileTypes: true })
+      .filter((entry) => !entry.isDirectory())
+      .map((entry) => entry.name);
   } catch {
     names = [];
   }

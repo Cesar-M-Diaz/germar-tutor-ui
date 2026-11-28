@@ -1,6 +1,7 @@
 import type { Database as DatabaseType } from 'better-sqlite3';
 import { v4 as uuidv4 } from 'uuid';
 import type { GenerationTopic, Weekday } from '../../types/generation';
+import { DEFAULT_USER_ID } from '../auth/user';
 
 /** Longitudes máximas (caracteres Unicode) del nombre y de las instrucciones. */
 export const TOPIC_NAME_MAX = 80;
@@ -62,11 +63,11 @@ export function slugify(name: string): string {
   return slug || SLUG_FALLBACK;
 }
 
-/** Primer slug libre: `base`, luego `base-2`, `base-3`… recortando `base` para respetar 60 caracteres. */
-function uniqueSlug(db: DatabaseType, base: string): string {
-  const taken = db.prepare('SELECT 1 FROM generation_topics WHERE slug = ?');
+/** Primer slug libre para el usuario: `base`, luego `base-2`, `base-3`… recortando `base` a 60 chars. */
+function uniqueSlug(db: DatabaseType, base: string, userId: string): string {
+  const taken = db.prepare('SELECT 1 FROM generation_topics WHERE user_id = ? AND slug = ?');
   let candidate = base;
-  for (let n = 2; taken.get(candidate) !== undefined; n++) {
+  for (let n = 2; taken.get(userId, candidate) !== undefined; n++) {
     const suffix = `-${n}`;
     candidate = `${base.slice(0, SLUG_MAX - suffix.length).replace(/-+$/, '')}${suffix}`;
   }
@@ -151,24 +152,42 @@ function toTopic(row: TopicRow): GenerationTopic {
   };
 }
 
-export function listTopics(db: DatabaseType): GenerationTopic[] {
+export function listTopics(db: DatabaseType, userId: string = DEFAULT_USER_ID): GenerationTopic[] {
   const rows = db
-    .prepare('SELECT * FROM generation_topics ORDER BY created_at ASC, rowid ASC')
-    .all() as TopicRow[];
+    .prepare('SELECT * FROM generation_topics WHERE user_id = ? ORDER BY created_at ASC, rowid ASC')
+    .all(userId) as TopicRow[];
   return rows.map(toTopic);
 }
 
-export function getTopic(db: DatabaseType, id: string): GenerationTopic | null {
-  const row = db.prepare('SELECT * FROM generation_topics WHERE id = ?').get(id) as TopicRow | undefined;
+/** Usuarios que tienen al menos un tema habilitado (para el scheduler multi-usuario). */
+export function listTopicUserIds(db: DatabaseType): string[] {
+  const rows = db
+    .prepare('SELECT DISTINCT user_id FROM generation_topics WHERE enabled = 1 ORDER BY user_id ASC')
+    .all() as { user_id: string }[];
+  return rows.map((row) => row.user_id);
+}
+
+export function getTopic(
+  db: DatabaseType,
+  id: string,
+  userId: string = DEFAULT_USER_ID,
+): GenerationTopic | null {
+  const row = db
+    .prepare('SELECT * FROM generation_topics WHERE id = ? AND user_id = ?')
+    .get(id, userId) as TopicRow | undefined;
   return row ? toTopic(row) : null;
 }
 
 /**
- * Alta de un tema. `name` y `days` son obligatorios; `instructions` vale '' y
+ * Alta de un tema para el usuario. `name` y `days` son obligatorios; `instructions` vale '' y
  * `enabled` true si se omiten. El slug se fija aquí y no cambia al renombrar.
  * Lanza TopicValidationError si algún campo no es válido.
  */
-export function createTopic(db: DatabaseType, input: TopicFields): GenerationTopic {
+export function createTopic(
+  db: DatabaseType,
+  input: TopicFields,
+  userId: string = DEFAULT_USER_ID,
+): GenerationTopic {
   const name = parseName(input.name);
   const instructions = parseInstructions(input.instructions);
   const days = parseDays(input.days);
@@ -177,7 +196,7 @@ export function createTopic(db: DatabaseType, input: TopicFields): GenerationTop
   const topic: GenerationTopic = {
     id: uuidv4(),
     name,
-    slug: uniqueSlug(db, slugify(name)),
+    slug: uniqueSlug(db, slugify(name), userId),
     instructions,
     days,
     enabled,
@@ -186,10 +205,11 @@ export function createTopic(db: DatabaseType, input: TopicFields): GenerationTop
   };
 
   db.prepare(`
-    INSERT INTO generation_topics (id, name, slug, instructions, days, enabled, created_at, updated_at)
-    VALUES (@id, @name, @slug, @instructions, @days, @enabled, @created_at, @updated_at)
+    INSERT INTO generation_topics (id, user_id, name, slug, instructions, days, enabled, created_at, updated_at)
+    VALUES (@id, @user_id, @name, @slug, @instructions, @days, @enabled, @created_at, @updated_at)
   `).run({
     id: topic.id,
+    user_id: userId,
     name: topic.name,
     slug: topic.slug,
     instructions: topic.instructions,
@@ -204,16 +224,21 @@ export function createTopic(db: DatabaseType, input: TopicFields): GenerationTop
 
 /**
  * Edita name / instructions / days / enabled (el resto de campos se ignora; el
- * slug es inmutable). Devuelve el tema actualizado o null si no existe.
+ * slug es inmutable). Devuelve el tema actualizado o null si no existe para el usuario.
  */
-export function updateTopic(db: DatabaseType, id: string, patch: TopicFields): GenerationTopic | null {
+export function updateTopic(
+  db: DatabaseType,
+  id: string,
+  patch: TopicFields,
+  userId: string = DEFAULT_USER_ID,
+): GenerationTopic | null {
   const changes: Partial<Pick<GenerationTopic, 'name' | 'instructions' | 'days' | 'enabled'>> = {};
   if (patch.name !== undefined) changes.name = parseName(patch.name);
   if (patch.instructions !== undefined) changes.instructions = parseInstructions(patch.instructions);
   if (patch.days !== undefined) changes.days = parseDays(patch.days);
   if (patch.enabled !== undefined) changes.enabled = parseEnabled(patch.enabled);
 
-  const current = getTopic(db, id);
+  const current = getTopic(db, id, userId);
   if (!current) return null;
   if (Object.keys(changes).length === 0) return current;
 
@@ -221,18 +246,18 @@ export function updateTopic(db: DatabaseType, id: string, patch: TopicFields): G
   db.prepare(`
     UPDATE generation_topics
     SET name = ?, instructions = ?, days = ?, enabled = ?, updated_at = ?
-    WHERE id = ?
-  `).run(next.name, next.instructions, JSON.stringify(next.days), next.enabled ? 1 : 0, next.updated_at, id);
+    WHERE id = ? AND user_id = ?
+  `).run(next.name, next.instructions, JSON.stringify(next.days), next.enabled ? 1 : 0, next.updated_at, id, userId);
   return next;
 }
 
 /**
- * Borra un tema. Sus runs conservan `topic_name` y pierden el vínculo
+ * Borra un tema del usuario. Sus runs conservan `topic_name` y pierden el vínculo
  * (`topic_id` = NULL). Devuelve false si no existía.
  */
-export function deleteTopic(db: DatabaseType, id: string): boolean {
+export function deleteTopic(db: DatabaseType, id: string, userId: string = DEFAULT_USER_ID): boolean {
   return db.transaction((): boolean => {
-    db.prepare('UPDATE generation_runs SET topic_id = NULL WHERE topic_id = ?').run(id);
-    return db.prepare('DELETE FROM generation_topics WHERE id = ?').run(id).changes > 0;
+    db.prepare('UPDATE generation_runs SET topic_id = NULL WHERE topic_id = ? AND user_id = ?').run(id, userId);
+    return db.prepare('DELETE FROM generation_topics WHERE id = ? AND user_id = ?').run(id, userId).changes > 0;
   })();
 }

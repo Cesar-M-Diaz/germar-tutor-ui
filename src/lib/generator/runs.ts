@@ -7,6 +7,10 @@ import type {
   GenerationTopic,
   GenerationTrigger,
 } from '../../types/generation';
+import { DEFAULT_USER_ID } from '../auth/user';
+
+const RUN_COLUMNS =
+  'id, topic_id, topic_name, trigger, status, step, session_date, session_topic, error, log, started_at, finished_at';
 
 /** Tope del log de un run (caracteres); se conserva la cola. */
 export const RUN_LOG_MAX_CHARS = 20_000;
@@ -31,6 +35,7 @@ export interface CreateRunInput {
   topic: Pick<GenerationTopic, 'id' | 'name'>;
   trigger: GenerationTrigger;
   sessionDate: string;
+  userId?: string;
 }
 
 export interface FinishRunInput {
@@ -57,6 +62,7 @@ function isScheduleConflict(err: unknown): boolean {
  * Un run 'schedule' duplicado para el mismo tema y fecha lanza AlreadyScheduledError.
  */
 export function createRun(db: DatabaseType, input: CreateRunInput): GenerationRun {
+  const userId = input.userId ?? DEFAULT_USER_ID;
   const run: GenerationRun = {
     id: uuidv4(),
     topic_id: input.topic.id,
@@ -75,13 +81,13 @@ export function createRun(db: DatabaseType, input: CreateRunInput): GenerationRu
   try {
     db.prepare(`
       INSERT INTO generation_runs (
-        id, topic_id, topic_name, trigger, status, step, session_date,
+        id, user_id, topic_id, topic_name, trigger, status, step, session_date,
         session_topic, error, log, started_at, finished_at
       ) VALUES (
-        @id, @topic_id, @topic_name, @trigger, @status, @step, @session_date,
+        @id, @user_id, @topic_id, @topic_name, @trigger, @status, @step, @session_date,
         @session_topic, @error, @log, @started_at, @finished_at
       )
-    `).run(run);
+    `).run({ ...run, user_id: userId });
   } catch (err) {
     if (input.trigger === 'schedule' && isScheduleConflict(err)) {
       throw new AlreadyScheduledError(input.topic.id, input.sessionDate);
@@ -152,26 +158,36 @@ export function finishRun(db: DatabaseType, id: string, input: FinishRunInput): 
   return result.changes > 0;
 }
 
-/** Runs más recientes primero (limit por defecto 20). */
-export function listRuns(db: DatabaseType, options: { limit?: number } = {}): GenerationRun[] {
+/** Runs más recientes primero del usuario (limit por defecto 20). */
+export function listRuns(
+  db: DatabaseType,
+  options: { limit?: number; userId?: string } = {},
+): GenerationRun[] {
   const limit = Math.min(100, Math.max(1, Math.trunc(options.limit ?? 20)));
+  const userId = options.userId ?? DEFAULT_USER_ID;
   return db
-    .prepare('SELECT * FROM generation_runs ORDER BY started_at DESC, rowid DESC LIMIT ?')
-    .all(limit) as GenerationRun[];
+    .prepare(
+      `SELECT ${RUN_COLUMNS} FROM generation_runs WHERE user_id = ? ORDER BY started_at DESC, rowid DESC LIMIT ?`,
+    )
+    .all(userId, limit) as GenerationRun[];
 }
 
-/** Run en curso (en cola o ejecutándose), del tema indicado o de cualquiera. */
-export function getRunningRun(db: DatabaseType, topicId?: string): GenerationRun | null {
+/** Run en curso (en cola o ejecutándose), del tema indicado o de cualquiera del usuario. */
+export function getRunningRun(
+  db: DatabaseType,
+  topicId?: string,
+  userId: string = DEFAULT_USER_ID,
+): GenerationRun | null {
   const row =
     topicId === undefined
       ? db
-          .prepare(`SELECT * FROM generation_runs WHERE status = 'running'
+          .prepare(`SELECT ${RUN_COLUMNS} FROM generation_runs WHERE user_id = ? AND status = 'running'
                     ORDER BY started_at ASC, rowid ASC LIMIT 1`)
-          .get()
+          .get(userId)
       : db
-          .prepare(`SELECT * FROM generation_runs WHERE status = 'running' AND topic_id = ?
+          .prepare(`SELECT ${RUN_COLUMNS} FROM generation_runs WHERE user_id = ? AND status = 'running' AND topic_id = ?
                     ORDER BY started_at ASC, rowid ASC LIMIT 1`)
-          .get(topicId);
+          .get(userId, topicId);
   return (row as GenerationRun | undefined) ?? null;
 }
 
@@ -190,12 +206,16 @@ export function recoverInterruptedRuns(db: DatabaseType): number {
   return result.changes;
 }
 
-/** Temas con un run programado ('schedule') para esa fecha de sesión. */
-export function getScheduledTopicIds(db: DatabaseType, sessionDate: string): Set<string> {
+/** Temas del usuario con un run programado ('schedule') para esa fecha de sesión. */
+export function getScheduledTopicIds(
+  db: DatabaseType,
+  sessionDate: string,
+  userId: string = DEFAULT_USER_ID,
+): Set<string> {
   const rows = db
     .prepare(`
       SELECT DISTINCT topic_id FROM generation_runs
-      WHERE session_date = ? AND topic_id IS NOT NULL
+      WHERE user_id = ? AND session_date = ? AND topic_id IS NOT NULL
         AND (
           trigger = 'schedule'
           -- Una generación manual correcta (o en curso) ese día ya cubre el tema:
@@ -203,6 +223,6 @@ export function getScheduledTopicIds(db: DatabaseType, sessionDate: string): Set
           OR (trigger = 'manual' AND status IN ('success', 'running'))
         )
     `)
-    .all(sessionDate) as { topic_id: string }[];
+    .all(userId, sessionDate) as { topic_id: string }[];
   return new Set(rows.map((row) => row.topic_id));
 }

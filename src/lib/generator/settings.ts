@@ -10,6 +10,7 @@ import {
   type TtsModel,
   type TtsProvider,
 } from '../../types/generation';
+import { DEFAULT_USER_ID } from '../auth/user';
 import { getProviderConfig } from '../providers';
 import { isRecord } from '../api';
 
@@ -149,10 +150,10 @@ function parseInto<K extends keyof GenerationSettings>(
   target[key] = PARSERS[key](value);
 }
 
-function readStoredSettings(db: DatabaseType): Record<string, unknown> {
+function readStoredSettings(db: DatabaseType, userId: string): Record<string, unknown> {
   const row = db
-    .prepare('SELECT value FROM app_settings WHERE key = ?')
-    .get(SETTINGS_KEY) as { value: string } | undefined;
+    .prepare('SELECT value FROM app_settings WHERE user_id = ? AND key = ?')
+    .get(userId, SETTINGS_KEY) as { value: string } | undefined;
   if (!row) return {};
   try {
     const parsed: unknown = JSON.parse(row.value);
@@ -163,11 +164,14 @@ function readStoredSettings(db: DatabaseType): Record<string, unknown> {
 }
 
 /**
- * Ajustes efectivos: lo guardado sobre DEFAULT_GENERATION_SETTINGS. Un campo
+ * Ajustes efectivos del usuario: lo guardado sobre DEFAULT_GENERATION_SETTINGS. Un campo
  * guardado que ya no pasa la validación de forma vuelve a su valor por defecto.
  */
-export function getGenerationSettings(db: DatabaseType): GenerationSettings {
-  const stored = readStoredSettings(db);
+export function getGenerationSettings(
+  db: DatabaseType,
+  userId: string = DEFAULT_USER_ID,
+): GenerationSettings {
+  const stored = readStoredSettings(db, userId);
   const settings: GenerationSettings = { ...DEFAULT_GENERATION_SETTINGS };
   for (const key of SETTING_KEYS) {
     if (stored[key] === undefined) continue;
@@ -181,11 +185,15 @@ export function getGenerationSettings(db: DatabaseType): GenerationSettings {
 }
 
 /**
- * Valida los campos presentes en `patch`, los mezcla con los ajustes actuales y
+ * Valida los campos presentes en `patch`, los mezcla con los ajustes actuales del usuario y
  * guarda el resultado. Lanza SettingsValidationError sin escribir nada si algún
  * campo no es válido. `providerId` debe existir en providers.config.json.
  */
-export function updateGenerationSettings(db: DatabaseType, patch: GenerationSettingsPatch): GenerationSettings {
+export function updateGenerationSettings(
+  db: DatabaseType,
+  patch: GenerationSettingsPatch,
+  userId: string = DEFAULT_USER_ID,
+): GenerationSettings {
   const changes: Partial<GenerationSettings> = {};
   for (const key of SETTING_KEYS) {
     const raw = patch[key];
@@ -197,11 +205,11 @@ export function updateGenerationSettings(db: DatabaseType, patch: GenerationSett
   }
 
   return db.transaction((): GenerationSettings => {
-    const next: GenerationSettings = { ...getGenerationSettings(db), ...changes };
+    const next: GenerationSettings = { ...getGenerationSettings(db, userId), ...changes };
     db.prepare(`
-      INSERT INTO app_settings (key, value) VALUES (?, ?)
-      ON CONFLICT(key) DO UPDATE SET value = excluded.value
-    `).run(SETTINGS_KEY, JSON.stringify(next));
+      INSERT INTO app_settings (user_id, key, value) VALUES (?, ?, ?)
+      ON CONFLICT(user_id, key) DO UPDATE SET value = excluded.value
+    `).run(userId, SETTINGS_KEY, JSON.stringify(next));
     return next;
   })();
 }

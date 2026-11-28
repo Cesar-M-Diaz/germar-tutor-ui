@@ -313,7 +313,7 @@ describe('vocabulary CRUD', () => {
       const spy = vi.spyOn(stats, 'recordActivity');
       reviewWord(db, word.id, 'good', 5000);
       expect(spy).toHaveBeenCalledTimes(1);
-      expect(spy).toHaveBeenCalledWith(db, { kind: 'review', at: 5000 });
+      expect(spy).toHaveBeenCalledWith(db, { kind: 'review', at: 5000 }, 'default');
       spy.mockRestore();
     });
   });

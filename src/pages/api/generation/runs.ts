@@ -1,4 +1,5 @@
 import type { APIRoute } from 'astro';
+import { requestUser } from '../../../lib/auth/user';
 import { getDb } from '../../../lib/database';
 import { listRuns } from '../../../lib/generator/runs';
 import { jsonError, methodNotAllowed } from '../../../lib/api';
@@ -6,8 +7,8 @@ import { jsonError, methodNotAllowed } from '../../../lib/api';
 const DEFAULT_LIMIT = 20;
 const MAX_LIMIT = 100;
 
-/** GET /api/generation/runs?limit=20 (1–100) → { runs }, los más recientes primero. */
-export const GET: APIRoute = ({ url }) => {
+/** GET /api/generation/runs?limit=20 (1–100) → { runs } del usuario, los más recientes primero. */
+export const GET: APIRoute = ({ url, locals }) => {
   const raw = url.searchParams.get('limit');
   let limit = DEFAULT_LIMIT;
   if (raw !== null) {
@@ -18,7 +19,8 @@ export const GET: APIRoute = ({ url }) => {
   }
 
   try {
-    return new Response(JSON.stringify({ runs: listRuns(getDb(), { limit }) }), {
+    const { userId } = requestUser(locals);
+    return new Response(JSON.stringify({ runs: listRuns(getDb(), { limit, userId }) }), {
       headers: { 'Content-Type': 'application/json' },
     });
   } catch (err) {

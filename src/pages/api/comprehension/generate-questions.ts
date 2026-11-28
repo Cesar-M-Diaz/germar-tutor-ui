@@ -2,7 +2,8 @@ import type { APIRoute } from 'astro';
 import { randomUUID } from 'node:crypto';
 import { generateText } from 'ai';
 import { loadAudioCues } from '../../../lib/sessions';
-import { getOutputDir } from '../../../lib/config';
+import { requestUser } from '../../../lib/auth/user';
+import { getUserOutputDir } from '../../../lib/config';
 import { getModel, getProviderConfig } from '../../../lib/providers';
 import {
   extractJson,
@@ -82,7 +83,8 @@ function validateMcItems(raw: Record<string, unknown>): Validation<McItem[]> {
   return { ok: true, value: items as McItem[] };
 }
 
-export const POST: APIRoute = async ({ request }) => {
+export const POST: APIRoute = async ({ request, locals }) => {
+  const { userId } = requestUser(locals);
   let body: unknown;
   try {
     body = await request.json();
@@ -106,7 +108,7 @@ export const POST: APIRoute = async ({ request }) => {
     return jsonError(400, "mode must be 'open' or 'mc'");
   }
 
-  const cues = loadAudioCues(getOutputDir(), date, topic, part);
+  const cues = loadAudioCues(getUserOutputDir(userId), date, topic, part);
   if (!cues || !isNonEmptyString(cues.text)) {
     return jsonError(404, 'No hay cues de alineación para esta parte (requiere audio regenerado).');
   }
@@ -118,7 +120,7 @@ export const POST: APIRoute = async ({ request }) => {
   let model;
   try {
     // Cada ejercicio es una conversación independiente: sesión nueva por petición.
-    model = getModel(providerId, modelId, { sessionId: randomUUID() });
+    model = getModel(providerId, modelId, { sessionId: randomUUID(), userId });
   } catch (err) {
     console.error('[comprehension/generate] getModel error:', err);
     return jsonError(400, 'Proveedor no disponible o no configurado.');

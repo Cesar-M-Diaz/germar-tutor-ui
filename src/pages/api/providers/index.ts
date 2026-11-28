@@ -1,10 +1,12 @@
 import type { APIRoute } from 'astro';
+import { requestUser } from '../../../lib/auth/user';
 import { getAvailableProviders } from '../../../lib/providers';
 import { methodNotAllowed } from '../../../lib/api';
 
-export const GET: APIRoute = async () => {
+export const GET: APIRoute = async ({ locals }) => {
   try {
-    const providers = getAvailableProviders();
+    const { userId } = requestUser(locals);
+    const providers = getAvailableProviders(userId);
     return new Response(JSON.stringify({ providers }), {
       headers: { 'Content-Type': 'application/json' },
     });

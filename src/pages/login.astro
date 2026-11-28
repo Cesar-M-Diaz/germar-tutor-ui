@@ -1,20 +1,26 @@
 ---
 import Layout from '../layouts/Layout.astro';
-import { getAuthMode } from '../lib/auth/config';
+import { getAuth0Settings, getAuthMode } from '../lib/auth/config';
 import { sanitizeNextPath } from '../lib/auth/google';
 
 /** Mensajes para ?error=…: los códigos los fija el callback; cualquier otro valor no muestra nada. */
 const ERROR_MESSAGES = new Map<string, string>([
   ['state', 'La sesión de inicio de sesión caducó o no es válida. Vuelve a intentarlo.'],
-  ['exchange', 'No se pudo completar el inicio de sesión con Google. Vuelve a intentarlo.'],
-  ['unverified', 'Tu cuenta de Google no tiene el correo verificado.'],
-  ['not_allowed', 'Esta cuenta de Google no tiene acceso.'],
+  ['exchange', 'No se pudo completar el inicio de sesión. Vuelve a intentarlo.'],
+  ['unverified', 'Tu cuenta no tiene el correo verificado. Verifica tu correo y vuelve a intentarlo.'],
+  ['not_allowed', 'Esta cuenta no tiene acceso a este servidor.'],
 ]);
 
 const errorMessage = ERROR_MESSAGES.get(Astro.url.searchParams.get('error') ?? '') ?? null;
-const googleEnabled = getAuthMode(process.env) === 'google';
+const authMode = getAuthMode(process.env);
+const auth0Enabled = authMode === 'auth0';
+const googleEnabled = authMode === 'google';
+const signupAllowed = auth0Enabled && Boolean(getAuth0Settings(process.env)?.allowPublicSignup);
 const next = sanitizeNextPath(Astro.url.searchParams.get('next'));
-const loginHref = next ? `/auth/google?next=${encodeURIComponent(next)}` : '/auth/google';
+const nextQuery = next ? `next=${encodeURIComponent(next)}` : '';
+const auth0LoginHref = nextQuery ? `/auth/auth0?${nextQuery}` : '/auth/auth0';
+const auth0SignupHref = nextQuery ? `/auth/auth0?mode=signup&${nextQuery}` : '/auth/auth0?mode=signup';
+const googleLoginHref = nextQuery ? `/auth/google?${nextQuery}` : '/auth/google';
 ---
 
 <Layout title="Acceder | German Learning Feed" hideHeader={true}>
@@ -23,7 +29,9 @@ const loginHref = next ? `/auth/google?next=${encodeURIComponent(next)}` : '/aut
       class="w-full max-w-sm rounded-2xl border border-zinc-800 bg-zinc-900 p-8 text-center light:border-zinc-200 light:bg-white"
     >
       <h1 class="text-2xl font-bold">German Learning Feed</h1>
-      <p class="mt-2 text-sm text-zinc-400 light:text-zinc-600">Inicia sesión para continuar.</p>
+      <p class="mt-2 text-sm text-zinc-400 light:text-zinc-600">
+        {signupAllowed ? 'Inicia sesión o crea tu cuenta para estudiar con tus propios ajustes.' : 'Inicia sesión para continuar.'}
+      </p>
 
       {
         errorMessage && (
@@ -37,16 +45,33 @@ const loginHref = next ? `/auth/google?next=${encodeURIComponent(next)}` : '/aut
       }
 
       {
-        googleEnabled ? (
+        auth0Enabled ? (
+          <div class="mt-8 space-y-3">
+            <a
+              href={auth0LoginHref}
+              class="flex w-full items-center justify-center rounded-md bg-zinc-100 px-5 py-3 font-semibold text-zinc-900 transition hover:bg-zinc-200 light:bg-zinc-900 light:text-zinc-50 light:hover:bg-zinc-800"
+            >
+              Iniciar sesión
+            </a>
+            {signupAllowed && (
+              <a
+                href={auth0SignupHref}
+                class="flex w-full items-center justify-center rounded-md border border-zinc-700 px-5 py-3 text-sm font-semibold text-zinc-200 transition hover:bg-zinc-800 light:border-zinc-300 light:text-zinc-800 light:hover:bg-zinc-100"
+              >
+                Crear cuenta
+              </a>
+            )}
+          </div>
+        ) : googleEnabled ? (
           <a
-            href={loginHref}
+            href={googleLoginHref}
             class="mt-8 flex w-full items-center justify-center rounded-md bg-zinc-100 px-5 py-3 font-semibold text-zinc-900 transition hover:bg-zinc-200 light:bg-zinc-900 light:text-zinc-50 light:hover:bg-zinc-800"
           >
             Continuar con Google
           </a>
         ) : (
           <p class="mt-8 text-sm text-zinc-400 light:text-zinc-600">
-            El inicio de sesión con Google no está configurado en este servidor.
+            El inicio de sesión no está configurado en este servidor.
           </p>
         )
       }

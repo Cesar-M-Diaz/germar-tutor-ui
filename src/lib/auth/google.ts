@@ -113,7 +113,9 @@ export async function completeGoogleLogin(
   }
   const identity = verifyIdTokenClaims(claims, config.clientId, nowMs);
   if (!identity.emailVerified) throw new GoogleAuthError('unverified');
-  if (!isEmailAllowed(identity.email, config.allowedEmails)) throw new GoogleAuthError('not_allowed');
+  if (!config.allowPublicSignup && !isEmailAllowed(identity.email, config.allowedEmails)) {
+    throw new GoogleAuthError('not_allowed');
+  }
   return { email: identity.email, name: identity.name, picture: identity.picture };
 }
 

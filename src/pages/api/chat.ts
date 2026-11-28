@@ -2,7 +2,8 @@ import type { APIRoute } from 'astro';
 import { randomUUID } from 'node:crypto';
 import { streamText, convertToModelMessages } from 'ai';
 import { loadSession } from '../../lib/sessions';
-import { getOutputDir } from '../../lib/config';
+import { requestUser } from '../../lib/auth/user';
+import { getUserOutputDir } from '../../lib/config';
 import { buildReasoningProviderOptions, getModel, getProviderConfig, isReasoningEffort } from '../../lib/providers';
 import { buildSystemPrompt } from '../../lib/chat';
 import { isNonEmptyString, isRecord, jsonError, methodNotAllowed } from '../../lib/api';
@@ -13,7 +14,8 @@ const MAX_MESSAGES = 200;
 /** ID de chat que envía useChat como `id`: formato de generateId() y apto para cabeceras HTTP. */
 const CHAT_ID_PATTERN = /^[A-Za-z0-9_-]{1,128}$/;
 
-export const POST: APIRoute = async ({ request }) => {
+export const POST: APIRoute = async ({ request, locals }) => {
+  const { userId } = requestUser(locals);
   let body: unknown;
   try {
     body = await request.json();
@@ -48,7 +50,7 @@ export const POST: APIRoute = async ({ request }) => {
 
   let session;
   try {
-    session = loadSession(getOutputDir(), sessionDate, sessionTopic);
+    session = loadSession(getUserOutputDir(userId), sessionDate, sessionTopic);
   } catch (err) {
     console.error('[chat] loadSession error:', err);
     return jsonError(500, 'Failed to load session content');
@@ -66,7 +68,7 @@ export const POST: APIRoute = async ({ request }) => {
 
   let model;
   try {
-    model = getModel(providerId, modelId, { sessionId });
+    model = getModel(providerId, modelId, { sessionId, userId });
   } catch (err) {
     console.error('[chat] getModel error:', err);
     return jsonError(400, 'Model configuration error');

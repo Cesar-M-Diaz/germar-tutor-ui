@@ -10,7 +10,8 @@
 import fs from 'node:fs';
 import path from 'node:path';
 import type { GenerationStep, RunGenerationInput, RunGenerationResult } from '../../types/generation';
-import { getOutputDir } from '../config';
+import { DEFAULT_USER_ID, isOwnerUser } from '../auth/user';
+import { getMaxUserFeedBytes, getUserOutputDir } from '../config';
 import { getModel } from '../providers';
 import {
   LAST_SESSION_FILE,
@@ -75,13 +76,51 @@ function removeTempsQuietly(outputDir: string, runId: string): void {
   }
 }
 
+/** Tamaño total (bytes) de los archivos del feed de un usuario (no recursivo). */
+function feedDiskUsageBytes(dir: string): number {
+  let entries: fs.Dirent[];
+  try {
+    entries = fs.readdirSync(dir, { withFileTypes: true });
+  } catch {
+    return 0;
+  }
+  let total = 0;
+  for (const entry of entries) {
+    if (!entry.isFile()) continue;
+    try {
+      total += fs.statSync(path.join(dir, entry.name)).size;
+    } catch {
+      // Archivo borrado entre readdir y stat.
+    }
+  }
+  return total;
+}
+
+/** Comprueba la cuota de disco para usuarios no propietarios antes de gastar en IA. */
+function enforceUserDiskQuota(outputDir: string, userId: string, log: (line: string) => void): void {
+  if (isOwnerUser(userId)) return;
+  const limitBytes = getMaxUserFeedBytes();
+  if (limitBytes <= 0) return;
+  const used = feedDiskUsageBytes(outputDir);
+  if (used >= limitBytes) {
+    const limitMb = Math.round(limitBytes / (1024 * 1024));
+    const message = `Has alcanzado el límite de espacio de tu feed (${limitMb} MB). Elimina sesiones antiguas en /admin.`;
+    log(message);
+    throw new Error(message);
+  }
+}
+
 /**
  * Sin key del proveedor de voz no hay audio: se avisa antes de gastar en investigación, redacción y
  * traducción. El error es el mensaje en español tal cual, sin prefijo de paso.
  */
-function requireTtsKey(ttsProvider: RunGenerationInput['settings']['ttsProvider'], log: (line: string) => void): void {
+function requireTtsKey(
+  ttsProvider: RunGenerationInput['settings']['ttsProvider'],
+  userId: string,
+  log: (line: string) => void,
+): void {
   try {
-    ttsApiKey(ttsProvider);
+    ttsApiKey(ttsProvider, userId);
   } catch (err) {
     log(messageOf(err));
     throw err;
@@ -89,14 +128,16 @@ function requireTtsKey(ttsProvider: RunGenerationInput['settings']['ttsProvider'
 }
 
 /**
- * Genera una sesión completa y la deja en el feed (`<date>-<slug>-{es,de,research}.md`,
+ * Genera una sesión completa y la deja en el feed del usuario (`<date>-<slug>-{es,de,research}.md`,
  * `-partN.ogg` + `-partN.cues.json`, y `.last-session.json`).
  */
 export async function runGeneration(input: RunGenerationInput): Promise<RunGenerationResult> {
   validateInput(input);
   const { runId, topic, settings, sessionDate, onStep, log, signal } = input;
-  requireTtsKey(settings.ttsProvider, log);
-  const outputDir = getOutputDir();
+  const userId = input.userId ?? DEFAULT_USER_ID;
+  requireTtsKey(settings.ttsProvider, userId, log);
+  const outputDir = getUserOutputDir(userId);
+  enforceUserDiskQuota(outputDir, userId, log);
   fs.mkdirSync(outputDir, { recursive: true });
 
   let step: GenerationStep = 'research';
@@ -108,7 +149,11 @@ export async function runGeneration(input: RunGenerationInput): Promise<RunGener
 
   try {
     assertNotCancelled(signal);
-    const model = getModel(settings.providerId, settings.modelId, { sessionId: runId });
+    const model = getModel(
+      settings.providerId,
+      settings.modelId,
+      userId === DEFAULT_USER_ID ? { sessionId: runId } : { sessionId: runId, userId },
+    );
 
     enter('research');
     const research = await researchTopic({
@@ -117,6 +162,7 @@ export async function runGeneration(input: RunGenerationInput): Promise<RunGener
       sessionDate,
       log,
       signal,
+      ...(userId === DEFAULT_USER_ID ? {} : { userId }),
       researchProvider: settings.researchProvider,
       googleModelId: settings.providerId === 'google' ? settings.modelId : undefined,
     });
@@ -166,6 +212,7 @@ export async function runGeneration(input: RunGenerationInput): Promise<RunGener
         audioPath: path.join(outputDir, tempName(runId, audioFiles[i])),
         cuesPath: path.join(outputDir, tempName(runId, cuesFiles[i])),
         provider: settings.ttsProvider,
+        ...(userId === DEFAULT_USER_ID ? {} : { userId }),
         model: settings.ttsModel,
         voice: settings.ttsVoice,
         signal,

@@ -1,4 +1,5 @@
 import type { APIRoute } from 'astro';
+import { requestUser } from '../../../../lib/auth/user';
 import { getDb } from '../../../../lib/database';
 import { createTopic, listTopics, TopicValidationError } from '../../../../lib/generator/topics';
 import { isRecord, jsonError, methodNotAllowed } from '../../../../lib/api';
@@ -31,10 +32,11 @@ async function readJsonObject(request: Request): Promise<JsonBody> {
   return { ok: true, body };
 }
 
-/** GET /api/generation/topics → { topics } */
-export const GET: APIRoute = () => {
+/** GET /api/generation/topics → { topics } del usuario */
+export const GET: APIRoute = ({ locals }) => {
   try {
-    return json({ topics: listTopics(getDb()) });
+    const { userId } = requestUser(locals);
+    return json({ topics: listTopics(getDb(), userId) });
   } catch (err) {
     console.error('[generation] GET /api/generation/topics error:', err);
     return jsonError(500, 'Internal error');
@@ -42,12 +44,13 @@ export const GET: APIRoute = () => {
 };
 
 /** POST /api/generation/topics → 201 topic. Body: { name, days, instructions?, enabled? } */
-export const POST: APIRoute = async ({ request }) => {
+export const POST: APIRoute = async ({ request, locals }) => {
   const parsed = await readJsonObject(request);
   if (!parsed.ok) return parsed.response;
 
   try {
-    return json(createTopic(getDb(), parsed.body), 201);
+    const { userId } = requestUser(locals);
+    return json(createTopic(getDb(), parsed.body, userId), 201);
   } catch (err) {
     if (err instanceof TopicValidationError) return fieldError(err);
     console.error('[generation] POST /api/generation/topics error:', err);
