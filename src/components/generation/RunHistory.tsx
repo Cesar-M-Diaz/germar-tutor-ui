@@ -1,5 +1,7 @@
 import { useEffect, useRef, useState } from 'react';
 import type { GenerationRun, GenerationStep } from '../../types/generation';
+import type { BaseLanguage } from '../../lib/preferences';
+import { t } from '../../lib/i18n';
 import { errorMessage, listRuns } from '../../lib/generationClient';
 
 interface RunHistoryProps {
@@ -7,6 +9,8 @@ interface RunHistoryProps {
   refreshToken: number;
   /** Recibe cada lista cargada: el padre la usa para bloquear los temas en curso. */
   onRunsChange?: (runs: GenerationRun[]) => void;
+  /** Idioma base de la interfaz; por defecto español. */
+  lang?: BaseLanguage;
 }
 
 const LIMIT = 20;
@@ -14,62 +18,56 @@ const LIMIT = 20;
 const POLL_ACTIVE_MS = 3_000;
 const POLL_IDLE_MS = 30_000;
 
-const STEP_LABEL: Record<GenerationStep, string> = {
-  research: 'Investigando',
-  write: 'Escribiendo',
-  translate: 'Traduciendo',
-  files: 'Guardando archivos',
-  audio: 'Generando audio',
-  done: 'Finalizando',
+const STEP_LABEL_KEYS = {
+  research: 'generation.stepResearch',
+  write: 'generation.stepWrite',
+  translate: 'generation.stepTranslate',
+  files: 'generation.stepFiles',
+  audio: 'generation.stepAudio',
+  done: 'generation.stepDone',
+} as const satisfies Record<GenerationStep, string>;
+
+/**
+ * Etiquetas que el diccionario compartido (src/lib/i18n.ts, otro carril) aún no
+ * expone; bilingües para no dejar el historial a medias.
+ */
+const COPY: Record<
+  BaseLanguage,
+  { scheduled: string; manual: string; duration: string; refreshError: string; queued: string }
+> = {
+  es: {
+    scheduled: 'Programada',
+    manual: 'Manual',
+    duration: 'Duración',
+    refreshError: 'No se pudo actualizar el historial',
+    queued: 'En cola',
+  },
+  en: {
+    scheduled: 'Scheduled',
+    manual: 'Manual',
+    duration: 'Duration',
+    refreshError: 'Could not refresh the history',
+    queued: 'Queued',
+  },
+};
+
+const RTF: Record<BaseLanguage, Intl.RelativeTimeFormat> = {
+  es: new Intl.RelativeTimeFormat('es', { numeric: 'auto' }),
+  en: new Intl.RelativeTimeFormat('en', { numeric: 'auto' }),
 };
 
 const GHOST =
-  'rounded-md border border-zinc-700 px-3 py-1.5 text-xs font-medium text-zinc-200 transition hover:bg-zinc-800 light:border-zinc-300 light:text-zinc-800 light:hover:bg-zinc-100 focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-indigo-500';
+  'inline-flex items-center justify-center rounded-[3px] border border-[var(--bh-border-strong)] bg-[var(--bh-surface-2)] px-3 py-1.5 font-mono text-[10px] font-medium uppercase tracking-[0.09em] text-[var(--bh-text)] transition hover:border-vermilion hover:text-vermilion focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-vermilion';
 
-const rtf = new Intl.RelativeTimeFormat('es', { numeric: 'auto' });
-
-interface StatusView {
-  label: string;
-  className: string;
-  pulse: boolean;
-}
-
-function statusView(run: GenerationRun): StatusView {
-  if (run.status === 'success') {
-    return {
-      label: 'Completada',
-      className: 'bg-emerald-500/15 text-emerald-300 light:bg-emerald-50 light:text-emerald-700',
-      pulse: false,
-    };
-  }
-  if (run.status === 'error') {
-    return {
-      label: 'Error',
-      className: 'bg-red-500/15 text-red-300 light:bg-red-50 light:text-red-700',
-      pulse: false,
-    };
-  }
-  // running sin step = en cola (aún no ha empezado el pipeline).
-  if (run.step === null) {
-    return {
-      label: 'En cola',
-      className: 'bg-zinc-700/40 text-zinc-300 light:bg-zinc-100 light:text-zinc-600',
-      pulse: true,
-    };
-  }
-  return {
-    label: `En curso · ${STEP_LABEL[run.step] ?? 'Procesando'}`,
-    className: 'bg-indigo-500/15 text-indigo-300 light:bg-indigo-50 light:text-indigo-700',
-    pulse: true,
-  };
-}
-
-/** Fecha relativa en español: "hace 5 minutos", "ayer", o "3 mar" si es de hace más de una semana. */
-function formatRelative(ts: number, now: number): string {
+/** Fecha relativa en el idioma base: "hace 5 minutos", "ayer", o "3 mar". */
+function formatRelative(ts: number, now: number, lang: BaseLanguage): string {
   const seconds = (ts - now) / 1000;
   const abs = Math.abs(seconds);
   if (abs >= 7 * 86_400) {
-    return new Date(ts).toLocaleDateString('es-ES', { day: 'numeric', month: 'short' });
+    return new Date(ts).toLocaleDateString(lang === 'en' ? 'en-US' : 'es-ES', {
+      day: 'numeric',
+      month: 'short',
+    });
   }
   const units: [Intl.RelativeTimeFormatUnit, number][] = [
     ['day', 86_400],
@@ -77,9 +75,9 @@ function formatRelative(ts: number, now: number): string {
     ['minute', 60],
   ];
   for (const [unit, size] of units) {
-    if (abs >= size) return rtf.format(Math.round(seconds / size), unit);
+    if (abs >= size) return RTF[lang].format(Math.round(seconds / size), unit);
   }
-  return rtf.format(Math.round(seconds), 'second');
+  return RTF[lang].format(Math.round(seconds), 'second');
 }
 
 /** Duración compacta: "42 s", "3 min 5 s", "1 h 2 min". */
@@ -93,7 +91,44 @@ function formatDuration(ms: number): string {
   return `${s} s`;
 }
 
-export function RunHistory({ refreshToken, onRunsChange }: RunHistoryProps) {
+interface StatusView {
+  tag: string;
+  tagClass: string;
+  label: string;
+  pulse: boolean;
+}
+
+function statusView(run: GenerationRun, lang: BaseLanguage): StatusView {
+  if (run.status === 'success') {
+    return {
+      tag: '[OK]',
+      tagClass: 'text-emerald-400 light:text-emerald-700',
+      label: t(lang, 'generation.statusSuccess'),
+      pulse: false,
+    };
+  }
+  if (run.status === 'error') {
+    return {
+      tag: '[ERR]',
+      tagClass: 'text-red-400 light:text-red-700',
+      label: t(lang, 'generation.statusError'),
+      pulse: false,
+    };
+  }
+  // running sin step = en cola (aún no ha empezado el pipeline).
+  const label =
+    run.step === null
+      ? COPY[lang].queued
+      : `${t(lang, 'generation.statusRunning')} · ${t(lang, STEP_LABEL_KEYS[run.step] as Parameters<typeof t>[1])}`;
+  return {
+    tag: '[RUN]',
+    tagClass: 'text-vermilion',
+    label,
+    pulse: true,
+  };
+}
+
+export function RunHistory({ refreshToken, onRunsChange, lang = 'es' }: RunHistoryProps) {
   const [runs, setRuns] = useState<GenerationRun[] | null>(null);
   const [error, setError] = useState<string | null>(null);
   const [retry, setRetry] = useState(0);
@@ -161,32 +196,34 @@ export function RunHistory({ refreshToken, onRunsChange }: RunHistoryProps) {
       {error && (
         <div
           role="alert"
-          className="flex flex-wrap items-center justify-between gap-2 rounded-md border border-red-900/50 bg-red-900/20 px-3 py-2 text-sm text-red-300 light:border-red-300 light:bg-red-50 light:text-red-700"
+          className="flex flex-wrap items-center justify-between gap-2 rounded-[3px] border border-red-500/50 bg-red-500/10 px-3 py-2 font-mono text-[11px] text-red-400 light:text-red-700"
         >
-          <span className="min-w-0 break-words">No se pudo actualizar el historial: {error}</span>
+          <span className="min-w-0 break-words">
+            {COPY[lang].refreshError}: {error}
+          </span>
           <button type="button" onClick={() => setRetry((n) => n + 1)} className={GHOST}>
-            Reintentar
+            {t(lang, 'common.retry')}
           </button>
         </div>
       )}
 
       {runs === null ? (
         !error && (
-          <p role="status" className="py-10 text-center text-sm text-zinc-500">
-            Cargando historial…
+          <p role="status" className="py-10 text-center text-sm text-[var(--bh-muted)]">
+            {t(lang, 'common.loading')}
           </p>
         )
       ) : runs.length === 0 ? (
-        <p className="rounded-xl border border-dashed border-zinc-800 px-4 py-10 text-center text-sm text-zinc-500 light:border-zinc-300 light:text-zinc-400">
-          Todavía no hay ejecuciones.
+        <p className="rounded-[4px] border border-dashed border-[var(--bh-border)] px-4 py-10 text-center text-sm text-[var(--bh-muted)]">
+          {t(lang, 'generation.noRuns')}
         </p>
       ) : (
         <ul
-          aria-label="Ejecuciones recientes"
-          className="divide-y divide-zinc-800 overflow-hidden rounded-xl border border-zinc-800 light:divide-zinc-200 light:border-zinc-200"
+          aria-label={t(lang, 'generation.history')}
+          className="divide-y divide-[var(--bh-border)] overflow-hidden rounded-[4px] border border-[var(--bh-border)] bg-[var(--bh-surface)]"
         >
           {runs.map((run) => (
-            <RunRow key={run.id} run={run} now={Date.now()} />
+            <RunRow key={run.id} run={run} now={Date.now()} lang={lang} />
           ))}
         </ul>
       )}
@@ -194,10 +231,13 @@ export function RunHistory({ refreshToken, onRunsChange }: RunHistoryProps) {
   );
 }
 
-function RunRow({ run, now }: { run: GenerationRun; now: number }) {
-  const status = statusView(run);
+function RunRow({ run, now, lang }: { run: GenerationRun; now: number; lang: BaseLanguage }) {
+  const status = statusView(run, lang);
   const startedAt = new Date(run.started_at);
-  const exact = startedAt.toLocaleString('es-ES', { dateStyle: 'medium', timeStyle: 'short' });
+  const exact = startedAt.toLocaleString(lang === 'en' ? 'en-US' : 'es-ES', {
+    dateStyle: 'medium',
+    timeStyle: 'short',
+  });
   const duration = formatDuration((run.finished_at ?? now) - run.started_at);
   const sessionHref =
     run.status === 'success' && run.session_date && run.session_topic
@@ -205,51 +245,52 @@ function RunRow({ run, now }: { run: GenerationRun; now: number }) {
       : null;
 
   return (
-    <li className="space-y-3 p-4">
+    <li className="p-4 font-mono">
       <div className="flex items-start justify-between gap-3">
         <div className="min-w-0">
-          <p className="break-words font-semibold text-zinc-100 light:text-zinc-900">
-            {run.topic_name}
+          <p className="flex flex-wrap items-center gap-2">
+            <span className={status.pulse ? 'animate-pulse ' + status.tagClass : status.tagClass}>
+              {status.tag}
+            </span>
+            <span className="break-words text-[12px] font-semibold text-[var(--bh-text)]">
+              {run.topic_name}
+            </span>
           </p>
-          <p className="mt-0.5 text-xs text-zinc-500">
-            {run.trigger === 'schedule' ? 'Programada' : 'Manual'} ·{' '}
+          <p className="mt-1 text-[10px] uppercase tracking-[0.06em] text-[var(--bh-muted)]">
+            {run.trigger === 'schedule' ? COPY[lang].scheduled : COPY[lang].manual} ·{' '}
             <time dateTime={startedAt.toISOString()} title={exact}>
-              {formatRelative(run.started_at, now)}
+              {formatRelative(run.started_at, now, lang)}
             </time>{' '}
-            · Duración {duration}
+            · <span aria-hidden="true">⏱</span>{' '}
+            <span className="sr-only">{COPY[lang].duration}: </span>
+            {duration}
+          </p>
+          <p className="mt-1 text-[10px] uppercase tracking-[0.06em] text-[var(--bh-muted)]">
+            {status.label}
           </p>
         </div>
-        <span
-          className={`inline-flex shrink-0 items-center gap-1.5 rounded-full px-2.5 py-1 text-xs font-medium ${status.className}`}
-        >
-          {status.pulse && (
-            <span aria-hidden="true" className="h-1.5 w-1.5 animate-pulse rounded-full bg-current" />
-          )}
-          {status.label}
-        </span>
+        {sessionHref && (
+          <a
+            href={sessionHref}
+            className="shrink-0 font-mono text-[10px] font-medium uppercase tracking-[0.08em] text-[var(--bh-text)] underline decoration-vermilion decoration-1 underline-offset-4 transition hover:text-vermilion focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-vermilion"
+          >
+            {t(lang, 'feed.open')} →
+          </a>
+        )}
       </div>
 
       {run.status === 'error' && (
-        <p className="break-words rounded-md border border-red-900/50 bg-red-900/20 px-3 py-2 text-sm text-red-300 light:border-red-300 light:bg-red-50 light:text-red-700">
-          {run.error || 'Error sin detalle.'}
+        <p className="mt-2 break-words rounded-[2px] border-l-2 border-l-red-500 bg-red-500/10 px-3 py-2 font-mono text-[11px] text-red-400 light:text-red-700">
+          {run.error || t(lang, 'common.error')}
         </p>
       )}
 
-      {sessionHref && (
-        <a
-          href={sessionHref}
-          className="inline-block text-sm font-medium text-indigo-400 transition hover:text-indigo-300 light:text-indigo-600 light:hover:text-indigo-500 focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-indigo-500"
-        >
-          Abrir sesión →
-        </a>
-      )}
-
-      <details>
-        <summary className="cursor-pointer text-xs text-zinc-400 transition hover:text-zinc-200 light:text-zinc-500 light:hover:text-zinc-800">
-          Ver registro
+      <details className="mt-2">
+        <summary className="cursor-pointer font-mono text-[10px] uppercase tracking-[0.1em] text-[var(--bh-muted)] transition hover:text-vermilion">
+          {t(lang, 'generation.log')}
         </summary>
-        <pre className="mt-2 max-h-64 overflow-auto whitespace-pre-wrap break-words rounded-md bg-zinc-950 p-3 font-mono text-xs leading-relaxed text-zinc-300 light:bg-zinc-100 light:text-zinc-700">
-          {run.log || 'Sin registro.'}
+        <pre className="mt-2 max-h-64 overflow-auto whitespace-pre-wrap break-words rounded-[3px] border border-[#26262e] bg-[#0b0b0e] p-3 font-mono text-[11px] leading-relaxed text-[#d4d4d8]">
+          {run.log || t(lang, 'common.none')}
         </pre>
       </details>
     </li>

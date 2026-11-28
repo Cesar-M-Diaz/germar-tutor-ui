@@ -1,43 +1,46 @@
 /**
- * Admin dashboard for the hermes feed directory, mounted at `/admin` by
- * `src/pages/admin.astro` as a `client:load` island.
+ * Admin dashboard for the feed directory, mounted at /admin by
+ * src/pages/admin.astro as a client:load island.
  *
- * Three blocks, all derived from the `FeedReport` produced by `analyzeFeed()`
- * in `src/lib/feedAdmin.ts` (which block renders is decided by
- * `adminSections(report)`):
+ * Three blocks, all derived from the FeedReport produced by analyzeFeed()
+ * in src/lib/feedAdmin.ts (which block renders is decided by
+ * adminSections(report)):
  *
- * 1. Incomplete-runs triage — `report.incomplete`, one card per run with
- *    `IssueCode` badges and a pointer to the good session of its date.
- * 2. Bulk cleanup ("Basura acumulada") — the reclaimable leftovers in
- *    `report.leftovers` (`.ogg.bak` backups, legacy `-aN.ogg` parts, orphaned
- *    `.cues.json`, off-contract files), deleted per category.
- * 3. Session inventory — every session (`report.complete` +
- *    `report.incomplete` merged newest-first), filterable by date/topic and
- *    paginated via `paginate()` and `Pagination`; always rendered, even on a
- *    clean feed (`adminSections().inventory` is always true).
+ * 1. Incomplete-runs triage: report.incomplete, one card per run with
+ *    IssueCode badges and a pointer to the good session of its date.
+ * 2. Bulk cleanup ("Restos"): the reclaimable leftovers in report.leftovers
+ *    (.ogg.bak backups, legacy -aN.ogg parts, orphaned .cues.json,
+ *    off-contract files), deleted per category.
+ * 3. Session inventory: every session (report.complete + report.incomplete
+ *    merged newest-first), filterable by date/topic and paginated via
+ *    paginate() and Pagination; always rendered, even on a clean feed
+ *    (adminSections().inventory is always true).
  *
- * The first report is computed server-side in `admin.astro`; afterwards the
- * island talks to `/api/admin/feed` (`src/pages/api/admin/feed.ts`): GET
- * re-runs `analyzeFeed()` to refresh, DELETE calls `deleteFeedFiles()` to
- * permanently unlink the selected files. Both operate on the directory
- * returned by `getOutputDir()` (`src/lib/config.ts`).
+ * The first report is computed server-side in admin.astro; afterwards the
+ * island talks to /api/admin/feed: GET re-runs analyzeFeed() to refresh,
+ * DELETE calls deleteFeedFiles() to permanently unlink the selected files.
  */
 import { useState, useCallback, useMemo, useEffect } from 'react';
 import type { DeleteResult, FeedReport, FeedSessionInfo, IssueCode } from '../lib/feedAdmin';
 import { adminSections } from '../lib/feedAdmin';
+import type { BaseLanguage } from '../lib/preferences';
+import type { I18nKey } from '../lib/i18n';
+import { t } from '../lib/i18n';
 import { Pagination } from './Pagination';
 import { paginate } from '../lib/pagination';
 
 interface Props {
   initialReport: FeedReport;
+  /** Idioma base de la interfaz; por defecto español. */
+  lang?: BaseLanguage;
 }
 
-const ISSUE_LABELS: Record<IssueCode, string> = {
-  'no-text': 'sin texto',
-  'missing-es': 'sin es.md',
-  'missing-de': 'sin de.md',
-  'no-audio': 'sin audio',
-  'audio-without-cues': 'audio sin cues',
+const ISSUE_LABEL_KEYS: Record<IssueCode, I18nKey> = {
+  'no-text': 'admin.issueNoText',
+  'missing-es': 'admin.issueMissingEs',
+  'missing-de': 'admin.issueMissingDe',
+  'no-audio': 'admin.issueNoAudio',
+  'audio-without-cues': 'admin.issueAudioWithoutCues',
 };
 
 /** Issues that leave the session unusable in the reader, shown in red. */
@@ -46,25 +49,154 @@ const CRITICAL_ISSUES: ReadonlySet<IssueCode> = new Set(['no-text', 'no-audio'])
 /** Sessions per page of the review inventory. Matches the feed list. */
 const PAGE_SIZE = 10;
 
-const ERROR_CLASS =
-  'mb-4 rounded-md border border-red-900/50 bg-red-900/20 px-3 py-2 text-sm text-red-300 light:border-red-300 light:bg-red-50 light:text-red-700';
+/**
+ * Microcopy y etiquetas de las filas de restos que el diccionario compartido
+ * (src/lib/i18n.ts, otro carril) aún no expone. Bilingüe para no dejar la
+ * página de mantenimiento a medias.
+ */
+const COPY: Record<
+  BaseLanguage,
+  {
+    warningTitle: string;
+    warningBody: string;
+    outputDir: string;
+    incompleteRuns: string;
+    junkFiles: string;
+    reclaimable: string;
+    removeError: string;
+    cleanBanner: string;
+    files: (count: number) => string;
+    audioParts: (count: number) => string;
+    junk: {
+      backups: { label: string; hint: string };
+      legacy: { label: string; hint: string };
+      orphanCues: { label: string; hint: string };
+      unknown: { label: string; hint: string };
+    };
+    deleteAll: string;
+    confirmYes: string;
+    viewFiles: (count: number) => string;
+    noSibling: string;
+    filterPlaceholder: string;
+    filterLabel: string;
+    matchInfo: string;
+    showing: string;
+    noMatch: string;
+    skipped: string;
+    accept: string;
+  }
+> = {
+  es: {
+    warningTitle: 'El borrado es permanente.',
+    warningBody:
+      'Los archivos se eliminan del disco sin papelera. El generador solo los volverá a crear si se ejecuta de nuevo para ese día.',
+    outputDir: 'Directorio del feed',
+    incompleteRuns: 'runs incompletos',
+    junkFiles: 'archivos basura',
+    reclaimable: 'recuperables',
+    removeError: 'No se pudo eliminar',
+    cleanBanner:
+      'El feed está limpio: no hay runs incompletos ni basura acumulada. Abajo tienes todas las sesiones, por si quieres borrar alguna.',
+    files: (count) => count + (count === 1 ? ' archivo' : ' archivos'),
+    audioParts: (count) => count + (count === 1 ? ' parte de audio' : ' partes de audio'),
+    junk: {
+      backups: {
+        label: 'Backups .ogg.bak',
+        hint: 'Respaldo que deja el backfill de cues; el lector no los usa.',
+      },
+      legacy: {
+        label: 'Audio legacy -aN.ogg',
+        hint: 'Nomenclatura antigua que el lector ignora por completo.',
+      },
+      orphanCues: {
+        label: 'Cues huérfanos',
+        hint: 'Sidecars .cues.json cuyo .ogg ya no existe.',
+      },
+      unknown: {
+        label: 'Archivos fuera de contrato',
+        hint: 'No siguen el patrón <fecha>-<topic>[-sufijo].<ext>; el lector no los ve.',
+      },
+    },
+    deleteAll: 'Eliminar todo',
+    confirmYes: 'Sí, borrar',
+    viewFiles: (count) => 'Ver archivos (' + count + ')',
+    noSibling: 'No hay ninguna sesión completa este día',
+    filterPlaceholder: 'Filtrar por fecha o topic…',
+    filterLabel: 'Filtrar sesiones',
+    matchInfo: '{shown} de {total} coinciden.',
+    showing: 'Mostrando {from}–{to} de {total}.',
+    noMatch: 'Ninguna sesión coincide con «{query}».',
+    skipped: 'omitido(s)',
+    accept: 'No',
+  },
+  en: {
+    warningTitle: 'Deletion is permanent.',
+    warningBody:
+      'Files are removed from disk without a trash bin. The generator only recreates them if it runs again for that day.',
+    outputDir: 'Feed directory',
+    incompleteRuns: 'incomplete runs',
+    junkFiles: 'leftover files',
+    reclaimable: 'reclaimable',
+    removeError: 'Could not delete',
+    cleanBanner:
+      'The feed is clean: no incomplete runs or accumulated leftovers. Below is every session, in case you want to delete one.',
+    files: (count) => count + (count === 1 ? ' file' : ' files'),
+    audioParts: (count) => count + (count === 1 ? ' audio part' : ' audio parts'),
+    junk: {
+      backups: {
+        label: 'Backups .ogg.bak',
+        hint: 'Backup left by the cues backfill; the reader never uses them.',
+      },
+      legacy: {
+        label: 'Legacy audio -aN.ogg',
+        hint: 'Old naming that the reader ignores completely.',
+      },
+      orphanCues: {
+        label: 'Orphan cues',
+        hint: '.cues.json sidecars whose .ogg no longer exists.',
+      },
+      unknown: {
+        label: 'Off-contract files',
+        hint: 'They do not follow <date>-<topic>[-suffix].<ext>; the reader never sees them.',
+      },
+    },
+    deleteAll: 'Delete all',
+    confirmYes: 'Yes, delete',
+    viewFiles: (count) => 'View files (' + count + ')',
+    noSibling: 'There is no complete session that day',
+    filterPlaceholder: 'Filter by date or topic…',
+    filterLabel: 'Filter sessions',
+    matchInfo: '{shown} of {total} match.',
+    showing: 'Showing {from}–{to} of {total}.',
+    noMatch: 'No session matches “{query}”.',
+    skipped: 'skipped',
+    accept: 'No',
+  },
+};
 
-/** Standing warning about the irreversible nature of the delete action. */
-const WARNING_CLASS =
-  'mb-6 rounded-lg border border-red-900/50 bg-red-900/20 px-4 py-3 text-sm text-red-300 light:border-red-300 light:bg-red-50 light:text-red-700';
+const SMALL =
+  'inline-flex items-center justify-center rounded-[3px] border border-[var(--bh-border-strong)] bg-[var(--bh-surface-2)] px-2.5 py-1.5 font-mono text-[10px] font-medium uppercase tracking-[0.09em] text-[var(--bh-text)] transition hover:border-vermilion hover:text-vermilion disabled:cursor-not-allowed disabled:opacity-45 focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-vermilion';
+
+const DANGER_GHOST =
+  'inline-flex items-center justify-center rounded-[3px] border border-[var(--bh-border-strong)] px-2.5 py-1.5 font-mono text-[10px] font-medium uppercase tracking-[0.09em] text-[var(--bh-muted)] transition hover:border-red-500 hover:text-red-400 light:hover:text-red-700 disabled:cursor-not-allowed disabled:opacity-45 focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-red-500';
+
+const DANGER =
+  'inline-flex items-center justify-center rounded-[3px] border border-red-500 bg-red-500 px-2.5 py-1.5 font-mono text-[10px] font-semibold uppercase tracking-[0.09em] text-white transition hover:bg-red-600 disabled:cursor-not-allowed disabled:opacity-50 focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-red-500';
 
 function formatBytes(bytes: number): string {
-  if (bytes < 1024) return `${bytes} B`;
+  if (bytes < 1024) return bytes + ' B';
   const kb = bytes / 1024;
-  if (kb < 1024) return `${kb.toFixed(1)} KB`;
-  return `${(kb / 1024).toFixed(1)} MB`;
+  if (kb < 1024) return kb.toFixed(1) + ' KB';
+  return (kb / 1024).toFixed(1) + ' MB';
 }
 
-function countLabel(count: number, singular: string, plural: string): string {
-  return `${count} ${count === 1 ? singular : plural}`;
+function fill(template: string, vars: Record<string, string | number>): string {
+  return template.replace(/\{(\w+)\}/g, (match, name: string) =>
+    vars[name] === undefined ? match : String(vars[name]),
+  );
 }
 
-export function FeedAdmin({ initialReport }: Props) {
+export function FeedAdmin({ initialReport, lang = 'es' }: Props) {
   const [report, setReport] = useState<FeedReport>(initialReport);
   const [confirming, setConfirming] = useState<string | null>(null);
   const [busy, setBusy] = useState(false);
@@ -73,9 +205,11 @@ export function FeedAdmin({ initialReport }: Props) {
   const [query, setQuery] = useState('');
   const [page, setPage] = useState(1);
 
+  const copy = COPY[lang];
+
   const refresh = useCallback(async () => {
     const res = await fetch('/api/admin/feed');
-    if (!res.ok) throw new Error(`no se pudo recargar el informe (${res.status})`);
+    if (!res.ok) throw new Error('no se pudo recargar el informe (' + res.status + ')');
     setReport((await res.json()) as FeedReport);
   }, []);
 
@@ -90,28 +224,28 @@ export function FeedAdmin({ initialReport }: Props) {
           headers: { 'Content-Type': 'application/json' },
           body: JSON.stringify({ files }),
         });
-        if (!res.ok) throw new Error(`el servidor respondió ${res.status}`);
+        if (!res.ok) throw new Error('el servidor respondió ' + res.status);
         const result = (await res.json()) as DeleteResult;
         await refresh();
         setConfirming(null);
-        const parts = [countLabel(result.deleted.length, 'archivo eliminado', 'archivos eliminados')];
+        const parts = [t(lang, 'admin.deleted', { count: result.deleted.length })];
         if (result.skipped.length > 0) {
-          const reasons = [...new Set(result.skipped.map((s) => s.reason))].join(', ');
-          parts.push(`${result.skipped.length} omitido(s): ${reasons}`);
+          const reasons = [...new Set(result.skipped.map((entry) => entry.reason))].join(', ');
+          parts.push(result.skipped.length + ' ' + copy.skipped + ': ' + reasons);
         }
         setNotice(parts.join(' · '));
       } catch (e) {
-        setError(e instanceof Error ? e.message : 'no se pudo eliminar');
+        setError(e instanceof Error ? e.message : t(lang, 'common.error'));
       } finally {
         setBusy(false);
       }
     },
-    [refresh],
+    [refresh, lang, copy.skipped],
   );
 
   const { backups, legacy, orphanCues, unknown } = report.leftovers;
   const { leftoverBytes } = report;
-  const incompleteBytes = report.incomplete.reduce((total, s) => total + s.bytes, 0);
+  const incompleteBytes = report.incomplete.reduce((total, session) => total + session.bytes, 0);
   const sections = adminSections(report);
 
   /** Complete inventory of the feed, newest first: the review list for manual deletion. */
@@ -127,7 +261,7 @@ export function FeedAdmin({ initialReport }: Props) {
     const q = query.trim().toLowerCase();
     if (!q) return allSessions;
     return allSessions.filter(
-      (s) => s.date.includes(q) || s.topic.toLowerCase().includes(q),
+      (session) => session.date.includes(q) || session.topic.toLowerCase().includes(q),
     );
   }, [allSessions, query]);
 
@@ -136,7 +270,7 @@ export function FeedAdmin({ initialReport }: Props) {
     setPage(1);
   }, [query]);
 
-  // `paginate` clamps, so a page left empty by a deletion falls back to the last one.
+  // paginate clamps, so a page left empty by a deletion falls back to the last one.
   const sessionPage = paginate(visibleSessions, page, PAGE_SIZE);
 
   const junkRows: {
@@ -148,40 +282,41 @@ export function FeedAdmin({ initialReport }: Props) {
   }[] = [
     {
       key: 'junk:backups',
-      label: 'Backups `.ogg.bak`',
-      hint: 'Respaldo que deja el backfill de cues de hermes; el lector no los usa.',
+      label: copy.junk.backups.label,
+      hint: copy.junk.backups.hint,
       files: backups,
       bytes: leftoverBytes.backups,
     },
     {
       key: 'junk:legacy',
-      label: 'Audio legacy `-aN.ogg`',
-      hint: 'Nomenclatura antigua que el lector ignora por completo.',
+      label: copy.junk.legacy.label,
+      hint: copy.junk.legacy.hint,
       files: legacy,
       bytes: leftoverBytes.legacy,
     },
     {
       key: 'junk:orphan-cues',
-      label: 'Cues huérfanos',
-      hint: 'Sidecars `.cues.json` cuyo `.ogg` ya no existe.',
+      label: copy.junk.orphanCues.label,
+      hint: copy.junk.orphanCues.hint,
       files: orphanCues,
       bytes: leftoverBytes.orphanCues,
     },
     {
       key: 'junk:unknown',
-      label: 'Archivos fuera de contrato',
-      hint: 'No siguen el patrón `<fecha>-<topic>[-sufijo].<ext>`; el lector no los ve.',
+      label: copy.junk.unknown.label,
+      hint: copy.junk.unknown.hint,
       files: unknown,
       bytes: leftoverBytes.unknown,
     },
   ];
 
   const renderSession = (session: FeedSessionInfo, prefix: string) => {
-    const key = `${prefix}:${session.date}-${session.topic}`;
+    const key = prefix + ':' + session.date + '-' + session.topic;
     return (
       <SessionCard
         key={key}
         session={session}
+        lang={lang}
         confirming={confirming === key}
         busy={busy}
         onConfirm={() => setConfirming(key)}
@@ -192,67 +327,89 @@ export function FeedAdmin({ initialReport }: Props) {
   };
 
   return (
-    <div className="mx-auto max-w-4xl">
-      <p className="mb-4 text-xs text-zinc-500 light:text-zinc-400">
-        Directorio del feed:{' '}
-        <code className="text-zinc-400 light:text-zinc-600">{report.outputDir}</code>
+    <div>
+      <p className="mb-4 font-mono text-[10px] uppercase tracking-[0.08em] text-[var(--bh-muted)]">
+        {copy.outputDir}:{' '}
+        <span className="normal-case tracking-normal text-[var(--bh-text)]">{report.outputDir}</span>
       </p>
 
-      <div className={WARNING_CLASS}>
-        <strong className="font-semibold">El borrado es permanente.</strong> Los archivos se eliminan
-        del disco con <code>unlink</code>; no hay papelera. Hermes solo los volverá a generar si el
-        cron se ejecuta de nuevo para ese día.
+      <div className="mb-6 border-l-2 border-l-vermilion bg-[var(--bh-surface-2)] px-4 py-3">
+        <p className="font-mono text-[10px] uppercase tracking-[0.16em] text-vermilion">
+          {copy.warningTitle}
+        </p>
+        <p className="mt-1 text-sm text-[var(--bh-text)]">{copy.warningBody}</p>
       </div>
 
-      <div className="mb-6 flex flex-wrap gap-3 text-sm">
-        <Stat label="sesiones" value={String(report.totals.sessions)} tone="neutral" />
+      <dl className="mb-6 grid grid-cols-2 gap-2 sm:grid-cols-4">
+        <Stat label={t(lang, 'admin.sessions')} value={String(report.totals.sessions)} tone="neutral" />
         <Stat
-          label="runs incompletos"
+          label={copy.incompleteRuns}
           value={String(report.totals.incomplete)}
           tone={report.totals.incomplete > 0 ? 'danger' : 'success'}
         />
         <Stat
-          label="archivos basura"
+          label={copy.junkFiles}
           value={String(report.totals.leftoverFiles)}
           tone={report.totals.leftoverFiles > 0 ? 'warn' : 'success'}
         />
         <Stat
-          label="recuperables"
+          label={copy.reclaimable}
           value={formatBytes(incompleteBytes + report.totals.leftoverBytes)}
           tone="neutral"
         />
-      </div>
+      </dl>
 
-      {error && <p className={ERROR_CLASS}>No se pudo eliminar: {error}</p>}
+      {error && (
+        <p
+          role="alert"
+          className="mb-4 rounded-[3px] border border-red-500/50 bg-red-500/10 px-3 py-2 text-sm text-red-400 light:text-red-700"
+        >
+          {copy.removeError}: {error}
+        </p>
+      )}
       {notice && (
-        <p className="mb-4 rounded-md border border-emerald-900/50 bg-emerald-900/20 px-3 py-2 text-sm text-emerald-300 light:border-emerald-300 light:bg-emerald-50 light:text-emerald-700">
+        <p
+          role="status"
+          className="mb-4 rounded-[3px] border border-emerald-500/50 bg-emerald-500/10 px-3 py-2 text-sm text-emerald-400 light:text-emerald-700"
+        >
           {notice}
         </p>
       )}
 
       {sections.cleanBanner && (
-        <p className="mb-10 rounded-xl border border-emerald-900/50 bg-emerald-900/10 px-4 py-8 text-center text-sm text-emerald-300 light:border-emerald-300 light:bg-emerald-50 light:text-emerald-700">
-          El feed está limpio: no hay runs incompletos ni basura acumulada. Abajo tienes todas las
-          sesiones, por si quieres borrar alguna.
+        <p className="mb-10 rounded-[4px] border border-emerald-500/40 bg-emerald-500/5 px-4 py-8 text-center text-sm text-emerald-400 light:text-emerald-700">
+          {copy.cleanBanner}
         </p>
       )}
 
       {sections.incomplete && (
         <section className="mb-10">
-          <h2 className="mb-3 text-lg font-semibold">
-            Runs incompletos{' '}
-            <span className="text-zinc-500 light:text-zinc-400">({report.incomplete.length})</span>
-          </h2>
-          <div className="space-y-3">
-            {report.incomplete.map((s) => renderSession(s, 'incomplete'))}
+          <div className="mb-3 border-b border-[var(--bh-border)] pb-2">
+            <p className="font-mono text-[10px] uppercase tracking-[0.22em] text-vermilion">01</p>
+            <h2 className="mt-1 font-display text-xl font-semibold tracking-tight text-[var(--bh-text)]">
+              {t(lang, 'admin.incompleteTitle')}{' '}
+              <span className="font-mono text-sm font-normal text-[var(--bh-muted)]">
+                ({report.incomplete.length})
+              </span>
+            </h2>
+            <p className="mt-1 text-xs text-[var(--bh-muted)]">{t(lang, 'admin.incompleteHint')}</p>
+          </div>
+          <div className="space-y-2">
+            {report.incomplete.map((session) => renderSession(session, 'incomplete'))}
           </div>
         </section>
       )}
 
       {sections.junk && (
         <section className="mb-10">
-          <h2 className="mb-3 text-lg font-semibold">Basura acumulada</h2>
-          <div className="divide-y divide-zinc-800 rounded-xl border border-zinc-800 light:divide-zinc-200 light:border-zinc-200">
+          <div className="mb-3 border-b border-[var(--bh-border)] pb-2">
+            <p className="font-mono text-[10px] uppercase tracking-[0.22em] text-vermilion">02</p>
+            <h2 className="mt-1 font-display text-xl font-semibold tracking-tight text-[var(--bh-text)]">
+              {t(lang, 'admin.junkTitle')}
+            </h2>
+            <p className="mt-1 text-xs text-[var(--bh-muted)]">{t(lang, 'admin.junkHint')}</p>
+          </div>
+          <div className="divide-y divide-[var(--bh-border)] overflow-hidden rounded-[4px] border border-[var(--bh-border)] bg-[var(--bh-surface)]">
             {junkRows.map((row) =>
               // Rows with nothing to delete stay hidden: only real junk needs a button.
               row.files.length > 0 && (
@@ -262,6 +419,7 @@ export function FeedAdmin({ initialReport }: Props) {
                   hint={row.hint}
                   files={row.files}
                   bytes={row.bytes}
+                  lang={lang}
                   confirming={confirming === row.key}
                   busy={busy}
                   onConfirm={() => setConfirming(row.key)}
@@ -278,35 +436,53 @@ export function FeedAdmin({ initialReport }: Props) {
           delete any session, so it must survive a fully clean feed. */}
       {sections.inventory && (
         <section>
-          <div className="mb-3 flex flex-col gap-3 sm:flex-row sm:items-center sm:justify-between">
-            <h2 className="text-lg font-semibold">
-              Todas las sesiones{' '}
-              <span className="text-zinc-500 light:text-zinc-400">({report.totals.sessions})</span>
-            </h2>
-            <input
-              type="text"
-              value={query}
-              onChange={(e) => setQuery(e.target.value)}
-              placeholder="Filtrar por fecha o topic…"
-              aria-label="Filtrar sesiones"
-              className="w-full rounded-md border border-zinc-700 bg-zinc-900 px-3 py-1.5 text-sm text-zinc-100 placeholder:text-zinc-500 sm:w-64 light:border-zinc-300 light:bg-white light:text-zinc-900 light:placeholder:text-zinc-400"
-            />
+          <div className="mb-3 flex flex-col gap-3 border-b border-[var(--bh-border)] pb-3 sm:flex-row sm:items-end sm:justify-between">
+            <div>
+              <p className="font-mono text-[10px] uppercase tracking-[0.22em] text-vermilion">03</p>
+              <h2 className="mt-1 font-display text-xl font-semibold tracking-tight text-[var(--bh-text)]">
+                {t(lang, 'admin.inventoryTitle')}{' '}
+                <span className="font-mono text-sm font-normal text-[var(--bh-muted)]">
+                  ({report.totals.sessions})
+                </span>
+              </h2>
+              <p className="mt-1 max-w-xl text-xs text-[var(--bh-muted)]">
+                {t(lang, 'admin.inventoryHint')}
+              </p>
+            </div>
+            <label className="flex w-full flex-col gap-1 sm:w-64">
+              <span className="sr-only">{copy.filterLabel}</span>
+              <input
+                type="text"
+                value={query}
+                onChange={(e) => setQuery(e.target.value)}
+                placeholder={copy.filterPlaceholder}
+                aria-label={copy.filterLabel}
+                className="w-full rounded-[3px] border border-[var(--bh-border-strong)] bg-[var(--bh-bg)] px-3 py-1.5 text-sm text-[var(--bh-text)] placeholder:text-[var(--bh-muted)] focus:border-vermilion focus:outline-none focus:ring-2 focus:ring-vermilion/25"
+              />
+            </label>
           </div>
-          <p className="mb-3 text-xs text-zinc-500 light:text-zinc-400">
-            Incluye las sesiones completas y las incompletas: los badges indican el estado de cada
-            una.
-            {query.trim() && ` ${visibleSessions.length} de ${allSessions.length} coinciden.`}
+          <p className="mb-3 font-mono text-[10px] uppercase tracking-[0.06em] text-[var(--bh-muted)]">
+            {query.trim()
+              ? fill(copy.matchInfo, {
+                  shown: visibleSessions.length,
+                  total: allSessions.length,
+                }) + ' '
+              : ''}
             {sessionPage.items.length > 0 &&
-              ` Mostrando ${sessionPage.from}–${sessionPage.to} de ${sessionPage.total}.`}
+              fill(copy.showing, {
+                from: sessionPage.from,
+                to: sessionPage.to,
+                total: sessionPage.total,
+              })}
           </p>
           {visibleSessions.length === 0 ? (
-            <p className="rounded-xl border border-zinc-800 px-4 py-8 text-center text-sm text-zinc-500 light:border-zinc-200 light:text-zinc-400">
-              Ninguna sesión coincide con «{query.trim()}».
+            <p className="rounded-[4px] border border-[var(--bh-border)] px-4 py-8 text-center text-sm text-[var(--bh-muted)]">
+              {fill(copy.noMatch, { query: query.trim() })}
             </p>
           ) : (
             <>
-              <div className="space-y-3">
-                {sessionPage.items.map((s) => renderSession(s, 'all'))}
+              <div className="space-y-2">
+                {sessionPage.items.map((session) => renderSession(session, 'all'))}
               </div>
               <Pagination
                 page={sessionPage.page}
@@ -331,22 +507,25 @@ function Stat({
   tone: 'neutral' | 'danger' | 'warn' | 'success';
 }) {
   const toneClass = {
-    neutral: 'text-zinc-100 light:text-zinc-900',
-    danger: 'text-red-400',
-    warn: 'text-amber-400',
-    success: 'text-emerald-400',
+    neutral: 'text-[var(--bh-text)]',
+    danger: 'text-red-400 light:text-red-700',
+    warn: 'text-amber-500 light:text-amber-700',
+    success: 'text-emerald-400 light:text-emerald-700',
   }[tone];
 
   return (
-    <span className="rounded-lg border border-zinc-800 bg-zinc-900 px-4 py-2 light:border-zinc-200 light:bg-white">
-      <span className={`text-lg font-bold ${toneClass}`}>{value}</span>
-      <span className="ml-1 text-zinc-400 light:text-zinc-500">{label}</span>
-    </span>
+    <div className="bh-card px-3 py-2.5">
+      <dt className="font-mono text-[9px] uppercase tracking-[0.12em] text-[var(--bh-muted)]">
+        {label}
+      </dt>
+      <dd className={'font-display text-xl font-semibold tabular-nums ' + toneClass}>{value}</dd>
+    </div>
   );
 }
 
 function SessionCard({
   session,
+  lang,
   confirming,
   busy,
   onConfirm,
@@ -354,65 +533,74 @@ function SessionCard({
   onDelete,
 }: {
   session: FeedSessionInfo;
+  lang: BaseLanguage;
   confirming: boolean;
   busy: boolean;
   onConfirm: () => void;
   onCancel: () => void;
   onDelete: () => void;
 }) {
+  const copy = COPY[lang];
   return (
-    <div className="rounded-xl border border-zinc-800 bg-zinc-900 p-4 light:border-zinc-200 light:bg-white">
+    <article
+      className={
+        session.complete
+          ? 'bh-card p-4'
+          : 'rounded-[4px] border border-[var(--bh-border)] border-l-2 border-l-red-500 bg-[var(--bh-surface)] p-4'
+      }
+    >
       <div className="flex items-start justify-between gap-3">
         <div className="min-w-0 flex-1">
           <div className="flex flex-wrap items-center gap-2">
-            <span className="font-mono text-sm text-zinc-400 light:text-zinc-500">{session.date}</span>
-            <span className="font-semibold text-zinc-100 light:text-zinc-900">{session.topic}</span>
+            <span className="font-mono text-[11px] tabular-nums text-[var(--bh-muted)]">
+              {session.date}
+            </span>
+            <span className="font-display text-base font-semibold tracking-tight text-[var(--bh-text)]">
+              {session.topic}
+            </span>
             {session.declaredByHermes && (
-              <span className="rounded-full bg-indigo-900/40 px-2 py-0.5 text-xs font-medium text-indigo-300 light:bg-indigo-100 light:text-indigo-700">
-                declarada por hermes
-              </span>
+              <span className="bh-tag">{t(lang, 'admin.declaredByHermes')}</span>
             )}
             {session.issues.map((issue) => (
               <span
                 key={issue}
-                className={`rounded-full px-2 py-0.5 text-xs font-medium ${
+                className={
                   CRITICAL_ISSUES.has(issue)
-                    ? 'bg-red-900/40 text-red-300 light:bg-red-100 light:text-red-700'
-                    : 'bg-amber-900/40 text-amber-300 light:bg-amber-100 light:text-amber-700'
-                }`}
+                    ? 'rounded-[2px] border border-red-500/50 bg-red-500/10 px-1.5 py-0.5 font-mono text-[9px] font-semibold uppercase tracking-[0.1em] text-red-400 light:text-red-700'
+                    : 'rounded-[2px] border border-amber-500/50 bg-amber-500/10 px-1.5 py-0.5 font-mono text-[9px] font-semibold uppercase tracking-[0.1em] text-amber-500 light:text-amber-700'
+                }
               >
-                {ISSUE_LABELS[issue]}
+                {t(lang, ISSUE_LABEL_KEYS[issue])}
               </span>
             ))}
           </div>
 
-          <div className="mt-2 flex flex-wrap items-center gap-x-2 gap-y-1 text-xs text-zinc-500 light:text-zinc-400">
+          <p className="mt-2 flex flex-wrap items-center gap-x-2 gap-y-1 font-mono text-[10px] uppercase tracking-[0.06em] text-[var(--bh-muted)]">
             <span>
-              {countLabel(session.files.length, 'archivo', 'archivos')} · {formatBytes(session.bytes)}
+              {copy.files(session.files.length)} · {formatBytes(session.bytes)}
             </span>
-            <span>·</span>
-            <span>{countLabel(session.audioParts, 'parte de audio', 'partes de audio')}</span>
-          </div>
+            <span aria-hidden="true">·</span>
+            <span>{copy.audioParts(session.audioParts)}</span>
+          </p>
 
           {session.siblingTopic && (
-            <p className="mt-2 text-xs text-emerald-400 light:text-emerald-600">
-              ↳ El run bueno de este día es{' '}
-              <span className="font-mono">{session.siblingTopic}</span>
+            <p className="mt-2 font-mono text-[10px] uppercase tracking-[0.05em] text-emerald-400 light:text-emerald-700">
+              ↳ {t(lang, 'admin.sibling', { topic: session.siblingTopic })}
             </p>
           )}
           {!session.complete && !session.siblingTopic && (
-            <p className="mt-2 text-xs text-amber-400 light:text-amber-600">
-              ↳ No hay ninguna sesión completa este día
+            <p className="mt-2 font-mono text-[10px] uppercase tracking-[0.05em] text-amber-500 light:text-amber-700">
+              ↳ {copy.noSibling}
             </p>
           )}
 
           <details className="mt-2">
-            <summary className="cursor-pointer text-xs text-zinc-500 hover:text-zinc-300 light:text-zinc-400 light:hover:text-zinc-600">
-              Ver archivos ({session.files.length})
+            <summary className="cursor-pointer font-mono text-[10px] uppercase tracking-[0.08em] text-[var(--bh-muted)] transition hover:text-vermilion">
+              {copy.viewFiles(session.files.length)}
             </summary>
             <ul className="mt-1 space-y-0.5">
               {session.files.map((file) => (
-                <li key={file} className="font-mono text-xs text-zinc-500 light:text-zinc-400">
+                <li key={file} className="font-mono text-[10px] text-[var(--bh-muted)]">
                   {file}
                 </li>
               ))}
@@ -420,39 +608,31 @@ function SessionCard({
           </details>
         </div>
 
-        <div className="shrink-0">
-          {confirming ? (
-            <div className="flex flex-col items-end gap-1">
-              <span className="text-xs text-red-400">¿Borrar {session.files.length} archivos?</span>
-              <div className="flex items-center gap-1">
-                <button
-                  onClick={onDelete}
-                  disabled={busy}
-                  className="rounded-md bg-red-600 px-2.5 py-1.5 text-xs font-semibold text-white hover:bg-red-700 disabled:opacity-50"
-                >
-                  Sí, borrar
-                </button>
-                <button
-                  onClick={onCancel}
-                  disabled={busy}
-                  className="rounded-md border border-zinc-700 px-2.5 py-1.5 text-xs text-zinc-300 hover:bg-zinc-800 disabled:opacity-50 light:border-zinc-300 light:text-zinc-700 light:hover:bg-zinc-100"
-                >
-                  No
-                </button>
-              </div>
-            </div>
-          ) : (
-            <button
-              onClick={onConfirm}
-              disabled={busy}
-              className="rounded-md border border-zinc-700 px-3 py-1.5 text-xs text-zinc-400 hover:border-red-600 hover:text-red-400 disabled:opacity-50 light:border-zinc-300 light:text-zinc-500"
-            >
-              Eliminar
+        {!confirming && (
+          <div className="shrink-0">
+            <button type="button" onClick={onConfirm} disabled={busy} className={DANGER_GHOST}>
+              {t(lang, 'common.delete')}
             </button>
-          )}
-        </div>
+          </div>
+        )}
       </div>
-    </div>
+
+      {confirming && (
+        <div className="mt-3 flex flex-wrap items-center justify-between gap-2 border-t border-[var(--bh-border)] pt-3">
+          <span className="min-w-0 text-xs text-red-400 light:text-red-700">
+            {t(lang, 'admin.confirmDelete', { count: session.files.length })}
+          </span>
+          <div className="flex items-center gap-1">
+            <button type="button" onClick={onDelete} disabled={busy} className={DANGER}>
+              {copy.confirmYes}
+            </button>
+            <button type="button" onClick={onCancel} disabled={busy} className={SMALL}>
+              {copy.accept}
+            </button>
+          </div>
+        </div>
+      )}
+    </article>
   );
 }
 
@@ -461,6 +641,7 @@ function JunkRow({
   hint,
   files,
   bytes,
+  lang,
   confirming,
   busy,
   onConfirm,
@@ -471,59 +652,59 @@ function JunkRow({
   hint: string;
   files: string[];
   bytes: number;
+  lang: BaseLanguage;
   confirming: boolean;
   busy: boolean;
   onConfirm: () => void;
   onCancel: () => void;
   onDelete: () => void;
 }) {
+  const copy = COPY[lang];
   return (
-    <div className="flex items-start justify-between gap-3 px-4 py-3">
-      <div className="min-w-0 flex-1">
-        <div className="flex flex-wrap items-center gap-2">
-          <span className="text-sm font-medium text-zinc-200 light:text-zinc-800">{label}</span>
-          <span
-            className={`rounded-full px-2 py-0.5 text-xs font-medium ${
-              files.length > 0
-                ? 'bg-amber-900/40 text-amber-300 light:bg-amber-100 light:text-amber-700'
-                : 'bg-zinc-800 text-zinc-400 light:bg-zinc-100 light:text-zinc-500'
-            }`}
-          >
-            {countLabel(files.length, 'archivo', 'archivos')}
-            {files.length > 0 && bytes > 0 && ` · ${formatBytes(bytes)}`}
-          </span>
+    <>
+      <div className="flex items-start justify-between gap-3 px-4 py-3">
+        <div className="min-w-0 flex-1">
+          <div className="flex flex-wrap items-center gap-2">
+            <span className="font-mono text-[11px] font-semibold uppercase tracking-[0.06em] text-[var(--bh-text)]">
+              {label}
+            </span>
+            <span
+              className={
+                files.length > 0
+                  ? 'rounded-[2px] border border-amber-500/50 bg-amber-500/10 px-1.5 py-0.5 font-mono text-[9px] font-semibold uppercase tracking-[0.1em] text-amber-500 light:text-amber-700'
+                  : 'bh-tag'
+              }
+            >
+              {copy.files(files.length)}
+              {files.length > 0 && bytes > 0 && ' · ' + formatBytes(bytes)}
+            </span>
+          </div>
+          <p className="mt-1 text-xs text-[var(--bh-muted)]">{hint}</p>
         </div>
-        <p className="mt-1 text-xs text-zinc-500 light:text-zinc-400">{hint}</p>
-      </div>
 
-      <div className="shrink-0">
-        {confirming ? (
-          <div className="flex items-center gap-1">
-            <button
-              onClick={onDelete}
-              disabled={busy}
-              className="rounded-md bg-red-600 px-2.5 py-1.5 text-xs font-semibold text-white hover:bg-red-700 disabled:opacity-50"
-            >
-              Sí, borrar {files.length}
-            </button>
-            <button
-              onClick={onCancel}
-              disabled={busy}
-              className="rounded-md border border-zinc-700 px-2.5 py-1.5 text-xs text-zinc-300 hover:bg-zinc-800 disabled:opacity-50 light:border-zinc-300 light:text-zinc-700 light:hover:bg-zinc-100"
-            >
-              No
+        {!confirming && (
+          <div className="shrink-0">
+            <button type="button" onClick={onConfirm} disabled={busy} className={SMALL}>
+              {copy.deleteAll}
             </button>
           </div>
-        ) : (
-          <button
-            onClick={onConfirm}
-            disabled={busy}
-            className="rounded-md border border-zinc-700 px-3 py-1.5 text-xs text-zinc-400 hover:border-red-600 hover:text-red-400 disabled:opacity-50 light:border-zinc-300 light:text-zinc-500"
-          >
-            Eliminar todo
-          </button>
         )}
       </div>
-    </div>
+      {confirming && (
+        <div className="mx-4 mb-3 flex flex-wrap items-center justify-between gap-2 border-t border-[var(--bh-border)] pt-3">
+          <span className="min-w-0 text-xs text-red-400 light:text-red-700">
+            {t(lang, 'admin.confirmDelete', { count: files.length })}
+          </span>
+          <div className="flex items-center gap-1">
+            <button type="button" onClick={onDelete} disabled={busy} className={DANGER}>
+              {copy.confirmYes}
+            </button>
+            <button type="button" onClick={onCancel} disabled={busy} className={SMALL}>
+              {copy.accept}
+            </button>
+          </div>
+        </div>
+      )}
+    </>
   );
 }

@@ -1,9 +1,13 @@
 import { useState, useMemo, useCallback } from 'react';
 import type { Vocabulary, VocabularyPatch } from '../types/vocabulary';
+import type { BaseLanguage } from '../lib/preferences';
 import { isLearned, normalizeOptionalText, VOCAB_MAX_LENGTH } from '../lib/vocabulary';
+import { t } from '../lib/i18n';
 
 interface Props {
   initialWords: Vocabulary[];
+  /** Idioma base de la interfaz; por defecto español. */
+  lang?: BaseLanguage;
 }
 
 type Filter = 'all' | 'learning' | 'learned';
@@ -11,31 +15,69 @@ type Filter = 'all' | 'learning' | 'learned';
 /** Guarda un cambio; devuelve null si salió bien o el mensaje de error a mostrar. */
 type SaveFn = (id: string, patch: VocabularyPatch) => Promise<string | null>;
 
-const FILTERS: { key: Filter; label: string }[] = [
-  { key: 'all', label: 'Todas' },
-  { key: 'learning', label: 'Aprendiendo' },
-  { key: 'learned', label: 'Aprendidas' },
+const FILTERS: { key: Filter; labelKey: 'vocab.filterAll' | 'vocab.filterLearning' | 'vocab.filterLearned' }[] = [
+  { key: 'all', labelKey: 'vocab.filterAll' },
+  { key: 'learning', labelKey: 'vocab.filterLearning' },
+  { key: 'learned', labelKey: 'vocab.filterLearned' },
 ];
 
-const HINT_TRANSLATION = 'Necesaria para practicar ES→DE y Mezclado.';
+/**
+ * Etiquetas de estado y microcopy que el diccionario compartido (src/lib/i18n.ts,
+ * otro carril) aún no expone; bilingües para no dejar la tabla a medias.
+ */
+const COPY: Record<
+  BaseLanguage,
+  {
+    due: string;
+    learned: string;
+    never: string;
+    noTranslation: string;
+    translationHint: string;
+    noMatch: string;
+    translationPlaceholder: string;
+    contextPlaceholder: string;
+  }
+> = {
+  es: {
+    due: 'Pendiente',
+    learned: 'Aprendida',
+    never: 'Sin repasar',
+    noTranslation: 'Sin traducción',
+    translationHint: 'Necesaria para practicar ES→DE y Mezclado.',
+    noMatch: 'No hay palabras que coincidan con el filtro.',
+    translationPlaceholder: 'Ej.: casa',
+    contextPlaceholder: 'Frase de ejemplo',
+  },
+  en: {
+    due: 'Due',
+    learned: 'Learned',
+    never: 'Not reviewed',
+    noTranslation: 'No translation',
+    translationHint: 'Needed to practise EN→DE and Mixed.',
+    noMatch: 'No words match the filter.',
+    translationPlaceholder: 'E.g.: house',
+    contextPlaceholder: 'Example sentence',
+  },
+};
 
-const FIELD_CLASS =
-  'w-full rounded-md border border-zinc-700 bg-zinc-900 px-3 py-2 text-sm text-zinc-100 placeholder:text-zinc-500 focus:border-indigo-500 focus:outline-none light:border-zinc-300 light:bg-white light:text-zinc-900 light:placeholder:text-zinc-400';
+const RTF: Record<BaseLanguage, Intl.RelativeTimeFormat> = {
+  es: new Intl.RelativeTimeFormat('es', { numeric: 'auto' }),
+  en: new Intl.RelativeTimeFormat('en', { numeric: 'auto' }),
+};
 
-/** Fecha relativa compacta: "hoy", "en 3d", "hace 2d", o YYYY-MM-DD. */
-function relativeDue(dueAt: number | null, now: number): string {
-  if (dueAt === null) return 'sin repasar';
-  const DAY = 86_400_000;
-  const diff = Math.round((dueAt - now) / DAY);
-  if (diff === 0) return 'hoy';
-  if (diff === 1) return 'mañana';
-  if (diff > 1 && diff < 30) return `en ${diff}d`;
-  if (diff === -1) return 'ayer';
-  if (diff < 0 && diff > -30) return `hace ${-diff}d`;
-  return new Date(dueAt).toISOString().slice(0, 10);
-}
+const FIELD =
+  'w-full rounded-[3px] border border-[var(--bh-border-strong)] bg-[var(--bh-bg)] px-3 py-2 text-sm text-[var(--bh-text)] placeholder:text-[var(--bh-muted)] focus:border-vermilion focus:outline-none focus:ring-2 focus:ring-vermilion/25';
 
-export function VocabManager({ initialWords }: Props) {
+const SMALL =
+  'inline-flex items-center justify-center rounded-[3px] border border-[var(--bh-border-strong)] bg-[var(--bh-surface-2)] px-3 py-1.5 font-mono text-[10px] font-medium uppercase tracking-[0.09em] text-[var(--bh-text)] transition hover:border-vermilion hover:text-vermilion disabled:cursor-not-allowed disabled:opacity-45 focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-vermilion';
+
+const DANGER_GHOST =
+  'inline-flex items-center justify-center rounded-[3px] border border-[var(--bh-border-strong)] px-3 py-1.5 font-mono text-[10px] font-medium uppercase tracking-[0.09em] text-[var(--bh-muted)] transition hover:border-red-500 hover:text-red-400 light:hover:text-red-700 disabled:cursor-not-allowed disabled:opacity-45 focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-red-500';
+
+const DANGER =
+  'inline-flex items-center justify-center rounded-[3px] border border-red-500 bg-red-500 px-3 py-1.5 font-mono text-[10px] font-semibold uppercase tracking-[0.09em] text-white transition hover:bg-red-600 disabled:cursor-not-allowed disabled:opacity-50 focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-red-500';
+
+export function VocabManager({ initialWords, lang = 'es' }: Props) {
   const [words, setWords] = useState<Vocabulary[]>(initialWords);
   const [query, setQuery] = useState('');
   const [filter, setFilter] = useState<Filter>('all');
@@ -43,44 +85,46 @@ export function VocabManager({ initialWords }: Props) {
   const [editingId, setEditingId] = useState<string | null>(null);
   const [error, setError] = useState<string | null>(null);
 
+  const copy = COPY[lang];
+
   const counts = useMemo(() => {
     let learned = 0;
-    for (const w of words) if (isLearned(w)) learned++;
+    for (const word of words) if (isLearned(word)) learned++;
     return { total: words.length, learned, learning: words.length - learned };
   }, [words]);
 
   const filtered = useMemo(() => {
     const q = query.trim().toLowerCase();
-    return words.filter((w) => {
-      if (filter === 'learned' && !isLearned(w)) return false;
-      if (filter === 'learning' && isLearned(w)) return false;
+    return words.filter((word) => {
+      if (filter === 'learned' && !isLearned(word)) return false;
+      if (filter === 'learning' && isLearned(word)) return false;
       if (!q) return true;
       return (
-        w.word.toLowerCase().includes(q) ||
-        (w.translation?.toLowerCase().includes(q) ?? false)
+        word.word.toLowerCase().includes(q) ||
+        (word.translation?.toLowerCase().includes(q) ?? false)
       );
     });
   }, [words, query, filter]);
 
-  const handleDelete = useCallback(async (w: Vocabulary) => {
-    // Delete optimista: quito la tarjeta y la reintegro si falla.
-    setWords((prev) => prev.filter((x) => x.id !== w.id));
+  const handleDelete = useCallback(async (word: Vocabulary) => {
+    // Delete optimista: quito la fila y la reintegro si falla.
+    setWords((prev) => prev.filter((x) => x.id !== word.id));
     setConfirmingId(null);
     setError(null);
     try {
-      const res = await fetch(`/api/vocabulary/${w.id}`, { method: 'DELETE' });
+      const res = await fetch(`/api/vocabulary/${word.id}`, { method: 'DELETE' });
       if (!res.ok && res.status !== 204) throw new Error(`Error ${res.status}`);
     } catch (e) {
       setWords((prev) => {
         // Reintegro en su posición original (created_at DESC).
-        const next = [...prev, w].sort((a, b) => b.created_at - a.created_at);
+        const next = [...prev, word].sort((a, b) => b.created_at - a.created_at);
         return next;
       });
-      setError(e instanceof Error ? e.message : 'No se pudo eliminar.');
+      setError(e instanceof Error ? e.message : t(lang, 'common.error'));
     }
-  }, []);
+  }, [lang]);
 
-  // Guardado no optimista: la tarjeta cambia cuando el servidor responde con la palabra.
+  // Guardado no optimista: la fila cambia cuando el servidor responde con la palabra.
   const handleSave = useCallback(
     async (id: string, patch: VocabularyPatch): Promise<string | null> => {
       try {
@@ -89,189 +133,227 @@ export function VocabManager({ initialWords }: Props) {
           headers: { 'Content-Type': 'application/json' },
           body: JSON.stringify(patch),
         });
-        if (res.status === 404) return 'Esta palabra ya no existe.';
-        if (!res.ok) return `No se pudo guardar (error ${res.status}).`;
+        if (!res.ok) return t(lang, 'common.error');
         const updated = (await res.json()) as Vocabulary;
         setWords((prev) => prev.map((x) => (x.id === updated.id ? updated : x)));
         setEditingId((cur) => (cur === id ? null : cur));
         return null;
       } catch {
-        return 'No se pudo guardar. Revisa la conexión e inténtalo de nuevo.';
+        return t(lang, 'common.error');
       }
     },
-    [],
+    [lang],
   );
 
   return (
-    <div className="mx-auto max-w-3xl">
+    <div>
       {/* Conteos */}
-      <div className="mb-6 flex flex-wrap gap-3 text-sm">
-        <span className="rounded-lg border border-zinc-800 bg-zinc-900 px-4 py-2 light:border-zinc-200 light:bg-white">
-          <span className="text-lg font-bold text-zinc-100 light:text-zinc-900">{counts.total}</span>
-          <span className="ml-1 text-zinc-400 light:text-zinc-500">total</span>
-        </span>
-        <span className="rounded-lg border border-zinc-800 bg-zinc-900 px-4 py-2 light:border-zinc-200 light:bg-white">
-          <span className="text-lg font-bold text-amber-400">{counts.learning}</span>
-          <span className="ml-1 text-zinc-400 light:text-zinc-500">aprendiendo</span>
-        </span>
-        <span className="rounded-lg border border-zinc-800 bg-zinc-900 px-4 py-2 light:border-zinc-200 light:bg-white">
-          <span className="text-lg font-bold text-emerald-400">{counts.learned}</span>
-          <span className="ml-1 text-zinc-400 light:text-zinc-500">aprendidas</span>
-        </span>
-      </div>
-
-      {/* Buscador + pestañas */}
-      <div className="mb-6 flex flex-col gap-3 sm:flex-row sm:items-center sm:justify-between">
-        <input
-          type="text"
-          value={query}
-          onChange={(e) => setQuery(e.target.value)}
-          placeholder="Buscar palabra o traducción…"
-          className="w-full rounded-md border border-zinc-700 bg-zinc-900 px-4 py-2 text-zinc-100 placeholder:text-zinc-500 sm:w-72 light:border-zinc-300 light:bg-white light:text-zinc-900 light:placeholder:text-zinc-400"
-        />
-        <div className="flex gap-1 self-start rounded-lg border border-zinc-800 p-1 light:border-zinc-200">
-          {FILTERS.map(({ key, label }) => (
-            <button
-              key={key}
-              onClick={() => setFilter(key)}
-              aria-pressed={filter === key}
-              className={`rounded-md px-3 py-1.5 text-sm font-medium transition ${
-                filter === key
-                  ? 'bg-indigo-500 text-white'
-                  : 'text-zinc-400 hover:text-zinc-200 light:text-zinc-500 light:hover:text-zinc-700'
-              }`}
+      <dl className="mb-5 grid grid-cols-3 gap-2">
+        {[
+          { key: 'all', label: t(lang, 'vocab.filterAll'), value: counts.total, accent: false },
+          { key: 'learning', label: t(lang, 'vocab.filterLearning'), value: counts.learning, accent: false },
+          { key: 'learned', label: t(lang, 'vocab.filterLearned'), value: counts.learned, accent: true },
+        ].map((tile) => (
+          <div
+            key={tile.key}
+            className="bh-card px-3 py-2.5"
+          >
+            <dt className="font-mono text-[9px] uppercase tracking-[0.14em] text-[var(--bh-muted)]">
+              {tile.label}
+            </dt>
+            <dd
+              className={
+                tile.accent
+                  ? 'font-display text-xl font-semibold tabular-nums text-emerald-400 light:text-emerald-700'
+                  : 'font-display text-xl font-semibold tabular-nums text-[var(--bh-text)]'
+              }
             >
-              {label}
-            </button>
-          ))}
+              {tile.value}
+            </dd>
+          </div>
+        ))}
+      </dl>
+
+      {/* Buscador + filtros */}
+      <div className="mb-5 flex flex-col gap-3 sm:flex-row sm:items-center sm:justify-between">
+        <label className="flex w-full items-center gap-2 sm:w-80">
+          <span className="sr-only">{t(lang, 'common.search')}</span>
+          <input
+            type="text"
+            value={query}
+            onChange={(e) => setQuery(e.target.value)}
+            placeholder={t(lang, 'vocab.searchPlaceholder')}
+            className={FIELD}
+          />
+        </label>
+        <div className="flex gap-1 self-start rounded-[3px] border border-[var(--bh-border)] bg-[var(--bh-surface-2)] p-1">
+          {FILTERS.map(({ key, labelKey }) => {
+            const active = filter === key;
+            return (
+              <button
+                key={key}
+                type="button"
+                onClick={() => setFilter(key)}
+                aria-pressed={active}
+                className={
+                  active
+                    ? 'rounded-[2px] bg-vermilion px-3 py-1.5 font-mono text-[10px] font-semibold uppercase tracking-[0.08em] text-[var(--bh-accent-fg)] focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-vermilion'
+                    : 'rounded-[2px] px-3 py-1.5 font-mono text-[10px] font-medium uppercase tracking-[0.08em] text-[var(--bh-muted)] transition hover:text-[var(--bh-text)] focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-vermilion'
+                }
+              >
+                {t(lang, labelKey)}
+              </button>
+            );
+          })}
         </div>
       </div>
 
       {error && (
-        <p className="mb-4 rounded-md border border-red-900/50 bg-red-900/20 px-3 py-2 text-sm text-red-300">
+        <p
+          role="alert"
+          className="mb-4 rounded-[3px] border border-red-500/50 bg-red-500/10 px-3 py-2 text-sm text-red-400 light:text-red-700"
+        >
           {error}
         </p>
       )}
 
-      {/* Lista */}
+      {/* Tabla / lista */}
       {filtered.length === 0 ? (
-        <p className="py-12 text-center text-zinc-500 light:text-zinc-400">
-          {words.length === 0
-            ? 'Aún no has guardado palabras. Selecciona texto en una sesión y guárdalo desde el asistente.'
-            : 'No hay palabras que coincidan con el filtro.'}
-        </p>
-      ) : (
-        <div className="space-y-3">
-          {filtered.map((w) => (
-            <VocabCard
-              key={w.id}
-              word={w}
-              confirming={confirmingId === w.id}
-              editing={editingId === w.id}
-              onConfirm={() => setConfirmingId(w.id)}
-              onCancelConfirm={() => setConfirmingId(null)}
-              onDelete={() => handleDelete(w)}
-              onStartEdit={() => {
-                setConfirmingId(null);
-                setEditingId(w.id);
-              }}
-              onCancelEdit={() => setEditingId(null)}
-              onSave={handleSave}
-            />
-          ))}
+        <div className="bh-card px-4 py-12 text-center">
+          <p className="text-sm text-[var(--bh-muted)]">
+            {words.length === 0 ? t(lang, 'vocab.empty') : copy.noMatch}
+          </p>
+          {words.length === 0 && (
+            <>
+              <p className="mx-auto mt-1 max-w-sm text-xs text-[var(--bh-muted)]">
+                {t(lang, 'vocab.emptyHint')}
+              </p>
+              <a href="/" className="bh-btn-outline mt-5">
+                {t(lang, 'nav.feed')}
+              </a>
+            </>
+          )}
         </div>
+      ) : (
+        <ul className="divide-y divide-[var(--bh-border)] overflow-hidden rounded-[4px] border border-[var(--bh-border)] bg-[var(--bh-surface)]">
+          {filtered.map((word) =>
+            editingId === word.id ? (
+              <li key={word.id}>
+                <VocabEditor word={word} onSave={handleSave} onCancel={() => setEditingId(null)} lang={lang} />
+              </li>
+            ) : (
+              <li key={word.id}>
+                <VocabRow
+                  word={word}
+                  lang={lang}
+                  confirming={confirmingId === word.id}
+                  onConfirm={() => setConfirmingId(word.id)}
+                  onCancelConfirm={() => setConfirmingId(null)}
+                  onDelete={() => handleDelete(word)}
+                  onStartEdit={() => {
+                    setConfirmingId(null);
+                    setEditingId(word.id);
+                  }}
+                />
+              </li>
+            ),
+          )}
+        </ul>
       )}
     </div>
   );
 }
 
-function VocabCard({
+function VocabRow({
   word,
+  lang,
   confirming,
-  editing,
   onConfirm,
   onCancelConfirm,
   onDelete,
   onStartEdit,
-  onCancelEdit,
-  onSave,
 }: {
   word: Vocabulary;
+  lang: BaseLanguage;
   confirming: boolean;
-  editing: boolean;
   onConfirm: () => void;
   onCancelConfirm: () => void;
   onDelete: () => void;
   onStartEdit: () => void;
-  onCancelEdit: () => void;
-  onSave: SaveFn;
 }) {
-  if (editing) {
-    return <VocabEditor word={word} onSave={onSave} onCancel={onCancelEdit} />;
-  }
-
   const learned = isLearned(word);
-  const now = Date.now();
+  const copy = COPY[lang];
   const hasTranslation = Boolean(word.translation?.trim());
+  const dueLabel =
+    word.due_at === null
+      ? copy.never
+      : RTF[lang].format(Math.round((word.due_at - Date.now()) / 86_400_000), 'day');
 
   return (
-    <div className="rounded-xl border border-zinc-800 bg-zinc-900 p-4 light:border-zinc-200 light:bg-white">
-      <div className="flex items-start justify-between gap-3">
-        <div className="min-w-0 flex-1">
-          <div className="flex flex-wrap items-center gap-2">
-            <span className="text-lg font-semibold text-zinc-100 light:text-zinc-900">{word.word}</span>
-            {hasTranslation ? (
-              <span className="text-zinc-400 light:text-zinc-500">— {word.translation}</span>
-            ) : (
-              <button
-                type="button"
-                onClick={onStartEdit}
-                title={HINT_TRANSLATION}
-                className="text-xs italic text-zinc-500 underline decoration-dotted underline-offset-2 hover:text-indigo-400 light:text-zinc-400 light:hover:text-indigo-600"
-              >
-                sin traducción
-              </button>
-            )}
-            <span
-              className={`rounded-full px-2 py-0.5 text-xs font-medium ${
-                learned
-                  ? 'bg-emerald-900/40 text-emerald-300 light:bg-emerald-100 light:text-emerald-700'
-                  : 'bg-amber-900/40 text-amber-300 light:bg-amber-100 light:text-amber-700'
-              }`}
+    <div className="grid gap-3 px-4 py-3 sm:grid-cols-[minmax(0,1fr)_auto] sm:items-start">
+      <div className="min-w-0">
+        <div className="flex flex-wrap items-baseline gap-2">
+          <span className="font-display text-lg font-semibold tracking-tight text-[var(--bh-text)]">
+            {word.word}
+          </span>
+          {hasTranslation ? (
+            <span className="text-sm text-[var(--bh-muted)]">— {word.translation}</span>
+          ) : (
+            <button
+              type="button"
+              onClick={onStartEdit}
+              title={copy.translationHint}
+              className="font-mono text-[10px] uppercase tracking-[0.06em] text-[var(--bh-muted)] underline decoration-dotted underline-offset-2 transition hover:text-vermilion"
             >
-              {learned ? '✓ Aprendida' : 'Aprendiendo'}
-            </span>
-          </div>
-
-          {word.context && (
-            <p className="mt-1 text-sm italic text-zinc-400 light:text-zinc-500">{word.context}</p>
+              {copy.noTranslation}
+            </button>
           )}
-
-          <div className="mt-2 flex flex-wrap items-center gap-x-3 gap-y-1 text-xs text-zinc-500 light:text-zinc-400">
-            <span>{word.session_date} · {word.session_topic}</span>
-            <span>·</span>
-            <span>
-              {word.due_at === null
-                ? 'sin repasar'
-                : `intervalo ${word.interval_days}d · ${word.repetitions} rep · próxima ${relativeDue(word.due_at, now)}`}
-            </span>
-          </div>
         </div>
 
-        <div className="flex shrink-0 items-center gap-1.5">
+        {word.context && (
+          <p className="mt-1 text-sm italic text-[var(--bh-muted)]">{word.context}</p>
+        )}
+
+        <p className="mt-2 flex flex-wrap items-center gap-x-2 gap-y-1 font-mono text-[10px] uppercase tracking-[0.06em] text-[var(--bh-muted)]">
+          <span>{word.session_date}</span>
+          <span aria-hidden="true">·</span>
+          <span>{word.session_topic}</span>
+          <span aria-hidden="true">·</span>
+          <span title="interval">
+            ↻ {word.interval_days}d
+          </span>
+          <span aria-hidden="true">·</span>
+          <span>{word.repetitions}×</span>
+        </p>
+      </div>
+
+      <div className="flex items-start justify-between gap-3 sm:justify-end">
+        <div className="flex flex-col items-start gap-1 sm:items-end">
+          <span
+            className={
+              learned
+                ? 'rounded-[2px] border border-emerald-500/50 bg-emerald-500/10 px-1.5 py-0.5 font-mono text-[9px] font-semibold uppercase tracking-[0.12em] text-emerald-400 light:text-emerald-700'
+                : 'rounded-[2px] border border-amber-500/50 bg-amber-500/10 px-1.5 py-0.5 font-mono text-[9px] font-semibold uppercase tracking-[0.12em] text-amber-500 light:text-amber-700'
+            }
+          >
+            {learned ? copy.learned : copy.due}
+          </span>
+          <span className="font-mono text-[9px] uppercase tracking-[0.08em] text-[var(--bh-muted)]">
+            {dueLabel}
+          </span>
+        </div>
+
+        <div className="flex shrink-0 flex-wrap items-center justify-end gap-1.5">
           {confirming ? (
             <>
-              <button
-                onClick={onDelete}
-                className="rounded-md bg-red-600 px-2.5 py-1.5 text-xs font-semibold text-white hover:bg-red-700"
-              >
-                ¿Seguro?
+              <span className="font-mono text-[10px] uppercase tracking-[0.06em] text-red-400 light:text-red-700">
+                {t(lang, 'vocab.deleteConfirm')}
+              </span>
+              <button type="button" onClick={onDelete} className={DANGER}>
+                {t(lang, 'common.delete')}
               </button>
-              <button
-                onClick={onCancelConfirm}
-                className="rounded-md border border-zinc-700 px-2.5 py-1.5 text-xs text-zinc-300 hover:bg-zinc-800 light:border-zinc-300 light:text-zinc-700 light:hover:bg-zinc-100"
-              >
-                No
+              <button type="button" onClick={onCancelConfirm} className={SMALL}>
+                {t(lang, 'common.cancel')}
               </button>
             </>
           ) : (
@@ -279,16 +361,13 @@ function VocabCard({
               <button
                 type="button"
                 onClick={onStartEdit}
-                aria-label={`Editar ${word.word}`}
-                className="rounded-md border border-zinc-700 px-3 py-1.5 text-xs text-zinc-400 hover:border-indigo-500 hover:text-indigo-300 light:border-zinc-300 light:text-zinc-500 light:hover:border-indigo-400 light:hover:text-indigo-600"
+                aria-label={`${t(lang, 'common.edit')} ${word.word}`}
+                className={SMALL}
               >
-                Editar
+                {t(lang, 'common.edit')}
               </button>
-              <button
-                onClick={onConfirm}
-                className="rounded-md border border-zinc-700 px-3 py-1.5 text-xs text-zinc-400 hover:border-red-600 hover:text-red-400 light:border-zinc-300 light:text-zinc-500"
-              >
-                Eliminar
+              <button type="button" onClick={onConfirm} className={DANGER_GHOST}>
+                {t(lang, 'common.delete')}
               </button>
             </>
           )}
@@ -303,15 +382,19 @@ function VocabEditor({
   word,
   onSave,
   onCancel,
+  lang,
 }: {
   word: Vocabulary;
   onSave: SaveFn;
   onCancel: () => void;
+  lang: BaseLanguage;
 }) {
   const [translation, setTranslation] = useState(word.translation ?? '');
   const [context, setContext] = useState(word.context ?? '');
   const [saving, setSaving] = useState(false);
   const [saveError, setSaveError] = useState<string | null>(null);
+
+  const copy = COPY[lang];
 
   const submit = async () => {
     if (saving) return;
@@ -340,7 +423,7 @@ function VocabEditor({
 
   return (
     <form
-      aria-label={`Editar ${word.word}`}
+      aria-label={`${t(lang, 'common.edit')} ${word.word}`}
       onSubmit={(e) => {
         e.preventDefault();
         void submit();
@@ -348,36 +431,43 @@ function VocabEditor({
       onKeyDown={(e) => {
         if (e.key === 'Escape') onCancel();
       }}
-      className="rounded-xl border border-indigo-500/40 bg-zinc-900 p-4 light:border-indigo-300 light:bg-white"
+      className="border-l-2 border-l-vermilion bg-[var(--bh-surface-2)] px-4 py-4"
     >
-      <p className="text-lg font-semibold text-zinc-100 light:text-zinc-900">{word.word}</p>
+      <p className="font-display text-lg font-semibold tracking-tight text-[var(--bh-text)]">
+        {word.word}
+      </p>
 
-      <div className="mt-3 space-y-3">
+      <div className="mt-3 grid gap-3 sm:grid-cols-2">
         <div>
           <label className="block">
-            <span className="text-xs font-medium text-zinc-400 light:text-zinc-500">Traducción</span>
+            <span className="mb-1 block font-mono text-[10px] uppercase tracking-[0.16em] text-[var(--bh-muted)]">
+              {t(lang, 'vocab.translation')}
+            </span>
             <input
               type="text"
               value={translation}
               onChange={(e) => setTranslation(e.target.value)}
               maxLength={VOCAB_MAX_LENGTH.translation}
               autoFocus
-              placeholder="Ej.: casa"
-              className={`mt-1 ${FIELD_CLASS}`}
+              placeholder={copy.translationPlaceholder}
+              className={FIELD}
             />
           </label>
-          <p className="mt-1 text-xs text-zinc-500 light:text-zinc-400">{HINT_TRANSLATION}</p>
+          <p className="mt-1 text-xs text-[var(--bh-muted)]">{copy.translationHint}</p>
         </div>
 
         <label className="block">
-          <span className="text-xs font-medium text-zinc-400 light:text-zinc-500">Contexto (opcional)</span>
+          <span className="mb-1 block font-mono text-[10px] uppercase tracking-[0.16em] text-[var(--bh-muted)]">
+            {t(lang, 'vocab.context')}{' '}
+            <span className="normal-case tracking-normal">({t(lang, 'common.optional')})</span>
+          </span>
           <textarea
             value={context}
             onChange={(e) => setContext(e.target.value)}
             maxLength={VOCAB_MAX_LENGTH.context}
             rows={2}
-            placeholder="Frase de ejemplo"
-            className={`mt-1 ${FIELD_CLASS}`}
+            placeholder={copy.contextPlaceholder}
+            className={FIELD}
           />
         </label>
       </div>
@@ -385,26 +475,18 @@ function VocabEditor({
       {saveError && (
         <p
           role="alert"
-          className="mt-3 rounded-md border border-red-900/50 bg-red-900/20 px-3 py-2 text-sm text-red-300"
+          className="mt-3 rounded-[3px] border border-red-500/50 bg-red-500/10 px-3 py-2 text-sm text-red-400 light:text-red-700"
         >
           {saveError}
         </p>
       )}
 
       <div className="mt-4 flex justify-end gap-2">
-        <button
-          type="button"
-          onClick={onCancel}
-          className="rounded-md border border-zinc-700 px-3 py-1.5 text-xs text-zinc-300 hover:bg-zinc-800 light:border-zinc-300 light:text-zinc-700 light:hover:bg-zinc-100"
-        >
-          Cancelar
+        <button type="button" onClick={onCancel} className={SMALL}>
+          {t(lang, 'common.cancel')}
         </button>
-        <button
-          type="submit"
-          disabled={saving}
-          className="rounded-md bg-indigo-500 px-3 py-1.5 text-xs font-semibold text-white hover:bg-indigo-600 disabled:opacity-50"
-        >
-          {saving ? 'Guardando…' : 'Guardar'}
+        <button type="submit" disabled={saving} className="bh-btn-primary">
+          {saving ? t(lang, 'settings.saving') : t(lang, 'common.save')}
         </button>
       </div>
     </form>

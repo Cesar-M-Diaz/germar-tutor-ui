@@ -1,29 +1,31 @@
 import { useState, useEffect, useCallback, useMemo, useRef } from 'react';
 import type { Vocabulary, ReviewGrade } from '../types/vocabulary';
+import type { BaseLanguage } from '../lib/preferences';
+import type { I18nKey } from '../lib/i18n';
+import { t } from '../lib/i18n';
 import { Markdown } from './Markdown';
 import { renderClozeBlank, extractClozeWord } from '../lib/cloze';
+import { applyReview, type SrsState } from '../lib/srs';
 
 interface Props {
   initialWords: Vocabulary[];
+  /** Idioma base de la interfaz; por defecto español para no romper llamadas antiguas. */
+  lang?: BaseLanguage;
 }
 
 type Direction = 'de2es' | 'es2de' | 'mixed';
 
-const GRADES: { grade: ReviewGrade; label: string; className: string }[] = [
-  { grade: 'again', label: 'De nuevo', className: 'bg-red-600 hover:bg-red-700' },
-  { grade: 'hard', label: 'Difícil', className: 'bg-amber-600 hover:bg-amber-700' },
-  { grade: 'good', label: 'Bien', className: 'bg-emerald-600 hover:bg-emerald-700' },
-  { grade: 'easy', label: 'Fácil', className: 'bg-indigo-500 hover:bg-indigo-600' },
+const GRADES: { grade: ReviewGrade; key: I18nKey }[] = [
+  { grade: 'again', key: 'practice.gradeAgain' },
+  { grade: 'hard', key: 'practice.gradeHard' },
+  { grade: 'good', key: 'practice.gradeGood' },
+  { grade: 'easy', key: 'practice.gradeEasy' },
 ];
 
 // Keys 1–4 map to GRADES[0..3] (De nuevo, Difícil, Bien, Fácil).
 const GRADE_KEYS = ['1', '2', '3', '4'];
 
-const DIRECTIONS: { key: Direction; label: string }[] = [
-  { key: 'de2es', label: 'DE → ES' },
-  { key: 'es2de', label: 'ES → DE' },
-  { key: 'mixed', label: 'Mezclado' },
-];
+const DIRECTION_ORDER: Direction[] = ['de2es', 'es2de', 'mixed'];
 
 /** Fisher–Yates shuffle (non-mutating). */
 function shuffle<T>(arr: T[]): T[] {
@@ -35,16 +37,42 @@ function shuffle<T>(arr: T[]): T[] {
   return out;
 }
 
-export function PracticeDeck({ initialWords }: Props) {
+function hashString(s: string): number {
+  let h = 0;
+  for (let i = 0; i < s.length; i++) {
+    h = (h * 31 + s.charCodeAt(i)) | 0;
+  }
+  return Math.abs(h);
+}
+
+/** Etiquetas de dirección: la traducción de la tarjeta está en el idioma base. */
+function directionLabels(lang: BaseLanguage): Record<Direction, string> {
+  const forward =
+    lang === 'en' ? t(lang, 'practice.directionDeEn') : t(lang, 'practice.directionDeEs');
+  const inverse =
+    lang === 'en' ? t(lang, 'practice.directionEnDe') : t(lang, 'practice.directionEsDe');
+  return { de2es: forward, es2de: inverse, mixed: t(lang, 'practice.directionMixed') };
+}
+
+/** Intervalo compacto y neutro para la pista de cada tecla: 10m, 3h, 6d, 2mo. */
+function formatInterval(ms: number): string {
+  const minutes = Math.max(1, Math.round(ms / 60_000));
+  if (minutes < 60) return `${minutes}m`;
+  const hours = Math.round(minutes / 60);
+  if (hours < 24) return `${hours}h`;
+  const days = Math.round(ms / 86_400_000);
+  if (days < 30) return `${days}d`;
+  return `${Math.round(days / 30)}mo`;
+}
+
+export function PracticeDeck({ initialWords, lang = 'es' }: Props) {
   const [pool, setPool] = useState<Vocabulary[]>(initialWords);
   const [direction, setDirection] = useState<Direction>('mixed');
   const [revealed, setRevealed] = useState(false);
   const [submitting, setSubmitting] = useState(false);
   const [error, setError] = useState<string | null>(null);
   // Index into the session queue: the (filtered + shuffled) pool followed by
-  // cards re-queued after "De nuevo". We advance through it rather than mutating
-  // the array so the per-card random direction in "mixed" stays stable for a
-  // given card across reveal/grade.
+  // cards re-queued after "De nuevo".
   const [cursor, setCursor] = useState(0);
   // Cards graded "De nuevo" (due again in 10 min): appended after the pool so
   // they come back later in this same session.
@@ -70,14 +98,15 @@ export function PracticeDeck({ initialWords }: Props) {
     if (initialWords.length === 0) loadDue();
   }, [initialWords.length, loadDue]);
 
-  // The usable queue depends on direction: ES→DE needs a translation. We also
-  // shuffle so sessions interleave topics (interleaving) rather than arriving
-  // grouped as the server returns them. The shuffle runs only after mount so
-  // the first client render matches the server HTML.
+  // The usable queue depends on direction: the inverse mode needs a translation.
+  // We also shuffle so sessions interleave topics rather than arriving grouped as
+  // the server returns them. The shuffle runs only after mount so the first
+  // client render matches the server HTML.
   const queue = useMemo(() => {
-    const eligible = direction === 'es2de'
-      ? pool.filter((w) => w.translation && w.translation.trim().length > 0)
-      : pool;
+    const eligible =
+      direction === 'es2de'
+        ? pool.filter((w) => w.translation && w.translation.trim().length > 0)
+        : pool;
     return mounted ? shuffle(eligible) : eligible;
   }, [pool, direction, mounted]);
 
@@ -85,6 +114,8 @@ export function PracticeDeck({ initialWords }: Props) {
   const sessionQueue = useMemo(() => [...queue, ...requeued], [queue, requeued]);
   const current = sessionQueue[cursor] ?? null;
   const remaining = Math.max(0, sessionQueue.length - cursor);
+  const finished = sessionQueue.length > 0 && cursor >= sessionQueue.length;
+  const nothingEligible = pool.length > 0 && queue.length === 0 && requeued.length === 0;
 
   // Pre-decide the effective direction for the current card so the front/back
   // don't flip between renders. Mixed cards only invert when a translation exists.
@@ -106,6 +137,27 @@ export function PracticeDeck({ initialWords }: Props) {
     setRequeued([]);
   }, [pool, direction]);
 
+  const labels = directionLabels(lang);
+
+  // Next interval for each grade, from the card's current SM-2 state.
+  const intervalHints = useMemo(() => {
+    const out: Partial<Record<ReviewGrade, string>> = {};
+    if (!current) return out;
+    const prev: SrsState = {
+      ease_factor: current.ease_factor,
+      interval_days: current.interval_days,
+      repetitions: current.repetitions,
+      due_at: current.due_at,
+      last_reviewed: current.last_reviewed,
+    };
+    const now = Date.now();
+    for (const { grade } of GRADES) {
+      const next = applyReview(grade, prev, now);
+      out[grade] = formatInterval((next.due_at ?? now) - now);
+    }
+    return out;
+  }, [current]);
+
   const handleGrade = useCallback(
     async (grade: ReviewGrade) => {
       if (!current || submitting || inFlight.current) return;
@@ -120,11 +172,7 @@ export function PracticeDeck({ initialWords }: Props) {
           body: JSON.stringify({ grade }),
         });
         if (!res.ok) {
-          setError(
-            res.status === 404
-              ? 'Esta palabra ya no existe en el vocabulario.'
-              : 'No se pudo guardar el repaso. Inténtalo de nuevo.',
-          );
+          setError(t(lang, 'common.error'));
           return; // no avanzar de tarjeta ni registrar actividad
         }
         window.dispatchEvent(new CustomEvent('practice:activity'));
@@ -134,13 +182,13 @@ export function PracticeDeck({ initialWords }: Props) {
         setCursor((c) => c + 1);
         setRevealed(false);
       } catch {
-        setError('Error de red al guardar el repaso. Inténtalo de nuevo.');
+        setError(t(lang, 'common.error'));
       } finally {
         inFlight.current = false;
         setSubmitting(false);
       }
     },
-    [current, submitting],
+    [current, submitting, lang],
   );
 
   // Keyboard shortcuts: Space/Enter reveal the answer, 1–4 grade it. Ignored
@@ -171,185 +219,204 @@ export function PracticeDeck({ initialWords }: Props) {
     return () => window.removeEventListener('keydown', onKeyDown);
   }, [current, revealed, submitting, handleGrade]);
 
-  const handleDirectionChange = useCallback((d: Direction) => {
-    setDirection(d);
-  }, []);
-
-  // Empty state — nothing due (or nothing eligible for the chosen direction).
-  if (!current) {
-    const nothingEligible = pool.length > 0 && direction === 'es2de';
-    return (
-      <div className="flex flex-col items-center justify-center py-20 text-center">
-        <div className="mb-4 text-5xl">🎉</div>
-        <p className="mb-6 text-xl text-zinc-300 light:text-zinc-700">
-          {nothingEligible
-            ? 'No hay palabras con traducción para el modo ES → DE.'
-            : 'No hay palabras para repasar ahora mismo.'}
-        </p>
-        <a
-          href="/"
-          className="rounded-md bg-zinc-100 px-6 py-3 font-semibold text-zinc-900 light:bg-zinc-900 light:text-white"
-        >
-          Volver al inicio
-        </a>
-      </div>
-    );
-  }
-
   // Resolve what shows on each face for this card/direction.
-  const clozeWord = current.cloze_sentence ? extractClozeWord(current.cloze_sentence) : null;
+  const clozeWord = current?.cloze_sentence ? extractClozeWord(current.cloze_sentence) : null;
   const isCloze = clozeWord !== null && effectiveDirection === 'de2es';
   const inverted = effectiveDirection === 'es2de';
 
   return (
-    <div className="mx-auto max-w-2xl">
+    <section aria-label={t(lang, 'practice.title')}>
+      {/* Direcciones + restantes */}
       <div className="mb-4 flex flex-wrap items-center justify-between gap-3">
-        <div className="flex gap-1 rounded-lg border border-zinc-800 p-1 light:border-zinc-200">
-          {DIRECTIONS.map(({ key, label }) => (
-            <button
-              key={key}
-              onClick={() => handleDirectionChange(key)}
-              aria-pressed={direction === key}
-              className={`rounded-md px-3 py-1 text-xs font-medium transition ${
-                direction === key
-                  ? 'bg-indigo-500 text-white'
-                  : 'text-zinc-400 hover:text-zinc-200 light:text-zinc-500 light:hover:text-zinc-700'
-              }`}
-            >
-              {label}
-            </button>
-          ))}
+        <div className="flex flex-wrap gap-1 rounded-[3px] border border-[var(--bh-border)] bg-[var(--bh-surface-2)] p-1">
+          {DIRECTION_ORDER.map((key) => {
+            const active = direction === key;
+            return (
+              <button
+                key={key}
+                type="button"
+                onClick={() => setDirection(key)}
+                aria-pressed={active}
+                className={
+                  active
+                    ? 'rounded-[2px] bg-vermilion px-3 py-1.5 font-mono text-[10px] font-semibold uppercase tracking-[0.08em] text-[var(--bh-accent-fg)] focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-vermilion'
+                    : 'rounded-[2px] px-3 py-1.5 font-mono text-[10px] font-medium uppercase tracking-[0.08em] text-[var(--bh-muted)] transition hover:text-[var(--bh-text)] focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-vermilion'
+                }
+              >
+                {labels[key]}
+              </button>
+            );
+          })}
         </div>
-        <span className="text-sm text-zinc-400 light:text-zinc-500">
-          {remaining} palabra{remaining === 1 ? '' : 's'} restante{remaining === 1 ? '' : 's'}
+        <span className="font-mono text-[10px] uppercase tracking-[0.14em] text-[var(--bh-muted)]">
+          {t(lang, 'practice.remaining', { count: remaining })}
         </span>
       </div>
 
-      {/* <progress> nativo en vez de un div con style={{width}}: la CSP de producción
-          bloquea los atributos style renderizados en el servidor. */}
+      {/* <progress> nativo en vez de un div con style={{width}}: la CSP de
+          producción bloquea los atributos style renderizados en el servidor. */}
       <progress
-        aria-label="Progreso del repaso"
-        value={cursor}
+        aria-label={t(lang, 'practice.progress', {
+          done: Math.min(cursor, sessionQueue.length),
+          total: sessionQueue.length,
+        })}
+        value={Math.min(cursor, sessionQueue.length)}
         max={Math.max(1, sessionQueue.length)}
-        className="mb-3 block h-1.5 w-full appearance-none overflow-hidden rounded-full bg-zinc-800 light:bg-zinc-200 [&::-moz-progress-bar]:bg-indigo-500 [&::-webkit-progress-bar]:bg-zinc-800 light:[&::-webkit-progress-bar]:bg-zinc-200 [&::-webkit-progress-value]:rounded-full [&::-webkit-progress-value]:bg-indigo-500 [&::-webkit-progress-value]:transition-all"
+        className="bh-progress mb-4"
       />
 
-      <div className="rounded-xl border border-zinc-800 bg-zinc-900 p-8 light:border-zinc-200 light:bg-white">
-        <div className="mb-2 flex items-center gap-2">
-          <span className="text-xs font-semibold uppercase tracking-wide text-zinc-500 light:text-zinc-400">
-            {current.session_topic} · {current.session_date}
-          </span>
-          {isCloze && (
-            <span className="rounded-full bg-zinc-800 px-2 py-0.5 text-xs font-medium text-indigo-300 light:bg-zinc-100 light:text-indigo-600">
-              Cloze
-            </span>
-          )}
-          {inverted && (
-            <span className="rounded-full bg-zinc-800 px-2 py-0.5 text-xs font-medium text-emerald-300 light:bg-zinc-100 light:text-emerald-600">
-              ES → DE
-            </span>
-          )}
-        </div>
+      {current ? (
+        <>
+          <article className="bh-card overflow-hidden">
+            <header className="flex flex-wrap items-center justify-between gap-2 border-b border-[var(--bh-border)] bg-[var(--bh-surface-2)] px-4 py-2">
+              <span className="min-w-0 truncate font-mono text-[10px] uppercase tracking-[0.14em] text-[var(--bh-muted)]">
+                {current.session_topic} · {current.session_date}
+              </span>
+              <div className="flex flex-wrap gap-1">
+                {isCloze && (
+                  <span className="bh-tag-accent">{t(lang, 'practice.directionCloze')}</span>
+                )}
+                {inverted && <span className="bh-tag">{labels.es2de}</span>}
+              </div>
+            </header>
 
-        {inverted ? (
-          // Inverse: front shows the Spanish translation, back reveals the German word.
-          <h2 className="mb-6 text-3xl font-bold">
-            {!revealed ? current.translation : current.word}
-          </h2>
-        ) : isCloze ? (
-          <p className="mb-6 text-2xl leading-relaxed">
-            {!revealed
-              ? renderClozeBlank(current.cloze_sentence!)
-              : current.cloze_sentence!.replace(/\{\{([^}]+)\}\}/g, (_, w) => w)}
+            <div className="relative p-6 sm:p-8">
+              <span
+                aria-hidden="true"
+                className="absolute inset-y-0 left-0 w-[3px] bg-vermilion"
+              />
+
+              {inverted ? (
+                <h2 className="font-display text-3xl font-semibold tracking-tight text-[var(--bh-text)] sm:text-4xl">
+                  {!revealed ? current.translation : current.word}
+                </h2>
+              ) : isCloze ? (
+                <p className="font-display text-2xl leading-relaxed text-[var(--bh-text)] sm:text-3xl">
+                  {!revealed
+                    ? renderClozeBlank(current.cloze_sentence!)
+                    : current.cloze_sentence!.replace(/\{\{([^}]+)\}\}/g, (_, w: string) => w)}
+                </p>
+              ) : (
+                <h2 className="font-display text-3xl font-semibold tracking-tight text-[var(--bh-text)] sm:text-4xl">
+                  {current.word}
+                </h2>
+              )}
+
+              {!revealed ? (
+                <div className="mt-8">
+                  <button
+                    type="button"
+                    onClick={() => setRevealed(true)}
+                    className="bh-btn-primary w-full"
+                  >
+                    {t(lang, 'practice.reveal')}
+                  </button>
+                  <p className="mt-3 flex items-center justify-center gap-2 font-mono text-[10px] uppercase tracking-[0.12em] text-[var(--bh-muted)]">
+                    <kbd className="rounded-[2px] border border-[var(--bh-border)] bg-[var(--bh-surface-2)] px-1.5 py-0.5">
+                      ␣
+                    </kbd>
+                    <kbd className="rounded-[2px] border border-[var(--bh-border)] bg-[var(--bh-surface-2)] px-1.5 py-0.5">
+                      ↵
+                    </kbd>
+                    <span aria-hidden="true">·</span>
+                    <kbd className="rounded-[2px] border border-[var(--bh-border)] bg-[var(--bh-surface-2)] px-1.5 py-0.5">
+                      1–4
+                    </kbd>
+                  </p>
+                </div>
+              ) : (
+                <div className="mt-6 space-y-4">
+                  {current.translation && !inverted && (
+                    <div>
+                      <p className="font-mono text-[10px] uppercase tracking-[0.16em] text-[var(--bh-muted)]">
+                        {t(lang, 'vocab.translation')}
+                      </p>
+                      <p className="mt-1 text-lg text-[var(--bh-text)]">{current.translation}</p>
+                    </div>
+                  )}
+                  {current.context && (
+                    <div>
+                      <p className="font-mono text-[10px] uppercase tracking-[0.16em] text-[var(--bh-muted)]">
+                        {t(lang, 'vocab.context')}
+                      </p>
+                      <p className="mt-1 text-sm italic text-[var(--bh-muted)]">{current.context}</p>
+                    </div>
+                  )}
+                  {current.ai_note && (
+                    <div>
+                      <p className="font-mono text-[10px] uppercase tracking-[0.16em] text-[var(--bh-muted)]">
+                        {t(lang, 'session.assistant')}
+                      </p>
+                      <Markdown content={current.ai_note} className="prose mt-1 max-w-none text-sm" />
+                    </div>
+                  )}
+                  {!current.translation && !current.context && !current.ai_note && !inverted && (
+                    <p className="text-sm text-[var(--bh-muted)]">{t(lang, 'common.none')}</p>
+                  )}
+                </div>
+              )}
+            </div>
+          </article>
+
+          {revealed && (
+            <div className="mt-4">
+              {error && (
+                <p
+                  role="alert"
+                  className="mb-3 rounded-[3px] border border-red-500/50 bg-red-500/10 px-3 py-2 text-sm text-red-400 light:text-red-700"
+                >
+                  {error}
+                </p>
+              )}
+              <div className="grid grid-cols-2 gap-2 sm:grid-cols-4">
+                {GRADES.map(({ grade, key }, index) => (
+                  <button
+                    key={grade}
+                    type="button"
+                    data-testid={`grade-${grade}`}
+                    disabled={submitting}
+                    onClick={() => handleGrade(grade)}
+                    className="group flex flex-col gap-1 rounded-[3px] border border-[var(--bh-border-strong)] bg-[var(--bh-surface-2)] px-3 py-2.5 text-left transition hover:border-vermilion hover:bg-[var(--bh-accent-soft)] focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-vermilion disabled:cursor-not-allowed disabled:opacity-50"
+                  >
+                    <span className="flex w-full items-center justify-between gap-2 font-mono text-[10px] text-[var(--bh-muted)] group-hover:text-vermilion">
+                      <span>[{index + 1}]</span>
+                      <span className="tabular-nums">{intervalHints[grade] ?? ''}</span>
+                    </span>
+                    <span className="text-sm font-semibold text-[var(--bh-text)] group-hover:text-vermilion">
+                      {t(lang, key)}
+                    </span>
+                  </button>
+                ))}
+              </div>
+              <p className="mt-3 text-center font-mono text-[10px] uppercase tracking-[0.12em] text-[var(--bh-muted)]">
+                1–4
+              </p>
+            </div>
+          )}
+        </>
+      ) : (
+        <div className="bh-card flex flex-col items-center px-6 py-14 text-center">
+          <span className="bh-led mb-4" aria-hidden="true" />
+          <p className="font-display text-2xl font-semibold tracking-tight text-[var(--bh-text)]">
+            {finished ? t(lang, 'practice.done') : t(lang, 'practice.empty')}
           </p>
-        ) : (
-          <h2 className="mb-6 text-3xl font-bold">{current.word}</h2>
-        )}
-
-        {!revealed ? (
-          <>
-            <button
-              onClick={() => setRevealed(true)}
-              className="w-full rounded-lg border border-zinc-700 bg-zinc-800 py-3 font-medium text-zinc-200 transition hover:bg-zinc-700 light:border-zinc-300 light:bg-zinc-100 light:text-zinc-800 light:hover:bg-zinc-200"
-            >
-              Mostrar respuesta
-            </button>
-            <p className="mt-2 text-center text-xs text-zinc-500 light:text-zinc-400">
-              Atajos: Espacio o Enter para mostrar
-            </p>
-          </>
-        ) : (
-          <div className="space-y-4">
-            {current.translation && !inverted && (
-              <div>
-                <div className="mb-1 text-xs font-semibold uppercase tracking-wide text-zinc-500 light:text-zinc-400">
-                  Traducción
-                </div>
-                <p className="text-lg text-zinc-200 light:text-zinc-800">{current.translation}</p>
-              </div>
-            )}
-            {current.context && (
-              <div>
-                <div className="mb-1 text-xs font-semibold uppercase tracking-wide text-zinc-500 light:text-zinc-400">
-                  Contexto
-                </div>
-                <p className="text-sm italic text-zinc-400 light:text-zinc-500">{current.context}</p>
-              </div>
-            )}
-            {current.ai_note && (
-              <div>
-                <div className="mb-1 text-xs font-semibold uppercase tracking-wide text-zinc-500 light:text-zinc-400">
-                  Nota
-                </div>
-                <Markdown
-                  content={current.ai_note}
-                  className="prose prose-invert max-w-none text-sm light:prose"
-                />
-              </div>
-            )}
-            {!current.translation && !current.context && !current.ai_note && !inverted && (
-              <p className="text-sm text-zinc-500">(Sin información adicional guardada.)</p>
-            )}
-          </div>
-        )}
-      </div>
-
-      {revealed && (
-        <div className="mt-4">
-          {error && (
-            <p
-              role="alert"
-              className="mb-3 rounded-md border border-red-700/60 bg-red-950/40 px-3 py-2 text-sm text-red-400 light:border-red-300 light:bg-red-100 light:text-red-700"
-            >
-              {error}
-            </p>
-          )}
-          <div className="grid grid-cols-2 gap-2 sm:grid-cols-4">
-            {GRADES.map(({ grade, label, className }) => (
-              <button
-                key={grade}
-                data-testid={`grade-${grade}`}
-                disabled={submitting}
-                onClick={() => handleGrade(grade)}
-                className={`rounded-lg ${className} py-2.5 text-sm font-semibold text-white transition disabled:cursor-not-allowed disabled:opacity-50`}
-              >
-                {label}
-              </button>
-            ))}
-          </div>
-          <p className="mt-2 text-center text-xs text-zinc-500 light:text-zinc-400">
-            Atajos: 1–4 para calificar
+          <p className="mt-2 max-w-sm text-sm text-[var(--bh-muted)]">
+            {finished
+              ? t(lang, 'practice.doneHint')
+              : nothingEligible
+                ? `${t(lang, 'vocab.translation')}: ${t(lang, 'common.none')}`
+                : t(lang, 'practice.emptyHint')}
           </p>
+          <div className="mt-6 flex flex-wrap justify-center gap-2">
+            <a href="/" className="bh-btn-primary">
+              {t(lang, 'nav.feed')}
+            </a>
+            <a href="/vocab" className="bh-btn-outline">
+              {t(lang, 'nav.vocab')}
+            </a>
+          </div>
         </div>
       )}
-    </div>
+    </section>
   );
-}
-
-function hashString(s: string): number {
-  let h = 0;
-  for (let i = 0; i < s.length; i++) {
-    h = (h * 31 + s.charCodeAt(i)) | 0;
-  }
-  return Math.abs(h);
 }

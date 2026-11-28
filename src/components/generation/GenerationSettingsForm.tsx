@@ -1,4 +1,6 @@
 import { useCallback, useEffect, useId, useRef, useState, type SyntheticEvent } from 'react';
+import type { BaseLanguage } from '../../lib/preferences';
+import { t } from '../../lib/i18n';
 import {
   DEFAULT_GENERATION_SETTINGS,
   GEMINI_TTS_VOICES,
@@ -16,32 +18,100 @@ import { ModelSelector } from '../ModelSelector';
 type Level = GenerationSettings['level'];
 
 const LEVELS: Level[] = ['A2', 'B1', 'B1-B2', 'B2', 'C1'];
-const RESEARCH_PROVIDER_LABELS: Record<ResearchProvider, string> = {
-  auto: 'Automático (Google Search si hay key, si no Tavily / RSS)',
-  google: 'Google Search + URL Context (Gemini directo)',
-  standard: 'Estándar (Tavily → SearXNG → Bing / Google News RSS)',
-};
-const TTS_PROVIDER_LABELS: Record<TtsProvider, string> = {
-  openrouter: 'OpenRouter',
-  google: 'Google AI (directo · usa tus créditos Gemini)',
-};
-const TTS_MODEL_LABELS: Record<TtsModel, string> = {
-  'google/gemini-3.8-flash-lite-tts': 'Gemini Flash Lite (recomendado · ~$2/mes)',
-  'google/gemini-3.8-flash-tts': 'Gemini Flash (algo más natural · ~$3/mes)',
-};
 const TIMEZONES = ['Europe/Berlin', 'Europe/Madrid', 'America/Bogota', 'America/Mexico_City', 'UTC'];
 const TIME_PATTERN = /^([01]\d|2[0-3]):[0-5]\d$/;
 
+/**
+ * Opciones y microcopy que el diccionario compartido (src/lib/i18n.ts, otro
+ * carril) aún no expone; bilingües para no dejar el panel a medias.
+ */
+const COPY: Record<
+  BaseLanguage,
+  {
+    researchProviders: Record<ResearchProvider, string>;
+    ttsProviders: Record<TtsProvider, string>;
+    ttsModels: Record<TtsModel, string>;
+    runAtError: string;
+    timezoneError: string;
+    modelHint: string;
+    scheduleHint: string;
+    unsaved: string;
+    saveErrorPrefix: string;
+    loadErrorPrefix: string;
+    previewErrorPrefix: string;
+    previewFailed: string;
+    defaultVoice: string;
+    voiceHintGoogle: string;
+    voiceHintOpenRouter: string;
+  }
+> = {
+  es: {
+    researchProviders: {
+      auto: 'Automático (Google Search si hay key; si no, Tavily / RSS)',
+      google: 'Google Search + URL Context (Gemini directo)',
+      standard: 'Estándar (Tavily → SearXNG → Bing / Google News RSS)',
+    },
+    ttsProviders: {
+      openrouter: 'OpenRouter',
+      google: 'Google AI (directo · usa tus créditos Gemini)',
+    },
+    ttsModels: {
+      'google/gemini-3.8-flash-lite-tts': 'Gemini Flash Lite (recomendado · ~2 USD/mes)',
+      'google/gemini-3.8-flash-tts': 'Gemini Flash (algo más natural · ~3 USD/mes)',
+    },
+    runAtError: 'Indica una hora válida (HH:MM).',
+    timezoneError: 'Zona horaria no válida. Usa un nombre IANA, p. ej. Europe/Berlin.',
+    modelHint: 'Proveedor y modelo para investigar, redactar y traducir.',
+    scheduleHint: 'Cada día, a partir de esta hora, se generan los temas que tengan marcado ese día.',
+    unsaved: 'Cambios sin guardar',
+    saveErrorPrefix: 'No se pudieron guardar los ajustes',
+    loadErrorPrefix: 'No se pudieron cargar los ajustes',
+    previewErrorPrefix: 'No se pudo generar la muestra',
+    previewFailed: 'el navegador no pudo reproducir el audio',
+    defaultVoice: 'predeterminada',
+    voiceHintGoogle:
+      'La voz se genera directamente con tu API key de Google AI Studio (configúrala en',
+    voiceHintOpenRouter:
+      'La voz se genera con Gemini a través de tu cuenta de OpenRouter (configura la key en',
+  },
+  en: {
+    researchProviders: {
+      auto: 'Automatic (Google Search if a key exists; otherwise Tavily / RSS)',
+      google: 'Google Search + URL Context (direct Gemini)',
+      standard: 'Standard (Tavily → SearXNG → Bing / Google News RSS)',
+    },
+    ttsProviders: {
+      openrouter: 'OpenRouter',
+      google: 'Google AI (direct · uses your Gemini credits)',
+    },
+    ttsModels: {
+      'google/gemini-3.8-flash-lite-tts': 'Gemini Flash Lite (recommended · ~2 USD/month)',
+      'google/gemini-3.8-flash-tts': 'Gemini Flash (a little more natural · ~3 USD/month)',
+    },
+    runAtError: 'Type a valid time (HH:MM).',
+    timezoneError: 'Invalid time zone. Use an IANA name, e.g. Europe/Berlin.',
+    modelHint: 'Provider and model used to research, write and translate.',
+    scheduleHint: 'Each day, from this time on, topics marked for that day are generated.',
+    unsaved: 'Unsaved changes',
+    saveErrorPrefix: 'Could not save the settings',
+    loadErrorPrefix: 'Could not load the settings',
+    previewErrorPrefix: 'Could not generate the sample',
+    previewFailed: 'the browser could not play the audio',
+    defaultVoice: 'default',
+    voiceHintGoogle: 'Voice is generated directly with your Google AI Studio API key (set it in',
+    voiceHintOpenRouter: 'Voice is generated with Gemini through your OpenRouter account (set the key in',
+  },
+};
+
 const FIELD =
-  'w-full rounded-md border border-zinc-700 bg-zinc-900 px-3 py-2 text-sm text-zinc-100 placeholder:text-zinc-500 focus:border-indigo-500 focus:outline-none focus:ring-2 focus:ring-indigo-500/30 light:border-zinc-300 light:bg-white light:text-zinc-900 light:placeholder:text-zinc-400';
-const LABEL = 'mb-1 block text-sm font-medium text-zinc-200 light:text-zinc-800';
-const HINT = 'mt-1 text-xs text-zinc-500';
-const FOCUS =
-  'focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-indigo-500';
-const PRIMARY = `inline-flex items-center justify-center rounded-md bg-indigo-500 px-4 py-2 text-sm font-semibold text-white transition hover:bg-indigo-600 disabled:cursor-not-allowed disabled:bg-zinc-700 disabled:text-zinc-400 light:disabled:bg-zinc-200 light:disabled:text-zinc-500 ${FOCUS}`;
-const GHOST = `inline-flex items-center justify-center rounded-md border border-zinc-700 px-3 py-1.5 text-xs font-medium text-zinc-200 transition hover:bg-zinc-800 light:border-zinc-300 light:text-zinc-800 light:hover:bg-zinc-100 ${FOCUS}`;
-const SECONDARY = `inline-flex items-center justify-center rounded-md border border-zinc-700 px-4 py-2 text-sm font-medium text-zinc-200 transition hover:bg-zinc-800 disabled:cursor-not-allowed disabled:opacity-50 light:border-zinc-300 light:text-zinc-800 light:hover:bg-zinc-100 ${FOCUS}`;
-const LINK = `font-medium text-indigo-400 underline underline-offset-2 transition hover:text-indigo-300 light:text-indigo-600 light:hover:text-indigo-500 ${FOCUS}`;
+  'w-full rounded-[3px] border border-[var(--bh-border-strong)] bg-[var(--bh-bg)] px-3 py-2 text-sm text-[var(--bh-text)] placeholder:text-[var(--bh-muted)] focus:border-vermilion focus:outline-none focus:ring-2 focus:ring-vermilion/25';
+const LABEL = 'mb-1 block font-mono text-[10px] uppercase tracking-[0.16em] text-[var(--bh-muted)]';
+const HINT = 'mt-1 text-xs text-[var(--bh-muted)]';
+const FOCUS = 'focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-vermilion';
+const PRIMARY = `bh-btn-primary ${FOCUS}`;
+const GHOST = `inline-flex items-center justify-center rounded-[3px] border border-[var(--bh-border-strong)] bg-[var(--bh-surface-2)] px-3 py-1.5 font-mono text-[10px] font-medium uppercase tracking-[0.09em] text-[var(--bh-text)] transition hover:border-vermilion hover:text-vermilion ${FOCUS}`;
+const SECONDARY = `bh-btn-outline ${FOCUS}`;
+const LINK = `font-medium text-vermilion underline underline-offset-2 transition hover:brightness-110 ${FOCUS}`;
 
 interface FieldErrors {
   runAt?: string;
@@ -58,18 +128,23 @@ function isValidTimeZone(zone: string): boolean {
   }
 }
 
-function validate(settings: GenerationSettings): FieldErrors {
+function validate(settings: GenerationSettings, copy: (typeof COPY)[BaseLanguage]): FieldErrors {
   const errors: FieldErrors = {};
   if (!TIME_PATTERN.test(settings.runAt)) {
-    errors.runAt = 'Indica una hora válida (HH:MM).';
+    errors.runAt = copy.runAtError;
   }
   if (!settings.timezone || !isValidTimeZone(settings.timezone)) {
-    errors.timezone = 'Zona horaria no válida. Usa un nombre IANA, p. ej. Europe/Berlin.';
+    errors.timezone = copy.timezoneError;
   }
   return errors;
 }
 
-export function GenerationSettingsForm() {
+interface Props {
+  /** Idioma base de la interfaz; por defecto español. */
+  lang?: BaseLanguage;
+}
+
+export function GenerationSettingsForm({ lang = 'es' }: Props) {
   const uid = useId();
   const runAtRef = useRef<HTMLInputElement>(null);
   const timezoneRef = useRef<HTMLInputElement>(null);
@@ -83,6 +158,8 @@ export function GenerationSettingsForm() {
   const [previewError, setPreviewError] = useState<string | null>(null);
   const previewRef = useRef<{ audio: HTMLAudioElement; url: string } | null>(null);
   const mountedRef = useRef(false);
+
+  const copy = COPY[lang];
 
   const loadSettings = useCallback(async () => {
     setLoadError(null);
@@ -127,7 +204,7 @@ export function GenerationSettingsForm() {
     e.preventDefault();
     if (!draft || saving) return;
     const next: GenerationSettings = { ...draft, timezone: draft.timezone.trim() };
-    const errors = validate(next);
+    const errors = validate(next, copy);
     setFieldErrors(errors);
     if (errors.runAt) {
       runAtRef.current?.focus();
@@ -143,9 +220,12 @@ export function GenerationSettingsForm() {
       const stored = await saveSettings(next);
       setSaved(stored);
       setDraft(stored);
-      setStatus({ tone: 'ok', text: 'Ajustes guardados.' });
+      setStatus({ tone: 'ok', text: t(lang, 'generation.saved') });
     } catch (err) {
-      setStatus({ tone: 'error', text: `No se pudieron guardar los ajustes: ${errorMessage(err)}` });
+      setStatus({
+        tone: 'error',
+        text: `${copy.saveErrorPrefix}: ${errorMessage(err)}`,
+      });
     } finally {
       setSaving(false);
     }
@@ -203,9 +283,9 @@ export function GenerationSettingsForm() {
         model: draft.ttsModel,
         voice: draft.ttsVoice,
       })
-        .then(() => 'el navegador no pudo reproducir el audio')
+        .then(() => copy.previewFailed)
         .catch((err) => errorMessage(err));
-      if (mountedRef.current) setPreviewError(`No se pudo generar la muestra: ${detail}`);
+      if (mountedRef.current) setPreviewError(`${copy.previewErrorPrefix}: ${detail}`);
     });
     audio.play().catch(() => {
       // El fallo real llega por el evento 'error'; aquí solo se evita un rechazo sin capturar.
@@ -216,16 +296,18 @@ export function GenerationSettingsForm() {
     return loadError ? (
       <div
         role="alert"
-        className="flex flex-wrap items-center justify-between gap-2 rounded-md border border-red-900/50 bg-red-900/20 px-3 py-2 text-sm text-red-300 light:border-red-300 light:bg-red-50 light:text-red-700"
+        className="flex flex-wrap items-center justify-between gap-2 rounded-[3px] border border-red-500/50 bg-red-500/10 px-3 py-2 text-sm text-red-400 light:text-red-700"
       >
-        <span className="min-w-0 break-words">No se pudieron cargar los ajustes: {loadError}</span>
+        <span className="min-w-0 break-words">
+          {copy.loadErrorPrefix}: {loadError}
+        </span>
         <button type="button" onClick={() => void loadSettings()} className={GHOST}>
-          Reintentar
+          {t(lang, 'common.retry')}
         </button>
       </div>
     ) : (
-      <p role="status" className="py-10 text-center text-sm text-zinc-500">
-        Cargando ajustes…
+      <p role="status" className="py-10 text-center text-sm text-[var(--bh-muted)]">
+        {t(lang, 'common.loading')}
       </p>
     );
   }
@@ -248,23 +330,23 @@ export function GenerationSettingsForm() {
     <form
       onSubmit={handleSubmit}
       noValidate
-      className="grid gap-5 rounded-xl border border-zinc-800 bg-zinc-900 p-4 sm:grid-cols-2 sm:p-5 light:border-zinc-200 light:bg-white"
+      className="bh-card grid gap-5 p-4 sm:grid-cols-2 sm:p-5"
     >
       <div role="group" aria-labelledby={modelLabelId} className="sm:col-span-2">
-        <span id={modelLabelId} className={`${LABEL} block`}>
-          Modelo
+        <span id={modelLabelId} className={LABEL}>
+          {t(lang, 'generation.model')}
         </span>
         <ModelSelector
           activeProvider={draft.providerId}
           activeModel={draft.modelId}
           onSelect={handleModel}
         />
-        <p className={HINT}>Proveedor y modelo para investigar, redactar y traducir.</p>
+        <p className={HINT}>{copy.modelHint}</p>
       </div>
 
       <div>
         <label htmlFor={runAtId} className={LABEL}>
-          Hora diaria
+          {t(lang, 'generation.runAt')}
         </label>
         <input
           ref={runAtRef}
@@ -281,7 +363,7 @@ export function GenerationSettingsForm() {
           className={FIELD}
         />
         {fieldErrors.runAt && (
-          <p id={runAtErrorId} className="mt-1 text-xs text-red-400">
+          <p id={runAtErrorId} className="mt-1 text-xs text-red-400 light:text-red-700">
             {fieldErrors.runAt}
           </p>
         )}
@@ -289,7 +371,7 @@ export function GenerationSettingsForm() {
 
       <div>
         <label htmlFor={timezoneId} className={LABEL}>
-          Zona horaria
+          {t(lang, 'generation.timezone')}
         </label>
         <input
           ref={timezoneRef}
@@ -315,7 +397,7 @@ export function GenerationSettingsForm() {
           ))}
         </datalist>
         {fieldErrors.timezone && (
-          <p id={timezoneErrorId} className="mt-1 text-xs text-red-400">
+          <p id={timezoneErrorId} className="mt-1 text-xs text-red-400 light:text-red-700">
             {fieldErrors.timezone}
           </p>
         )}
@@ -323,13 +405,13 @@ export function GenerationSettingsForm() {
 
       <div>
         <label htmlFor={levelId} className={LABEL}>
-          Nivel
+          {t(lang, 'generation.level')}
         </label>
         <select
           id={levelId}
           value={draft.level}
           onChange={(e) => {
-            const level = LEVELS.find((l) => l === e.target.value);
+            const level = LEVELS.find((candidate) => candidate === e.target.value);
             if (level) patchDraft({ level });
           }}
           className={FIELD}
@@ -344,48 +426,51 @@ export function GenerationSettingsForm() {
 
       <div>
         <label htmlFor={researchProviderId} className={LABEL}>
-          Búsqueda web
+          {t(lang, 'generation.researchProvider')}
         </label>
         <select
           id={researchProviderId}
           value={draft.researchProvider}
           onChange={(e) => {
-            const provider = RESEARCH_PROVIDERS.find((p) => p === e.target.value);
+            const provider = RESEARCH_PROVIDERS.find((candidate) => candidate === e.target.value);
             if (provider) patchDraft({ researchProvider: provider });
           }}
           className={FIELD}
         >
           {RESEARCH_PROVIDERS.map((provider) => (
             <option key={provider} value={provider}>
-              {RESEARCH_PROVIDER_LABELS[provider]}
+              {copy.researchProviders[provider]}
             </option>
           ))}
         </select>
       </div>
 
-      <p className="rounded-md border border-zinc-800 px-3 py-2 text-sm text-zinc-400 sm:col-span-2 light:border-zinc-200 light:text-zinc-600">
-        Cada día, a partir de esta hora, se generan los temas que tengan marcado ese día.
+      <p className="rounded-[3px] border border-[var(--bh-border)] bg-[var(--bh-surface-2)] px-3 py-2 text-xs text-[var(--bh-muted)] sm:col-span-2">
+        {copy.scheduleHint}
       </p>
 
       <div
         role="group"
         aria-labelledby={ttsTitleId}
         aria-describedby={ttsHintId}
-        className="grid gap-4 border-t border-zinc-800 pt-5 sm:col-span-2 sm:grid-cols-2 light:border-zinc-200"
+        className="grid gap-4 border-t border-[var(--bh-border)] pt-5 sm:col-span-2 sm:grid-cols-2"
       >
-        <h3 id={ttsTitleId} className="text-sm font-semibold text-zinc-100 sm:col-span-2 light:text-zinc-900">
-          Voz
+        <h3
+          id={ttsTitleId}
+          className="font-mono text-[10px] uppercase tracking-[0.18em] text-vermilion sm:col-span-2"
+        >
+          {t(lang, 'generation.ttsVoice')}
         </h3>
 
         <div className="sm:col-span-2">
           <label htmlFor={ttsProviderId} className={LABEL}>
-            Proveedor de voz
+            {t(lang, 'generation.ttsProvider')}
           </label>
           <select
             id={ttsProviderId}
             value={draft.ttsProvider}
             onChange={(e) => {
-              const provider = TTS_PROVIDERS.find((p) => p === e.target.value);
+              const provider = TTS_PROVIDERS.find((candidate) => candidate === e.target.value);
               if (provider) {
                 patchDraft({ ttsProvider: provider });
                 setPreviewError(null);
@@ -395,7 +480,7 @@ export function GenerationSettingsForm() {
           >
             {TTS_PROVIDERS.map((provider) => (
               <option key={provider} value={provider}>
-                {TTS_PROVIDER_LABELS[provider]}
+                {copy.ttsProviders[provider]}
               </option>
             ))}
           </select>
@@ -403,13 +488,13 @@ export function GenerationSettingsForm() {
 
         <div>
           <label htmlFor={ttsModelId} className={LABEL}>
-            Modelo de voz
+            {t(lang, 'generation.ttsModel')}
           </label>
           <select
             id={ttsModelId}
             value={draft.ttsModel}
             onChange={(e) => {
-              const model = TTS_MODELS.find((m) => m === e.target.value);
+              const model = TTS_MODELS.find((candidate) => candidate === e.target.value);
               if (model) {
                 patchDraft({ ttsModel: model });
                 setPreviewError(null);
@@ -419,7 +504,7 @@ export function GenerationSettingsForm() {
           >
             {TTS_MODELS.map((model) => (
               <option key={model} value={model}>
-                {TTS_MODEL_LABELS[model]}
+                {copy.ttsModels[model]}
               </option>
             ))}
           </select>
@@ -427,7 +512,7 @@ export function GenerationSettingsForm() {
 
         <div>
           <label htmlFor={ttsVoiceId} className={LABEL}>
-            Voz
+            {t(lang, 'generation.ttsVoice')}
           </label>
           <select
             id={ttsVoiceId}
@@ -440,7 +525,9 @@ export function GenerationSettingsForm() {
           >
             {GEMINI_TTS_VOICES.map((voice) => (
               <option key={voice} value={voice}>
-                {voice === DEFAULT_GENERATION_SETTINGS.ttsVoice ? `${voice} (predeterminada)` : voice}
+                {voice === DEFAULT_GENERATION_SETTINGS.ttsVoice
+                  ? `${voice} · ${copy.defaultVoice}`
+                  : voice}
               </option>
             ))}
           </select>
@@ -453,44 +540,47 @@ export function GenerationSettingsForm() {
             disabled={previewing}
             className={SECONDARY}
           >
-            Escuchar muestra
+            <span aria-hidden="true">▶</span>
+            {t(lang, 'generation.voicePreview')}
           </button>
           {previewing && (
-            <p role="status" className="text-xs text-zinc-400 light:text-zinc-600">
-              Generando muestra…
+            <p role="status" className="font-mono text-[10px] uppercase tracking-[0.1em] text-[var(--bh-muted)]">
+              {t(lang, 'generation.previewing')}
             </p>
           )}
           {previewError && (
-            <p role="alert" className="text-sm text-red-400 light:text-red-600">
+            <p role="alert" className="text-sm text-red-400 light:text-red-700">
               {previewError}
             </p>
           )}
         </div>
 
         <p id={ttsHintId} className={`${HINT} sm:col-span-2`}>
-          {draft.ttsProvider === 'google'
-            ? 'La voz se genera directamente con tu API key de Google AI Studio (configúrala en '
-            : 'La voz se genera con Gemini a través de tu cuenta de OpenRouter (configura la key en '}
+          {draft.ttsProvider === 'google' ? copy.voiceHintGoogle : copy.voiceHintOpenRouter}{' '}
           <a href="/settings" className={LINK}>
-            Configuración
+            {t(lang, 'settings.title')}
           </a>
           ).
         </p>
       </div>
 
-      <div className="flex flex-wrap items-center gap-3 sm:col-span-2">
+      <div className="flex flex-wrap items-center gap-3 border-t border-[var(--bh-border)] pt-5 sm:col-span-2">
         <button type="submit" disabled={!dirty || saving} className={PRIMARY}>
-          {saving ? 'Guardando…' : 'Guardar ajustes'}
+          {saving ? t(lang, 'settings.saving') : t(lang, 'generation.saveSettings')}
         </button>
-        {dirty && !status && <p className="text-xs text-amber-400">Cambios sin guardar</p>}
+        {dirty && !status && (
+          <p className="font-mono text-[10px] uppercase tracking-[0.1em] text-amber-500 light:text-amber-700">
+            {copy.unsaved}
+          </p>
+        )}
         {status && (
           <p
             role={status.tone === 'error' ? 'alert' : 'status'}
-            className={`text-sm ${
+            className={
               status.tone === 'error'
-                ? 'text-red-400 light:text-red-600'
-                : 'text-emerald-400 light:text-emerald-600'
-            }`}
+                ? 'text-sm text-red-400 light:text-red-700'
+                : 'text-sm text-emerald-400 light:text-emerald-700'
+            }
           >
             {status.text}
           </p>

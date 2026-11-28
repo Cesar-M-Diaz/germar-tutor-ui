@@ -1,5 +1,7 @@
 import { useCallback, useEffect, useRef, useState } from 'react';
 import type { GenerationRun, GenerationTopic, Weekday } from '../types/generation';
+import type { BaseLanguage } from '../lib/preferences';
+import { formatWeekday, t } from '../lib/i18n';
 import {
   createTopic,
   deleteTopic,
@@ -12,7 +14,12 @@ import {
 } from '../lib/generationClient';
 import { GenerationSettingsForm } from './generation/GenerationSettingsForm';
 import { RunHistory } from './generation/RunHistory';
-import { TopicForm, WEEK_DAYS } from './generation/TopicForm';
+import { TopicForm } from './generation/TopicForm';
+
+interface Props {
+  /** Idioma base de la interfaz; por defecto español para no romper llamadas antiguas. */
+  lang?: BaseLanguage;
+}
 
 /** Operación en vuelo sobre un tema; bloquea sus controles mientras dura. */
 type PendingKind = 'toggle' | 'delete' | 'run';
@@ -22,14 +29,65 @@ type FormState = { mode: 'create' } | { mode: 'edit'; topic: GenerationTopic } |
 
 const NEW_TOPIC_BUTTON_ID = 'generation-new-topic';
 
-const PRIMARY =
-  'inline-flex items-center justify-center rounded-md bg-indigo-500 px-4 py-2 text-sm font-semibold text-white transition hover:bg-indigo-600 disabled:cursor-not-allowed disabled:opacity-50 focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-indigo-500';
+/**
+ * Etiquetas que el diccionario compartido (src/lib/i18n.ts, otro carril) aún no
+ * expone. Se mantienen bilingües para no dejar la página a medias.
+ */
+const COPY: Record<
+  BaseLanguage,
+  {
+    topics: string;
+    topicsHint: string;
+    empty: string;
+    noInstructions: string;
+    loadError: string;
+    toggleError: string;
+    deleteError: string;
+    runError: string;
+    conflict: string;
+  }
+> = {
+  es: {
+    topics: 'Temas',
+    topicsHint: 'Cada tema se genera solo en los días marcados; «Generar ahora» lo lanza al momento.',
+    empty: 'Aún no hay temas. Crea el primero para empezar a generar sesiones.',
+    noInstructions: 'Sin indicaciones',
+    loadError: 'No se pudieron cargar los temas',
+    toggleError: 'No se pudo cambiar el estado',
+    deleteError: 'No se pudo eliminar',
+    runError: 'No se pudo lanzar la generación',
+    conflict: 'Este tema ya se está generando.',
+  },
+  en: {
+    topics: 'Topics',
+    topicsHint: 'Each topic runs only on its marked days; “Run now” launches it immediately.',
+    empty: 'There are no topics yet. Create the first one to start generating sessions.',
+    noInstructions: 'No instructions',
+    loadError: 'Could not load the topics',
+    toggleError: 'Could not change the status',
+    deleteError: 'Could not delete it',
+    runError: 'Could not start the generation',
+    conflict: 'This topic is already generating.',
+  },
+};
+
+/** Iniciales de los días, lunes → domingo. */
+const DAY_LETTERS: Record<BaseLanguage, string[]> = {
+  es: ['L', 'M', 'X', 'J', 'V', 'S', 'D'],
+  en: ['M', 'T', 'W', 'T', 'F', 'S', 'S'],
+};
+
+/** Días en orden lunes → domingo, según la convención de Date#getDay. */
+const DAY_ORDER: Weekday[] = [1, 2, 3, 4, 5, 6, 0];
+
 const SMALL =
-  'rounded-md border border-zinc-700 px-3 py-1.5 text-xs font-medium text-zinc-300 transition hover:bg-zinc-800 disabled:cursor-not-allowed disabled:opacity-50 light:border-zinc-300 light:text-zinc-700 light:hover:bg-zinc-100 focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-indigo-500';
-const RUN =
-  'rounded-md bg-indigo-500 px-3 py-1.5 text-xs font-semibold text-white transition hover:bg-indigo-600 disabled:cursor-not-allowed disabled:bg-zinc-700 disabled:text-zinc-400 light:disabled:bg-zinc-200 light:disabled:text-zinc-500 focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-indigo-500';
+  'inline-flex items-center justify-center rounded-[3px] border border-[var(--bh-border-strong)] bg-[var(--bh-surface-2)] px-3 py-1.5 font-mono text-[10px] font-medium uppercase tracking-[0.09em] text-[var(--bh-text)] transition hover:border-vermilion hover:text-vermilion disabled:cursor-not-allowed disabled:opacity-45 focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-vermilion';
+
+const DANGER_GHOST =
+  'inline-flex items-center justify-center rounded-[3px] border border-[var(--bh-border-strong)] px-3 py-1.5 font-mono text-[10px] font-medium uppercase tracking-[0.09em] text-[var(--bh-muted)] transition hover:border-red-500 hover:text-red-400 light:hover:text-red-700 disabled:cursor-not-allowed disabled:opacity-45 focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-red-500';
+
 const DANGER =
-  'rounded-md bg-red-600 px-3 py-1.5 text-xs font-semibold text-white transition hover:bg-red-700 disabled:opacity-50 focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-red-500';
+  'inline-flex items-center justify-center rounded-[3px] border border-red-500 bg-red-500 px-3 py-1.5 font-mono text-[10px] font-semibold uppercase tracking-[0.09em] text-white transition hover:bg-red-600 disabled:cursor-not-allowed disabled:opacity-50 focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-red-500';
 
 const byName = (a: GenerationTopic, b: GenerationTopic) => a.name.localeCompare(b.name, 'es');
 
@@ -39,7 +97,7 @@ function sameSet(a: ReadonlySet<string>, b: ReadonlySet<string>): boolean {
   return true;
 }
 
-export function GenerationManager() {
+export function GenerationManager({ lang = 'es' }: Props) {
   const [topics, setTopics] = useState<GenerationTopic[] | null>(null);
   const [topicsError, setTopicsError] = useState<string | null>(null);
   const [form, setForm] = useState<FormState>(null);
@@ -51,6 +109,8 @@ export function GenerationManager() {
   const [historyToken, setHistoryToken] = useState(0);
   /** Id del elemento que recibe el foco al cerrar el formulario. */
   const focusAfterCloseRef = useRef<string | null>(null);
+
+  const copy = COPY[lang];
 
   const loadTopics = useCallback(async () => {
     setTopicsError(null);
@@ -90,11 +150,11 @@ export function GenerationManager() {
 
   const replaceTopic = (updated: GenerationTopic) =>
     setTopics((prev) =>
-      prev ? [...prev.filter((t) => t.id !== updated.id), updated].sort(byName) : prev,
+      prev ? [...prev.filter((topic) => topic.id !== updated.id), updated].sort(byName) : prev,
     );
 
-  const formReturnId = (f: FormState) =>
-    f?.mode === 'edit' ? `topic-edit-${f.topic.id}` : NEW_TOPIC_BUTTON_ID;
+  const formReturnId = (state: FormState) =>
+    state?.mode === 'edit' ? `topic-edit-${state.topic.id}` : NEW_TOPIC_BUTTON_ID;
 
   const closeForm = (returnFocusTo: string) => {
     focusAfterCloseRef.current = returnFocusTo;
@@ -102,48 +162,48 @@ export function GenerationManager() {
   };
 
   const submitTopic = async (input: TopicInput): Promise<string | null> => {
-    const current = form;
+    const currentForm = form;
     try {
-      if (current?.mode === 'edit') {
-        replaceTopic(await updateTopic(current.topic.id, input));
+      if (currentForm?.mode === 'edit') {
+        replaceTopic(await updateTopic(currentForm.topic.id, input));
       } else {
         const created = await createTopic(input);
         setTopics((prev) => [...(prev ?? []), created].sort(byName));
       }
-      closeForm(formReturnId(current));
+      closeForm(formReturnId(currentForm));
       return null;
     } catch (e) {
       return errorMessage(e);
     }
   };
 
-  const toggleEnabled = async (t: GenerationTopic) => {
-    setPendingFor(t.id, 'toggle');
-    setErrorFor(t.id, null);
-    replaceTopic({ ...t, enabled: !t.enabled });
+  const toggleEnabled = async (topic: GenerationTopic) => {
+    setPendingFor(topic.id, 'toggle');
+    setErrorFor(topic.id, null);
+    replaceTopic({ ...topic, enabled: !topic.enabled });
     try {
-      replaceTopic(await updateTopic(t.id, { enabled: !t.enabled }));
+      replaceTopic(await updateTopic(topic.id, { enabled: !topic.enabled }));
     } catch (e) {
-      replaceTopic(t);
-      setErrorFor(t.id, `No se pudo cambiar el estado: ${errorMessage(e)}`);
+      replaceTopic(topic);
+      setErrorFor(topic.id, `${copy.toggleError}: ${errorMessage(e)}`);
     } finally {
-      setPendingFor(t.id, null);
+      setPendingFor(topic.id, null);
     }
   };
 
-  const removeTopic = async (t: GenerationTopic) => {
-    setPendingFor(t.id, 'delete');
-    setErrorFor(t.id, null);
+  const removeTopic = async (topic: GenerationTopic) => {
+    setPendingFor(topic.id, 'delete');
+    setErrorFor(topic.id, null);
     try {
-      await deleteTopic(t.id);
-      setTopics((prev) => prev?.filter((x) => x.id !== t.id) ?? prev);
+      await deleteTopic(topic.id);
+      setTopics((prev) => prev?.filter((x) => x.id !== topic.id) ?? prev);
       setConfirmingId(null);
       document.getElementById(NEW_TOPIC_BUTTON_ID)?.focus();
     } catch (e) {
       setConfirmingId(null);
-      setErrorFor(t.id, `No se pudo eliminar: ${errorMessage(e)}`);
+      setErrorFor(topic.id, `${copy.deleteError}: ${errorMessage(e)}`);
     } finally {
-      setPendingFor(t.id, null);
+      setPendingFor(topic.id, null);
     }
   };
 
@@ -153,27 +213,27 @@ export function GenerationManager() {
     setHistoryToken((n) => n + 1);
   };
 
-  const runNow = async (t: GenerationTopic) => {
-    setPendingFor(t.id, 'run');
-    setErrorFor(t.id, null);
+  const runNow = async (topic: GenerationTopic) => {
+    setPendingFor(topic.id, 'run');
+    setErrorFor(topic.id, null);
     try {
-      await runTopic(t.id);
-      markRunning(t.id);
+      await runTopic(topic.id);
+      markRunning(topic.id);
     } catch (e) {
       if (e instanceof GenerationApiError && e.status === 409) {
-        setErrorFor(t.id, 'Este tema ya se está generando.');
-        markRunning(t.id);
+        setErrorFor(topic.id, copy.conflict);
+        markRunning(topic.id);
       } else {
-        setErrorFor(t.id, `No se pudo lanzar la generación: ${errorMessage(e)}`);
+        setErrorFor(topic.id, `${copy.runError}: ${errorMessage(e)}`);
       }
     } finally {
-      setPendingFor(t.id, null);
+      setPendingFor(topic.id, null);
     }
   };
 
   const handleRunsChange = useCallback((runs: GenerationRun[]) => {
     const next = new Set(
-      runs.flatMap((r) => (r.status === 'running' && r.topic_id ? [r.topic_id] : [])),
+      runs.flatMap((run) => (run.status === 'running' && run.topic_id ? [run.topic_id] : [])),
     );
     setRunningIds((prev) => (sameSet(prev, next) ? prev : next));
   }, []);
@@ -181,16 +241,18 @@ export function GenerationManager() {
   const formOpen = form !== null;
 
   return (
-    <div className="mx-auto max-w-3xl space-y-12">
+    <div className="space-y-12">
       <section aria-labelledby="generation-topics-heading">
-        <div className="mb-4 flex flex-wrap items-end justify-between gap-3">
+        <div className="mb-4 flex flex-wrap items-end justify-between gap-3 border-b border-[var(--bh-border)] pb-3">
           <div className="max-w-xl">
-            <h2 id="generation-topics-heading" className="text-lg font-semibold">
-              Temas
+            <p className="font-mono text-[10px] uppercase tracking-[0.22em] text-vermilion">01</p>
+            <h2
+              id="generation-topics-heading"
+              className="mt-1 font-display text-xl font-semibold tracking-tight text-[var(--bh-text)]"
+            >
+              {copy.topics}
             </h2>
-            <p className="mt-1 text-sm text-zinc-400 light:text-zinc-500">
-              Cada tema se genera solo en los días marcados. «Generar ahora» lo lanza al momento.
-            </p>
+            <p className="mt-1 text-xs text-[var(--bh-muted)]">{copy.topicsHint}</p>
           </div>
           <button
             id={NEW_TOPIC_BUTTON_ID}
@@ -200,71 +262,79 @@ export function GenerationManager() {
               setForm({ mode: 'create' });
             }}
             disabled={formOpen || topics === null}
-            className={PRIMARY}
+            className="bh-btn-primary"
           >
-            Nuevo tema
+            + {t(lang, 'generation.newTopic')}
           </button>
         </div>
 
         {form?.mode === 'create' && (
           <div className="mb-3">
-            <TopicForm onSubmit={submitTopic} onCancel={() => closeForm(NEW_TOPIC_BUTTON_ID)} />
+            <TopicForm
+              onSubmit={submitTopic}
+              onCancel={() => closeForm(NEW_TOPIC_BUTTON_ID)}
+              lang={lang}
+            />
           </div>
         )}
 
         {topicsError && (
           <div
             role="alert"
-            className="flex flex-wrap items-center justify-between gap-2 rounded-md border border-red-900/50 bg-red-900/20 px-3 py-2 text-sm text-red-300 light:border-red-300 light:bg-red-50 light:text-red-700"
+            className="flex flex-wrap items-center justify-between gap-2 rounded-[3px] border border-red-500/50 bg-red-500/10 px-3 py-2 text-sm text-red-400 light:text-red-700"
           >
-            <span className="min-w-0 break-words">No se pudieron cargar los temas: {topicsError}</span>
+            <span className="min-w-0 break-words">
+              {copy.loadError}: {topicsError}
+            </span>
             <button type="button" onClick={() => void loadTopics()} className={SMALL}>
-              Reintentar
+              {t(lang, 'common.retry')}
             </button>
           </div>
         )}
 
         {topics === null && !topicsError && (
-          <p role="status" className="py-10 text-center text-sm text-zinc-500">
-            Cargando temas…
+          <p role="status" className="py-10 text-center text-sm text-[var(--bh-muted)]">
+            {t(lang, 'common.loading')}
           </p>
         )}
 
         {topics !== null && topics.length === 0 && !formOpen && (
-          <p className="rounded-xl border border-dashed border-zinc-800 px-4 py-10 text-center text-sm text-zinc-500 light:border-zinc-300 light:text-zinc-400">
-            Aún no hay temas. Crea el primero para empezar a generar sesiones.
+          <p className="rounded-[4px] border border-dashed border-[var(--bh-border)] px-4 py-10 text-center text-sm text-[var(--bh-muted)]">
+            {copy.empty}
           </p>
         )}
 
         {topics !== null && topics.length > 0 && (
-          <ul className="space-y-3">
-            {topics.map((t) =>
-              form?.mode === 'edit' && form.topic.id === t.id ? (
-                <li key={t.id}>
+          <ul className="space-y-2">
+            {topics.map((topic) =>
+              form?.mode === 'edit' && form.topic.id === topic.id ? (
+                <li key={topic.id}>
                   <TopicForm
-                    topic={t}
+                    topic={topic}
                     onSubmit={submitTopic}
-                    onCancel={() => closeForm(`topic-edit-${t.id}`)}
+                    onCancel={() => closeForm(`topic-edit-${topic.id}`)}
+                    lang={lang}
                   />
                 </li>
               ) : (
                 <TopicCard
-                  key={t.id}
-                  topic={t}
-                  running={runningIds.has(t.id)}
-                  pending={pending[t.id]}
-                  confirming={confirmingId === t.id}
-                  error={errors[t.id]}
+                  key={topic.id}
+                  topic={topic}
+                  lang={lang}
+                  running={runningIds.has(topic.id)}
+                  pending={pending[topic.id]}
+                  confirming={confirmingId === topic.id}
+                  error={errors[topic.id]}
                   editDisabled={formOpen}
-                  onToggle={() => void toggleEnabled(t)}
+                  onToggle={() => void toggleEnabled(topic)}
                   onEdit={() => {
                     setConfirmingId(null);
-                    setForm({ mode: 'edit', topic: t });
+                    setForm({ mode: 'edit', topic });
                   }}
-                  onRun={() => void runNow(t)}
-                  onAskDelete={() => setConfirmingId(t.id)}
+                  onRun={() => void runNow(topic)}
+                  onAskDelete={() => setConfirmingId(topic.id)}
                   onCancelDelete={() => setConfirmingId(null)}
-                  onDelete={() => void removeTopic(t)}
+                  onDelete={() => void removeTopic(topic)}
                 />
               ),
             )}
@@ -273,17 +343,32 @@ export function GenerationManager() {
       </section>
 
       <section aria-labelledby="generation-history-heading">
-        <h2 id="generation-history-heading" className="mb-4 text-lg font-semibold">
-          Historial
-        </h2>
-        <RunHistory refreshToken={historyToken} onRunsChange={handleRunsChange} />
+        <div className="mb-4 border-b border-[var(--bh-border)] pb-3">
+          <p className="font-mono text-[10px] uppercase tracking-[0.22em] text-vermilion">02</p>
+          <h2
+            id="generation-history-heading"
+            className="mt-1 font-display text-xl font-semibold tracking-tight text-[var(--bh-text)]"
+          >
+            {t(lang, 'generation.history')}
+          </h2>
+        </div>
+        <RunHistory refreshToken={historyToken} onRunsChange={handleRunsChange} lang={lang} />
       </section>
 
       <section aria-labelledby="generation-settings-heading">
-        <h2 id="generation-settings-heading" className="mb-4 text-lg font-semibold">
-          Ajustes de generación
-        </h2>
-        <GenerationSettingsForm />
+        <div className="mb-4 border-b border-[var(--bh-border)] pb-3">
+          <p className="font-mono text-[10px] uppercase tracking-[0.22em] text-vermilion">03</p>
+          <h2
+            id="generation-settings-heading"
+            className="mt-1 font-display text-xl font-semibold tracking-tight text-[var(--bh-text)]"
+          >
+            {t(lang, 'generation.settingsTitle')}
+          </h2>
+          <p className="mt-1 text-xs text-[var(--bh-muted)]">
+            {t(lang, 'generation.settingsSubtitle')}
+          </p>
+        </div>
+        <GenerationSettingsForm lang={lang} />
       </section>
     </div>
   );
@@ -291,6 +376,7 @@ export function GenerationManager() {
 
 interface TopicCardProps {
   topic: GenerationTopic;
+  lang: BaseLanguage;
   running: boolean;
   pending?: PendingKind;
   confirming: boolean;
@@ -306,6 +392,7 @@ interface TopicCardProps {
 
 function TopicCard({
   topic,
+  lang,
   running,
   pending,
   confirming,
@@ -319,24 +406,27 @@ function TopicCard({
   onDelete,
 }: TopicCardProps) {
   const busy = pending !== undefined;
-  const runLabel = pending === 'run' ? 'Enviando…' : running ? 'Generando…' : 'Generar ahora';
   const switchLabelId = `topic-${topic.id}-switch-label`;
+  const letters = DAY_LETTERS[lang];
 
   return (
     <li>
-      <article className="rounded-xl border border-zinc-800 bg-zinc-900 p-4 sm:p-5 light:border-zinc-200 light:bg-white">
+      <article className="bh-card p-4 sm:p-5">
         <div className="flex items-start justify-between gap-3">
           <div className="min-w-0">
-            <h3 className="break-words text-base font-semibold text-zinc-100 light:text-zinc-900">
+            <h3 className="break-words font-display text-lg font-semibold tracking-tight text-[var(--bh-text)]">
               {topic.name}
             </h3>
-            <p className="mt-0.5 text-xs text-zinc-500">
-              Slug: <code className="font-mono">{topic.slug}</code>
+            <p className="mt-0.5 font-mono text-[10px] uppercase tracking-[0.08em] text-[var(--bh-muted)]">
+              #{topic.slug}
             </p>
           </div>
           <div className="flex shrink-0 items-center gap-2">
-            <span id={switchLabelId} className="text-xs text-zinc-400 light:text-zinc-500">
-              {topic.enabled ? 'Activo' : 'Pausado'}
+            <span
+              id={switchLabelId}
+              className="font-mono text-[10px] uppercase tracking-[0.1em] text-[var(--bh-muted)]"
+            >
+              {topic.enabled ? t(lang, 'generation.active') : t(lang, 'generation.inactive')}
             </span>
             <button
               type="button"
@@ -345,27 +435,29 @@ function TopicCard({
               aria-labelledby={switchLabelId}
               disabled={busy}
               onClick={onToggle}
-              className={`relative inline-flex h-6 w-11 shrink-0 items-center rounded-full transition disabled:opacity-50 focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-indigo-500 ${
-                topic.enabled ? 'bg-indigo-500' : 'bg-zinc-700 light:bg-zinc-300'
+              className={`relative inline-flex h-5 w-9 shrink-0 items-center rounded-[2px] border transition disabled:opacity-50 focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-vermilion ${
+                topic.enabled
+                  ? 'border-vermilion bg-vermilion'
+                  : 'border-[var(--bh-border-strong)] bg-[var(--bh-surface-2)]'
               }`}
             >
               <span
                 aria-hidden="true"
-                className={`inline-block h-5 w-5 rounded-full bg-white shadow transition ${
-                  topic.enabled ? 'translate-x-5' : 'translate-x-0.5'
+                className={`inline-block h-3.5 w-3.5 rounded-[1px] bg-[var(--bh-accent-fg)] transition ${
+                  topic.enabled ? 'translate-x-4' : 'translate-x-0.5'
                 }`}
               />
             </button>
           </div>
         </div>
 
-        <DayChips days={topic.days} />
+        <DaySquares days={topic.days} lang={lang} letters={letters} />
 
         <p
           title={topic.instructions || undefined}
-          className="mt-3 line-clamp-2 text-sm text-zinc-400 light:text-zinc-600"
+          className="mt-3 line-clamp-2 text-sm text-[var(--bh-muted)]"
         >
-          {topic.instructions || <span className="italic text-zinc-500">Sin indicaciones</span>}
+          {topic.instructions || <span className="italic opacity-70">{COPY[lang].noInstructions}</span>}
         </p>
 
         <div className="mt-4 flex flex-wrap items-center gap-2">
@@ -376,36 +468,54 @@ function TopicCard({
             disabled={busy || editDisabled}
             className={SMALL}
           >
-            Editar
+            {t(lang, 'common.edit')}
           </button>
           <button
             type="button"
             onClick={onRun}
             disabled={busy || running}
-            title={running ? 'Ya hay una generación en curso para este tema.' : undefined}
-            className={RUN}
+            title={
+              running
+                ? t(lang, 'generation.statusRunning')
+                : t(lang, 'generation.runNow')
+            }
+            className="inline-flex items-center justify-center gap-1 rounded-[3px] border border-vermilion bg-vermilion px-3 py-1.5 font-mono text-[10px] font-semibold uppercase tracking-[0.12em] text-[var(--bh-accent-fg)] transition hover:brightness-110 disabled:cursor-not-allowed disabled:opacity-45 focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-vermilion"
           >
-            {runLabel}
+            <span aria-hidden="true">▶</span>
+            <span aria-hidden="true">RUN</span>
+            <span className="sr-only">{t(lang, 'generation.runNow')}</span>
           </button>
           {confirming ? (
-            <div role="group" aria-label={`Confirmar eliminación de ${topic.name}`} className="flex flex-wrap items-center gap-2">
-              <span className="text-xs text-red-400">¿Eliminar este tema?</span>
+            <div
+              role="group"
+              aria-label={t(lang, 'generation.confirmDelete')}
+              className="flex flex-wrap items-center gap-2"
+            >
+              <span className="font-mono text-[10px] uppercase tracking-[0.08em] text-red-400 light:text-red-700">
+                {t(lang, 'generation.confirmDelete')}
+              </span>
               <button type="button" onClick={onDelete} disabled={busy} className={DANGER}>
-                Sí, eliminar
+                {t(lang, 'common.delete')}
               </button>
-              <button type="button" onClick={onCancelDelete} disabled={busy} autoFocus className={SMALL}>
-                No
+              <button
+                type="button"
+                onClick={onCancelDelete}
+                disabled={busy}
+                autoFocus
+                className={SMALL}
+              >
+                {t(lang, 'common.cancel')}
               </button>
             </div>
           ) : (
-            <button type="button" onClick={onAskDelete} disabled={busy} className={SMALL}>
-              Eliminar
+            <button type="button" onClick={onAskDelete} disabled={busy} className={DANGER_GHOST}>
+              {t(lang, 'generation.deleteTopic')}
             </button>
           )}
         </div>
 
         {error && (
-          <p role="alert" className="mt-3 text-sm text-red-400 light:text-red-600">
+          <p role="alert" className="mt-3 text-sm text-red-400 light:text-red-700">
             {error}
           </p>
         )}
@@ -415,30 +525,41 @@ function TopicCard({
 }
 
 /** Días del tema en modo solo lectura, en orden lunes → domingo. */
-function DayChips({ days }: { days: Weekday[] }) {
-  const selected = WEEK_DAYS.filter((d) => days.includes(d.value));
-  const summary =
-    selected.length === 0
-      ? 'Sin días programados'
-      : `Días: ${selected.map((d) => d.long.toLowerCase()).join(', ')}`;
-
+function DaySquares({
+  days,
+  lang,
+  letters,
+}: {
+  days: Weekday[];
+  lang: BaseLanguage;
+  letters: string[];
+}) {
   return (
-    <div className="mt-3 flex items-center gap-2">
-      <span className="sr-only">{summary}</span>
+    <div className="mt-3 flex items-center gap-1">
       <span aria-hidden="true" className="flex gap-1">
-        {WEEK_DAYS.map((d) => (
-          <span
-            key={d.value}
-            title={d.long}
-            className={`flex h-6 w-6 items-center justify-center rounded text-xs font-semibold ${
-              days.includes(d.value)
-                ? 'bg-indigo-500/20 text-indigo-300 light:bg-indigo-100 light:text-indigo-700'
-                : 'bg-zinc-800 text-zinc-500 light:bg-zinc-100 light:text-zinc-400'
-            }`}
-          >
-            {d.short}
-          </span>
-        ))}
+        {DAY_ORDER.map((value, index) => {
+          const active = days.includes(value);
+          return (
+            <span
+              key={value}
+              aria-label={formatWeekday(lang, value)}
+              title={formatWeekday(lang, value)}
+              className={`flex h-6 w-6 items-center justify-center rounded-[2px] font-mono text-[10px] font-semibold ${
+                active
+                  ? 'bg-vermilion text-[var(--bh-accent-fg)]'
+                  : 'border border-[var(--bh-border)] bg-[var(--bh-surface-2)] text-[var(--bh-muted)]'
+              }`}
+            >
+              {letters[index]}
+            </span>
+          );
+        })}
+      </span>
+      <span className="sr-only">
+        {t(lang, 'generation.days')}:{' '}
+        {DAY_ORDER.filter((value) => days.includes(value))
+          .map((value) => formatWeekday(lang, value))
+          .join(', ')}
       </span>
     </div>
   );
