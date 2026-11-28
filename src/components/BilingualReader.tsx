@@ -290,7 +290,13 @@ export const BilingualReader = memo(function BilingualReader({
               />
               {translating === missing
                 ? t(lang, 'session.translating')
-                : t(lang, 'session.translateToOther')}
+                : missing === 'en'
+                  ? lang === 'en'
+                    ? 'Translate to English'
+                    : 'Traducir a inglés'
+                  : lang === 'en'
+                    ? 'Translate to Spanish'
+                    : 'Traducir a español'}
             </button>
           ) : null}
           {translateError && (
