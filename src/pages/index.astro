@@ -5,6 +5,8 @@ import { scanSessions } from '../lib/sessions';
 import { requestUser } from '../lib/auth/user';
 import { getUserOutputDir } from '../lib/config';
 import { getDb } from '../lib/database';
+import { t } from '../lib/i18n';
+import { resolveRequestLanguage } from '../lib/preferences';
 import { countDueVocabulary, countVocabulary } from '../lib/vocabulary';
 
 const { userId } = requestUser(Astro.locals);
@@ -13,42 +15,68 @@ const sessions = scanSessions(getUserOutputDir(userId));
 const db = getDb();
 const dueCount = countDueVocabulary(db, Date.now(), userId);
 const vocabCount = countVocabulary(db, userId);
+const lang = resolveRequestLanguage({
+  cookies: Astro.cookies,
+  db,
+  userId,
+  isAuthenticated: Boolean(Astro.locals.user),
+});
+
+/** Los badges no crecen sin límite: 99+ mantiene la cabecera estable. */
+const badgeLabel = (count: number) => (count > 99 ? '99+' : String(count));
 ---
 
-<Layout>
-  <div class="mb-6 flex flex-col gap-4 sm:flex-row sm:items-center sm:justify-between">
-    <h1 class="text-2xl font-bold sm:text-3xl">Feeds de aprendizaje</h1>
-    <div class="flex flex-wrap items-center gap-2">
-      <a
-        href="/comprehension"
-        class="rounded-md border border-zinc-700 px-4 py-2 text-sm font-semibold text-zinc-200 transition hover:bg-zinc-800 light:border-zinc-300 light:text-zinc-800 light:hover:bg-zinc-100"
-      >
-        Comprensión
-      </a>
-      <a
-        href="/vocab"
-        class="inline-flex items-center gap-2 rounded-md border border-zinc-700 px-4 py-2 text-sm font-semibold text-zinc-200 transition hover:bg-zinc-800 light:border-zinc-300 light:text-zinc-800 light:hover:bg-zinc-100"
-      >
-        Vocabulario
-        {vocabCount > 0 && (
-          <span class="inline-flex h-5 min-w-5 items-center justify-center rounded-full bg-zinc-700 px-1.5 text-xs font-bold text-zinc-100 light:bg-zinc-200 light:text-zinc-700">
-            {vocabCount}
-          </span>
-        )}
-      </a>
-      <a
-        href="/practice"
-        class="inline-flex items-center gap-2 rounded-md bg-indigo-500 px-4 py-2 text-sm font-semibold text-white transition hover:bg-indigo-600"
-      >
-        Practicar
-        {dueCount > 0 && (
-          <span class="inline-flex h-5 min-w-5 items-center justify-center rounded-full bg-white/25 px-1.5 text-xs font-bold">
-            {dueCount}
-          </span>
-        )}
-        <span aria-hidden="true">→</span>
-      </a>
+<Layout lang={lang} dueCount={dueCount}>
+  <header class="mb-8 border-b border-[var(--bh-border)] pb-6">
+    <div class="flex flex-col gap-6 lg:flex-row lg:items-end lg:justify-between">
+      <div class="min-w-0">
+        <p
+          class="font-mono text-[10px] font-medium uppercase tracking-[0.24em] text-[var(--bh-accent)]"
+        >
+          [01] {t(lang, 'nav.feed')} · {sessions.length}
+          {t(lang, 'admin.sessions')}
+        </p>
+        <h1
+          class="mt-2 font-display text-3xl font-bold tracking-[-0.02em] text-[var(--bh-text)] sm:text-4xl"
+        >
+          {t(lang, 'feed.title')}
+        </h1>
+        <p class="mt-2 max-w-xl text-sm leading-relaxed text-[var(--bh-muted)]">
+          {t(lang, 'feed.subtitle')}
+        </p>
+      </div>
+
+      <div class="flex flex-wrap items-center gap-2">
+        <a href="/practice" class="bh-btn-outline">
+          {t(lang, 'nav.practice')}
+          {
+            dueCount > 0 && (
+              <span class="min-w-[1.05rem] rounded-[2px] bg-[var(--bh-accent)] px-1 py-px text-center text-[9px] font-bold leading-[1.4] text-[var(--bh-accent-fg)]">
+                {badgeLabel(dueCount)}
+              </span>
+            )
+          }
+        </a>
+        <a href="/comprehension" class="bh-btn-outline">
+          {t(lang, 'nav.comprehension')}
+        </a>
+        <a href="/vocab" class="bh-btn-outline">
+          {t(lang, 'nav.vocab')}
+          {
+            vocabCount > 0 && (
+              <span class="text-[9px] font-bold text-[var(--bh-muted)]">
+                {badgeLabel(vocabCount)}
+              </span>
+            )
+          }
+        </a>
+        <a href="/generation" class="bh-btn-primary">
+          <span aria-hidden="true">+</span>
+          {t(lang, 'nav.generation')}
+        </a>
+      </div>
     </div>
-  </div>
-  <SessionList sessions={sessions} client:load />
+  </header>
+
+  <SessionList sessions={sessions} lang={lang} client:load />
 </Layout>

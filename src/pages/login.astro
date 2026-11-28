@@ -1,17 +1,72 @@
 ---
 import Layout from '../layouts/Layout.astro';
+import { BauhausCanvas } from '../components/BauhausCanvas';
+import { LanguageToggle } from '../components/LanguageToggle';
+import { ThemeToggle } from '../components/ThemeToggle';
 import { getAuth0Settings, getAuthMode } from '../lib/auth/config';
 import { sanitizeNextPath } from '../lib/auth/google';
+import { t } from '../lib/i18n';
+import type { BaseLanguage } from '../lib/preferences';
+import { resolveRequestLanguage } from '../lib/preferences';
 
 /** Mensajes para ?error=…: los códigos los fija el callback; cualquier otro valor no muestra nada. */
-const ERROR_MESSAGES = new Map<string, string>([
-  ['state', 'La sesión de inicio de sesión caducó o no es válida. Vuelve a intentarlo.'],
-  ['exchange', 'No se pudo completar el inicio de sesión. Vuelve a intentarlo.'],
-  ['unverified', 'Tu cuenta no tiene el correo verificado. Verifica tu correo y vuelve a intentarlo.'],
-  ['not_allowed', 'Esta cuenta no tiene acceso a este servidor.'],
-]);
+const ERROR_MESSAGES: Record<BaseLanguage, Map<string, string>> = {
+  es: new Map<string, string>([
+    ['state', 'La sesión de inicio de sesión caducó o no es válida. Vuelve a intentarlo.'],
+    ['exchange', 'No se pudo completar el inicio de sesión. Vuelve a intentarlo.'],
+    ['unverified', 'Tu cuenta no tiene el correo verificado. Verifica tu correo y vuelve a intentarlo.'],
+    ['not_allowed', 'Esta cuenta no tiene acceso a este servidor.'],
+  ]),
+  en: new Map<string, string>([
+    ['state', 'Your sign-in session expired or is not valid. Please try again.'],
+    ['exchange', 'We could not complete sign-in. Please try again.'],
+    ['unverified', 'Your account email is not verified. Verify it and try again.'],
+    ['not_allowed', 'This account does not have access to this server.'],
+  ]),
+};
 
-const errorMessage = ERROR_MESSAGES.get(Astro.url.searchParams.get('error') ?? '') ?? null;
+/**
+ * Copia propia de la landing: las etiquetas de telemetría no viven en src/lib/i18n.ts,
+ * así que la página mantiene aquí su pequeño diccionario bilingüe.
+ */
+const COPY: Record<
+  BaseLanguage,
+  {
+    brandLevel: string;
+    telemetry: Array<{ label: string; value: string }>;
+    signupHint: string;
+    notConfigured: string;
+  }
+> = {
+  es: {
+    brandLevel: 'B1–B2',
+    telemetry: [
+      { label: 'Programación', value: '7 temas · sem' },
+      { label: 'Nivel', value: 'B1–B2' },
+      { label: 'Audio + cues', value: 'Gemini TTS' },
+      { label: 'Privacidad', value: '100% BYOK' },
+    ],
+    signupHint: 'Inicia sesión o crea tu cuenta para estudiar con tus propios ajustes.',
+    notConfigured: 'El inicio de sesión no está configurado en este servidor.',
+  },
+  en: {
+    brandLevel: 'B1–B2',
+    telemetry: [
+      { label: 'Scheduling', value: '7 topics · wk' },
+      { label: 'Level', value: 'B1–B2' },
+      { label: 'Audio + cues', value: 'Gemini TTS' },
+      { label: 'Privacy', value: '100% BYOK' },
+    ],
+    signupHint: 'Sign in or create your account to study with your own settings.',
+    notConfigured: 'Sign-in is not configured on this server.',
+  },
+};
+
+// /login es público: el idioma se resuelve solo con la cookie germar_lang.
+const lang = resolveRequestLanguage({ cookies: Astro.cookies });
+const copy = COPY[lang];
+
+const errorMessage = ERROR_MESSAGES[lang].get(Astro.url.searchParams.get('error') ?? '') ?? null;
 const authMode = getAuthMode(process.env);
 const auth0Enabled = authMode === 'auth0';
 const googleEnabled = authMode === 'google';
@@ -23,58 +78,149 @@ const auth0SignupHref = nextQuery ? `/auth/auth0?mode=signup&${nextQuery}` : '/a
 const googleLoginHref = nextQuery ? `/auth/google?${nextQuery}` : '/auth/google';
 ---
 
-<Layout title="Acceder | German Learning Feed" hideHeader={true}>
-  <div class="flex min-h-[70vh] items-center justify-center">
-    <section
-      class="w-full max-w-sm rounded-2xl border border-zinc-800 bg-zinc-900 p-8 text-center light:border-zinc-200 light:bg-white"
-    >
-      <h1 class="text-2xl font-bold">German Learning Feed</h1>
-      <p class="mt-2 text-sm text-zinc-400 light:text-zinc-600">
-        {signupAllowed ? 'Inicia sesión o crea tu cuenta para estudiar con tus propios ajustes.' : 'Inicia sesión para continuar.'}
-      </p>
+<Layout
+  title={`${t(lang, 'login.title')} — GERMAN.TUTOR`}
+  hideHeader={true}
+  fullBleed={true}
+  lang={lang}
+>
+  <div class="relative min-h-screen overflow-hidden bh-grid-bg">
+    <!--
+      Pieza Three.js: icosaedro de alambre vermilion detrás de todo el contenido.
+      Se atenúa (no se oculta) para que el texto siga nítido sobre la retícula; el
+      parallax del puntero sigue activo.
+    -->
+    <div class="pointer-events-none absolute inset-0 z-0 opacity-40 light:opacity-30">
+      <BauhausCanvas client:idle />
+    </div>
 
-      {
-        errorMessage && (
-          <p
-            role="alert"
-            class="mt-6 rounded-md border border-red-900/60 bg-red-950/40 px-4 py-3 text-sm text-red-300 light:border-red-200 light:bg-red-50 light:text-red-700"
-          >
-            {errorMessage}
-          </p>
-        )
-      }
+    <div class="relative z-10 flex min-h-screen flex-col">
+      <header
+        class="flex h-12 shrink-0 items-center justify-between gap-4 border-b border-[var(--bh-border)] bg-[var(--bh-surface)]/60 px-4 backdrop-blur-sm sm:px-6"
+      >
+        <span
+          class="flex min-w-0 items-center gap-2 font-mono text-[10px] font-semibold uppercase leading-none tracking-[0.16em] text-[var(--bh-text)] sm:text-[11px] sm:tracking-[0.2em]"
+        >
+          <span class="bh-led" aria-hidden="true"></span>
+          <span class="truncate">
+            GERMAN.TUTOR
+            <span class="hidden text-[var(--bh-muted)] sm:inline">// {copy.brandLevel}</span>
+          </span>
+        </span>
+        <div class="flex shrink-0 items-center gap-2">
+          <LanguageToggle client:load currentLang={lang} />
+          <ThemeToggle
+            client:load
+            labels={{ dark: t(lang, 'nav.dark'), light: t(lang, 'nav.light') }}
+          />
+        </div>
+      </header>
 
-      {
-        auth0Enabled ? (
-          <div class="mt-8 space-y-3">
-            <a
-              href={auth0LoginHref}
-              class="flex w-full items-center justify-center rounded-md bg-zinc-100 px-5 py-3 font-semibold text-zinc-900 transition hover:bg-zinc-200 light:bg-zinc-900 light:text-zinc-50 light:hover:bg-zinc-800"
+      <main
+        class="mx-auto flex w-full max-w-5xl flex-1 items-center px-4 py-10 sm:px-6 sm:py-14 lg:py-20"
+      >
+        <div class="grid w-full items-center gap-10 lg:grid-cols-[1.1fr_0.9fr] lg:gap-16">
+          <section class="max-w-xl">
+            <p
+              class="font-mono text-[10px] font-medium uppercase tracking-[0.24em] text-[var(--bh-accent)]"
             >
-              Iniciar sesión
-            </a>
+              [01] {t(lang, 'login.eyebrow')}
+            </p>
+            <h1
+              class="mt-4 font-display text-4xl font-bold leading-[1.03] tracking-[-0.02em] text-[var(--bh-text)] sm:text-5xl lg:text-[3.5rem]"
+            >
+              {t(lang, 'login.title')}
+            </h1>
+            <p class="mt-5 max-w-md text-[15px] leading-relaxed text-[var(--bh-muted)]">
+              {t(lang, 'login.subtitle')}
+            </p>
+
+            {
+              errorMessage && (
+                <p
+                  role="alert"
+                  class="mt-6 flex items-start gap-2 border border-[var(--bh-accent)] bg-[var(--bh-accent-soft)] px-4 py-3 text-xs leading-relaxed text-[var(--bh-accent)]"
+                >
+                  <span class="bh-led mt-1" aria-hidden="true" />
+                  <span>{errorMessage}</span>
+                </p>
+              )
+            }
+
+            <div class="mt-8 flex flex-col gap-3 sm:flex-row sm:flex-wrap sm:items-center">
+              {
+                auth0Enabled ? (
+                  <>
+                    <a
+                      href={auth0LoginHref}
+                      class="bh-btn-primary min-w-[10.5rem] px-6 py-3 text-[11px]"
+                    >
+                      {t(lang, 'login.login')}
+                    </a>
+                    {signupAllowed && (
+                      <a
+                        href={auth0SignupHref}
+                        class="bh-btn-outline min-w-[10.5rem] px-6 py-3 text-[11px]"
+                      >
+                        {t(lang, 'login.signup')}
+                      </a>
+                    )}
+                  </>
+                ) : googleEnabled ? (
+                  <a
+                    href={googleLoginHref}
+                    class="bh-btn-primary min-w-[12rem] px-6 py-3 text-[11px]"
+                  >
+                    {t(lang, 'login.google')}
+                  </a>
+                ) : (
+                  <p class="font-mono text-[11px] uppercase leading-relaxed tracking-[0.1em] text-[var(--bh-muted)]">
+                    {copy.notConfigured}
+                  </p>
+                )
+              }
+            </div>
+
             {signupAllowed && (
-              <a
-                href={auth0SignupHref}
-                class="flex w-full items-center justify-center rounded-md border border-zinc-700 px-5 py-3 text-sm font-semibold text-zinc-200 transition hover:bg-zinc-800 light:border-zinc-300 light:text-zinc-800 light:hover:bg-zinc-100"
-              >
-                Crear cuenta
-              </a>
+              <p class="mt-4 max-w-sm text-xs leading-relaxed text-[var(--bh-muted)]">
+                {copy.signupHint}
+              </p>
             )}
-          </div>
-        ) : googleEnabled ? (
-          <a
-            href={googleLoginHref}
-            class="mt-8 flex w-full items-center justify-center rounded-md bg-zinc-100 px-5 py-3 font-semibold text-zinc-900 transition hover:bg-zinc-200 light:bg-zinc-900 light:text-zinc-50 light:hover:bg-zinc-800"
-          >
-            Continuar con Google
-          </a>
-        ) : (
-          <p class="mt-8 text-sm text-zinc-400 light:text-zinc-600">
-            El inicio de sesión no está configurado en este servidor.
-          </p>
-        )
-      }
-    </section>
+
+            <p
+              class="mt-6 flex items-center gap-2 font-mono text-[10px] uppercase tracking-[0.14em] text-[var(--bh-muted)]"
+            >
+              <span class="bh-led-green" aria-hidden="true"></span>
+              {t(lang, 'login.footer')}
+            </p>
+          </section>
+
+          <aside class="lg:pl-2">
+            <p
+              class="font-mono text-[10px] font-medium uppercase tracking-[0.22em] text-[var(--bh-muted)]"
+            >
+              [02] {t(lang, 'login.telemetryLabel')}
+            </p>
+            <dl class="mt-4 space-y-3">
+              {
+                copy.telemetry.map((tile, index) => (
+                  <div class="bh-card flex flex-wrap items-center justify-between gap-x-4 gap-y-1 px-4 py-3.5">
+                    <dt class="flex items-baseline gap-2 font-mono text-[10px] uppercase tracking-[0.16em] text-[var(--bh-muted)]">
+                      <span aria-hidden="true" class="text-[var(--bh-border-strong)]">
+                        [0{index + 1}]
+                      </span>
+                      {tile.label}
+                    </dt>
+                    <dd class="font-mono text-[11px] font-semibold uppercase tracking-[0.1em] text-[var(--bh-text)]">
+                      {tile.value}
+                    </dd>
+                  </div>
+                ))
+              }
+            </dl>
+          </aside>
+        </div>
+      </main>
+    </div>
   </div>
 </Layout>

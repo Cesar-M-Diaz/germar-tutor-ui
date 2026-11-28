@@ -1,16 +1,33 @@
-import { useMemo, useState, useEffect } from 'react';
+import { useEffect, useMemo, useState } from 'react';
+import type { BaseLanguage } from '../lib/preferences';
 import type { Session } from '../types/session';
-import { SessionCard } from './SessionCard';
-import { Pagination } from './Pagination';
+import { t } from '../lib/i18n';
 import { paginate } from '../lib/pagination';
+import { Pagination } from './Pagination';
+import { SessionCard } from './SessionCard';
 
 interface Props {
   sessions: Session[];
+  /** Idioma de la interfaz; por defecto 'es' (compatibilidad con llamadas antiguas). */
+  lang?: BaseLanguage;
 }
 
 const PAGE_SIZE = 10;
 
-export function SessionList({ sessions }: Props) {
+/** Filtro activo sin coincidencias: texto local para no inventar claves compartidas. */
+const NO_MATCHES: Record<BaseLanguage, string> = {
+  es: 'Ninguna sesión coincide con el filtro.',
+  en: 'No session matches the filter.',
+};
+
+const PILL_ACTIVE = 'bh-btn-primary px-2.5 py-1.5 text-[10px]';
+const PILL_IDLE = 'bh-btn-outline px-2.5 py-1.5 text-[10px]';
+
+/**
+ * Feed: tira de filtros suiza (búsqueda mono + píldoras de tema) y retícula
+ * Bauhaus de 2 columnas (1 en móvil), paginada de 10 en 10.
+ */
+export function SessionList({ sessions, lang = 'es' }: Props) {
   const [query, setQuery] = useState('');
   const [selectedTopic, setSelectedTopic] = useState<string | null>(null);
   const [page, setPage] = useState(1);
@@ -24,12 +41,14 @@ export function SessionList({ sessions }: Props) {
   );
 
   const filtered = useMemo(() => {
-    return sessions.filter((s) => {
-      const matchesTopic = selectedTopic ? s.topic === selectedTopic : true;
-      const matchesQuery = query
-        ? `${s.titleEs} ${s.titleDe}`.toLowerCase().includes(query.toLowerCase())
-        : true;
-      return matchesTopic && matchesQuery;
+    const needle = query.trim().toLowerCase();
+    return sessions.filter((session) => {
+      if (selectedTopic && session.topic !== selectedTopic) return false;
+      if (!needle) return true;
+      return [session.titleEs, session.titleEn ?? '', session.titleDe, session.topic]
+        .join(' ')
+        .toLowerCase()
+        .includes(needle);
     });
   }, [sessions, query, selectedTopic]);
 
@@ -38,33 +57,58 @@ export function SessionList({ sessions }: Props) {
     setPage(1);
   }, [query, selectedTopic]);
 
-  const { items: pageItems, page: currentPage, totalPages } = paginate(filtered, page, PAGE_SIZE);
-
-  const activeBtn = 'bg-zinc-100 text-zinc-900 light:bg-zinc-900 light:text-white';
-  const inactiveBtn = 'bg-zinc-800 text-zinc-300 light:bg-zinc-100 light:text-zinc-600';
+  const {
+    items: pageItems,
+    page: currentPage,
+    totalPages,
+    from,
+    to,
+    total,
+  } = paginate(filtered, page, PAGE_SIZE);
 
   return (
     <div>
-      <div className="mb-6 flex flex-col gap-4 sm:flex-row sm:items-center sm:justify-between">
-        <input
-          type="text"
-          value={query}
-          onChange={(e) => setQuery(e.target.value)}
-          placeholder="Buscar por titulo..."
-          className="w-full rounded-md border border-zinc-700 bg-zinc-900 px-4 py-2 text-zinc-100 placeholder-zinc-500 sm:w-72 light:border-zinc-300 light:bg-white light:text-zinc-900 light:placeholder-zinc-400"
-        />
-        <div className="flex flex-wrap gap-2">
+      <div className="mb-6 flex flex-col gap-3 border-y border-[var(--bh-border)] py-3 lg:flex-row lg:items-center lg:justify-between">
+        <div className="flex w-full items-center gap-3 lg:w-auto">
+          <label className="relative block w-full lg:w-80">
+            <span className="sr-only">{t(lang, 'common.search')}</span>
+            <span
+              aria-hidden="true"
+              className="pointer-events-none absolute left-3 top-1/2 -translate-y-1/2 font-mono text-[11px] text-[var(--bh-muted)]"
+            >
+              ⌕
+            </span>
+            <input
+              type="search"
+              value={query}
+              onChange={(event) => setQuery(event.target.value)}
+              placeholder={t(lang, 'feed.searchPlaceholder')}
+              className="h-9 w-full rounded-[3px] border border-[var(--bh-border-strong)] bg-[var(--bh-surface)] py-0 pl-9 pr-3 font-mono text-[11px] tracking-[0.04em] text-[var(--bh-text)] placeholder:text-[var(--bh-muted)] focus:border-[var(--bh-accent)] focus:outline-none"
+            />
+          </label>
+          {total > 0 && (
+            <span className="hidden shrink-0 font-mono text-[10px] uppercase tracking-[0.14em] text-[var(--bh-muted)] sm:inline">
+              {from}–{to} / {total}
+            </span>
+          )}
+        </div>
+
+        <div className="-mx-1 flex flex-wrap items-center gap-1.5 px-1">
           <button
+            type="button"
             onClick={() => setSelectedTopic(null)}
-            className={`rounded-full px-3 py-1.5 text-sm ${selectedTopic === null ? activeBtn : inactiveBtn}`}
+            aria-pressed={selectedTopic === null}
+            className={selectedTopic === null ? PILL_ACTIVE : PILL_IDLE}
           >
-            Todos
+            {t(lang, 'feed.filterAll')}
           </button>
           {topics.map((topic) => (
             <button
               key={topic}
+              type="button"
               onClick={() => setSelectedTopic(topic)}
-              className={`rounded-full px-3 py-1.5 text-sm ${selectedTopic === topic ? activeBtn : inactiveBtn}`}
+              aria-pressed={selectedTopic === topic}
+              className={selectedTopic === topic ? PILL_ACTIVE : PILL_IDLE}
             >
               {topic}
             </button>
@@ -73,19 +117,37 @@ export function SessionList({ sessions }: Props) {
       </div>
 
       {filtered.length === 0 ? (
-        <p className="text-zinc-500 light:text-zinc-400">No se encontraron sesiones.</p>
+        <div className="bh-card flex flex-col items-start gap-2 px-5 py-10">
+          <span className="bh-led" aria-hidden="true" />
+          <p className="font-display text-lg font-semibold text-[var(--bh-text)]">
+            {sessions.length === 0 ? t(lang, 'feed.empty') : NO_MATCHES[lang]}
+          </p>
+          {sessions.length === 0 && (
+            <p className="max-w-md text-sm leading-relaxed text-[var(--bh-muted)]">
+              {t(lang, 'feed.emptyHint')}
+            </p>
+          )}
+        </div>
       ) : (
         <>
-          <div className="grid gap-4">
+          <div className="grid grid-cols-1 gap-4 md:grid-cols-2">
             {pageItems.map((session) => (
-              <SessionCard key={`${session.date}-${session.topic}`} session={session} />
+              <SessionCard
+                key={`${session.date}-${session.topic}`}
+                session={session}
+                lang={lang}
+              />
             ))}
           </div>
 
-          <Pagination page={currentPage} totalPages={totalPages} onChange={setPage} />
+          <Pagination
+            page={currentPage}
+            totalPages={totalPages}
+            onChange={setPage}
+            lang={lang}
+          />
         </>
       )}
     </div>
   );
 }
-

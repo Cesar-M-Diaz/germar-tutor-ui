@@ -1,16 +1,51 @@
 ---
 import Layout from '../layouts/Layout.astro';
+import { requestUser } from '../lib/auth/user';
+import { getDb } from '../lib/database';
+import { t } from '../lib/i18n';
+import type { BaseLanguage } from '../lib/preferences';
+import { resolveRequestLanguage } from '../lib/preferences';
+
+const { userId } = requestUser(Astro.locals);
+
+/** Mismo fallback que Layout: BD → cookie germar_lang → 'es'. */
+function pageLanguage(): BaseLanguage {
+  try {
+    return resolveRequestLanguage({
+      cookies: Astro.cookies,
+      db: getDb(),
+      userId,
+      isAuthenticated: Boolean(Astro.locals.user),
+    });
+  } catch {
+    return resolveRequestLanguage({ cookies: Astro.cookies });
+  }
+}
+
+const lang = pageLanguage();
 ---
 
-<Layout title="Pagina no encontrada | German News Feed">
-  <div class="flex flex-col items-center justify-center py-20 text-center">
-    <h1 class="mb-4 text-6xl font-bold text-zinc-200">404</h1>
-    <p class="mb-8 text-xl text-zinc-400">No se encontro la sesion solicitada.</p>
-    <a
-      href="/"
-      class="rounded-md bg-zinc-100 px-6 py-3 font-semibold text-zinc-900 transition hover:bg-zinc-200"
+<Layout title={`404 — ${t(lang, 'notFound.title')}`} lang={lang}>
+  <section class="relative mx-auto max-w-3xl py-10 sm:py-16">
+    <span
+      aria-hidden="true"
+      class="pointer-events-none absolute -top-6 right-0 select-none font-display text-[7rem] font-bold leading-none text-[var(--bh-border)] opacity-70 sm:text-[10rem]"
     >
-      Volver al inicio
-    </a>
-  </div>
+      404
+    </span>
+    <div class="relative border-l-2 border-[var(--bh-accent)] pl-6 sm:pl-8">
+      <p class="font-mono text-[10px] font-medium uppercase tracking-[0.24em] text-[var(--bh-accent)]">
+        [404] Error
+      </p>
+      <h1 class="mt-3 font-display text-3xl font-bold tracking-[-0.02em] text-[var(--bh-text)] sm:text-5xl">
+        {t(lang, 'notFound.title')}
+      </h1>
+      <p class="mt-3 max-w-md text-sm leading-relaxed text-[var(--bh-muted)]">
+        {t(lang, 'notFound.message')}
+      </p>
+      <a href="/" class="bh-btn-primary mt-8 px-5 py-3 text-[11px]">
+        ← {t(lang, 'notFound.back')}
+      </a>
+    </div>
+  </section>
 </Layout>
