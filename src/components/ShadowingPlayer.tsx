@@ -1,5 +1,7 @@
 import { useEffect, useRef, useState, useCallback } from 'react';
 import type { Cue } from '../types/session';
+import { useSession } from './SessionContext';
+import { t } from '../lib/i18n';
 
 interface Props {
   /** URLs de audio: /api/audio/<date>/<topic>/partN */
@@ -34,13 +36,30 @@ function writeAutoPause(on: boolean): void {
   }
 }
 
+/** Barra de tiempo mono con dos dígitos (01:12 / 02:34). */
+function formatTime(seconds: number): string {
+  if (!isFinite(seconds) || isNaN(seconds)) return '00:00';
+  const minutes = Math.floor(seconds / 60);
+  const rest = Math.floor(seconds % 60);
+  return `${String(minutes).padStart(2, '0')}:${String(rest).padStart(2, '0')}`;
+}
+
 interface PartCues {
   cues: Cue[];
   text: string | null;
   loaded: boolean;
 }
 
+/** LED de estado: encendido (vermilion) o apagado (aro de 1 px). */
+const LED = 'inline-block h-[7px] w-[7px] shrink-0 rounded-full';
+const LED_ON = `${LED} bg-[var(--bh-accent)] shadow-[0_0_8px_var(--bh-accent)]`;
+const LED_OFF = `${LED} border border-[var(--bh-border-strong)]`;
+
+const SQUARE =
+  'flex h-7 min-w-7 items-center justify-center rounded-[3px] border font-mono text-[10px] font-semibold uppercase tracking-[0.06em] transition-colors';
+
 export function ShadowingPlayer({ urls, onHeightChange }: Props) {
+  const { lang } = useSession();
   const audioRef = useRef<HTMLAudioElement>(null);
   const rootRef = useRef<HTMLDivElement>(null);
   const activeRef = useRef<HTMLParagraphElement>(null);
@@ -52,7 +71,7 @@ export function ShadowingPlayer({ urls, onHeightChange }: Props) {
   const [playbackRate, setPlaybackRate] = useState(0.75);
   const [activeCueIndex, setActiveCueIndex] = useState(-1);
   const [loop, setLoop] = useState<{ a: number; b: number } | null>(null);
-  const [error, setError] = useState<string | null>(null);
+  const [error, setError] = useState(false);
   const [cuesByPart, setCuesByPart] = useState<Record<number, PartCues>>({});
   // "Pausa por frase": pausa automáticamente al terminar cada oración.
   const [autoPause, setAutoPause] = useState(false);
@@ -142,7 +161,7 @@ export function ShadowingPlayer({ urls, onHeightChange }: Props) {
 
     setCurrentTime(0);
     setDuration(0);
-    setError(null);
+    setError(false);
     setActiveCueIndex(-1);
     // Cambio de parte: el AB-loop y la pausa por frase son de la parte anterior
     // (sus tiempos no valen en el timeline de esta).
@@ -155,13 +174,13 @@ export function ShadowingPlayer({ urls, onHeightChange }: Props) {
     audio.playbackRate = playbackRateRef.current;
 
     const onTime = () => {
-      const t = audio.currentTime;
-      setCurrentTime(t);
+      const time = audio.currentTime;
+      setCurrentTime(time);
 
       // AB-loop: al llegar a B, volver a A. Se exige a < b como red de
       // seguridad: un loop invertido (a >= b) saltaría a A en cada timeupdate
       // y congelaría el audio en un bucle infinito.
-      if (loopRef.current && loopRef.current.a < loopRef.current.b && t >= loopRef.current.b) {
+      if (loopRef.current && loopRef.current.a < loopRef.current.b && time >= loopRef.current.b) {
         audio.currentTime = loopRef.current.a;
         return;
       }
@@ -184,7 +203,7 @@ export function ShadowingPlayer({ urls, onHeightChange }: Props) {
         autoPauseRef.current &&
         !loopRef.current &&
         !audio.ended &&
-        t >= prevEnd &&
+        time >= prevEnd &&
         prev !== lastAutoPauseCueRef.current
       ) {
         lastAutoPauseCueRef.current = prev;
@@ -201,13 +220,13 @@ export function ShadowingPlayer({ urls, onHeightChange }: Props) {
       let idx = -1;
       for (let i = 0; i < cues.length; i++) {
         const cue = cues[i];
-        if (t >= cue.offset && t < cue.offset + cue.duration) {
+        if (time >= cue.offset && time < cue.offset + cue.duration) {
           idx = i;
           break;
         }
       }
       // Si estamos en el hueco final tras la última oración, mantenla activa.
-      if (idx === -1 && cues.length > 0 && t >= cues[cues.length - 1].offset) {
+      if (idx === -1 && cues.length > 0 && time >= cues[cues.length - 1].offset) {
         idx = cues.length - 1;
       }
       activeCueRef.current = idx;
@@ -225,7 +244,7 @@ export function ShadowingPlayer({ urls, onHeightChange }: Props) {
       }
     };
     const onError = () => {
-      setError('Error al cargar el audio.');
+      setError(true);
       setIsPlaying(false);
     };
 
@@ -236,7 +255,7 @@ export function ShadowingPlayer({ urls, onHeightChange }: Props) {
     if (isPlaying) {
       audio.play().catch(() => {
         setIsPlaying(false);
-        setError('No se pudo reproducir.');
+        setError(true);
       });
     }
     return () => {
@@ -264,7 +283,7 @@ export function ShadowingPlayer({ urls, onHeightChange }: Props) {
     if (isPlaying) {
       audio.play().catch(() => {
         setIsPlaying(false);
-        setError('No se pudo reproducir.');
+        setError(true);
       });
     } else {
       audio.pause();
@@ -307,18 +326,21 @@ export function ShadowingPlayer({ urls, onHeightChange }: Props) {
     writeAutoPause(next);
   };
 
-  const jumpToCue = useCallback((cue: Cue, index: number) => {
-    const audio = audioRef.current;
-    if (!audio) return;
-    audio.currentTime = cue.offset + 0.001;
-    setCurrentTime(audio.currentTime);
-    // Salto manual: la oración de destino pasa a ser la activa y se reinicia la pausa
-    // por frase (si no, el siguiente tick la tomaría como ya pausada o terminada).
-    lastAutoPauseCueRef.current = -1;
-    activeCueRef.current = index;
-    setActiveCueIndex(index);
-    if (!isPlaying) setIsPlaying(true);
-  }, [isPlaying]);
+  const jumpToCue = useCallback(
+    (cue: Cue, index: number) => {
+      const audio = audioRef.current;
+      if (!audio) return;
+      audio.currentTime = cue.offset + 0.001;
+      setCurrentTime(audio.currentTime);
+      // Salto manual: la oración de destino pasa a ser la activa y se reinicia la pausa
+      // por frase (si no, el siguiente tick la tomaría como ya pausada o terminada).
+      lastAutoPauseCueRef.current = -1;
+      activeCueRef.current = index;
+      setActiveCueIndex(index);
+      if (!isPlaying) setIsPlaying(true);
+    },
+    [isPlaying],
+  );
 
   // R: repetir la oración activa desde su inicio.
   const replayActiveSentence = useCallback(() => {
@@ -347,13 +369,6 @@ export function ShadowingPlayer({ urls, onHeightChange }: Props) {
     return () => document.removeEventListener('keydown', onKeyDown);
   }, [replayActiveSentence]);
 
-  const formatTime = (t: number) => {
-    if (!isFinite(t) || isNaN(t)) return '0:00';
-    const m = Math.floor(t / 60);
-    const s = Math.floor(t % 60);
-    return `${m}:${s.toString().padStart(2, '0')}`;
-  };
-
   // Sin partes de audio no hay nada que reproducir ni transcribir (evita
   // "Parte 1 de 0" y el fetch de 'undefined/cues'). Tras todos los hooks.
   if (urls.length === 0) return null;
@@ -364,159 +379,216 @@ export function ShadowingPlayer({ urls, onHeightChange }: Props) {
   return (
     <div
       ref={rootRef}
-      className="fixed bottom-0 left-0 right-0 top-[64px] z-40 flex flex-col border-t border-zinc-800 bg-zinc-950 shadow-lg sm:top-[72px] light:border-zinc-200 light:bg-white"
       data-testid="shadowing-player"
+      className="fixed inset-x-0 bottom-0 top-12 z-40 flex flex-col bg-[var(--bh-bg)]"
     >
-      {/* Transcripción con highlight */}
-      <div className="flex-1 overflow-y-auto px-4 py-4 sm:px-8">
+      {/* Transcripción con highlight sincronizado */}
+      <div className="flex-1 overflow-y-auto px-4 py-5 sm:px-8">
         <div className="mx-auto max-w-3xl">
-          <div className="mb-2 text-xs font-semibold uppercase tracking-wide text-indigo-400">
-            Shadowing · parte {currentIndex + 1} / {urls.length}
+          <div className="mb-4 flex flex-wrap items-center justify-between gap-2 border-b border-[var(--bh-border)] pb-3">
+            <span className="flex items-center gap-2 font-mono text-[10px] font-semibold uppercase tracking-[0.14em] text-[var(--bh-muted)]">
+              <span className="bh-led" aria-hidden="true" />
+              {t(lang, 'session.shadowing')} · {t(lang, 'audio.part', { part: currentIndex + 1 })} /{' '}
+              {urls.length}
+            </span>
+            <span className="hidden font-mono text-[9px] uppercase tracking-[0.1em] text-[var(--bh-muted)] sm:inline">
+              {t(lang, 'audio.shortcuts')}
+            </span>
           </div>
+
           {cues.length === 0 ? (
-            <p className="text-sm text-zinc-500">
-              Esta parte no tiene cues de alineación. Reproducción normal disponible abajo.
-            </p>
+            <div className="space-y-3">
+              <p className="font-mono text-[10px] uppercase tracking-[0.1em] text-[var(--bh-muted)]">
+                {t(lang, 'audio.noCues')}
+              </p>
+              {transcription && (
+                <p className="whitespace-pre-wrap text-[15px] leading-relaxed text-[var(--bh-muted)]">
+                  {transcription}
+                </p>
+              )}
+            </div>
           ) : (
-            <div className="space-y-2">
-              {cues.map((cue, i) => {
-                const isActive = i === activeCueIndex;
-                const inLoop =
-                  loop && cue.offset >= loop.a && cue.offset + cue.duration <= loop.b;
+            <div className="space-y-0.5">
+              {cues.map((cue, index) => {
+                const isActive = index === activeCueIndex;
+                const inLoop = Boolean(
+                  loop && cue.offset >= loop.a && cue.offset + cue.duration <= loop.b,
+                );
                 return (
                   <p
-                    key={i}
+                    key={index}
                     ref={isActive ? activeRef : undefined}
-                    onClick={() => jumpToCue(cue, i)}
-                    className={`cursor-pointer rounded-md px-2 py-1 text-lg leading-relaxed transition-colors ${
+                    onClick={() => jumpToCue(cue, index)}
+                    className={`cursor-pointer border-l-2 py-1.5 pl-3 pr-2 text-[17px] leading-relaxed transition-colors ${
                       isActive
-                        ? 'bg-indigo-500/20 font-semibold text-white light:text-zinc-900'
+                        ? 'border-[var(--bh-accent)] bg-[var(--bh-accent-soft)] font-medium text-[var(--bh-text)]'
                         : inLoop
-                          ? 'text-zinc-300 light:text-zinc-700'
-                          : 'text-zinc-500 hover:text-zinc-300 light:text-zinc-400 light:hover:text-zinc-700'
+                          ? 'border-[var(--bh-border-strong)] text-[var(--bh-text)]'
+                          : 'border-transparent text-[var(--bh-muted)] hover:bg-[var(--bh-surface-2)] hover:text-[var(--bh-text)]'
                     }`}
                   >
                     {cue.text}
                   </p>
                 );
               })}
-              {transcription && cues.length === 0 && (
-                <p className="whitespace-pre-wrap text-zinc-400">{transcription}</p>
-              )}
             </div>
           )}
         </div>
       </div>
 
-      {/* Controles */}
-      <div className="border-t border-zinc-800 px-4 py-3 sm:px-8 light:border-zinc-200">
-        <div className="mx-auto flex max-w-3xl flex-wrap items-center gap-3">
+      {/* Dock de instrumento: superficie sólida, borde superior de 1 px. */}
+      <div className="border-t border-[var(--bh-border)] bg-[var(--bh-surface)] px-3 py-2.5 sm:px-6">
+        <div className="mx-auto flex max-w-3xl flex-wrap items-center gap-2">
           <button
-            onClick={() => setCurrentIndex((i) => Math.max(0, i - 1))}
-            disabled={currentIndex === 0}
-            aria-label="Parte anterior"
-            className="rounded-md bg-zinc-800 px-3 py-2 text-sm text-zinc-200 disabled:opacity-40 light:bg-zinc-100 light:text-zinc-700"
-          >
-            ◀
-          </button>
-          <button
+            type="button"
             onClick={() => setIsPlaying((p) => !p)}
-            title="Reproducir / pausar (Espacio)"
-            className="rounded-md bg-indigo-500 px-5 py-2 text-sm font-semibold text-white hover:bg-indigo-600"
+            aria-label={isPlaying ? t(lang, 'audio.pause') : t(lang, 'audio.play')}
+            className="flex h-10 w-10 shrink-0 items-center justify-center rounded-[3px] bg-[var(--bh-accent)] text-[var(--bh-accent-fg)] transition-[filter] hover:brightness-110 active:brightness-95"
           >
-            {isPlaying ? 'Pausa' : 'Reproducir'}
-          </button>
-          <button
-            onClick={() => setCurrentIndex((i) => Math.min(urls.length - 1, i + 1))}
-            disabled={currentIndex === urls.length - 1}
-            aria-label="Parte siguiente"
-            className="rounded-md bg-zinc-800 px-3 py-2 text-sm text-zinc-200 disabled:opacity-40 light:bg-zinc-100 light:text-zinc-700"
-          >
-            ▶
+            <span aria-hidden="true" className="text-[12px] leading-none">
+              {isPlaying ? '❚❚' : '▶'}
+            </span>
           </button>
 
-          <div className="mx-1 flex-1">
+          {/* Partes P1 / P2 / P3 */}
+          <div
+            role="group"
+            aria-label={t(lang, 'audio.part', { part: currentIndex + 1 })}
+            className="flex items-center gap-1"
+          >
+            {urls.map((_, index) => (
+              <button
+                key={index}
+                type="button"
+                onClick={() => setCurrentIndex(index)}
+                aria-pressed={index === currentIndex}
+                className={`${SQUARE} ${
+                  index === currentIndex
+                    ? 'border-[var(--bh-accent)] bg-[var(--bh-accent)] text-[var(--bh-accent-fg)]'
+                    : 'border-[var(--bh-border)] bg-[var(--bh-surface-2)] text-[var(--bh-muted)] hover:border-[var(--bh-border-strong)] hover:text-[var(--bh-text)]'
+                }`}
+              >
+                P{index + 1}
+              </button>
+            ))}
+          </div>
+
+          <span className="shrink-0 font-mono text-[10px] tabular-nums tracking-[0.08em] text-[var(--bh-muted)]">
+            {formatTime(currentTime)} / {formatTime(duration)}
+          </span>
+
+          {/* Seek + indicador del tramo A-B (el ancho lo fija React tras hidratar). */}
+          <div className="flex min-w-[130px] flex-1 flex-col gap-1">
             <input
               type="range"
               min={0}
               max={duration || 1}
               step={0.1}
               value={currentTime}
+              aria-label={t(lang, 'audio.play')}
               onChange={(e) => {
-                const t = Number(e.target.value);
-                if (audioRef.current) audioRef.current.currentTime = t;
-                setCurrentTime(t);
+                const next = Number(e.target.value);
+                if (audioRef.current) audioRef.current.currentTime = next;
+                setCurrentTime(next);
                 // Seek manual: reinicia el seguimiento de la pausa por frase.
                 lastAutoPauseCueRef.current = -1;
                 activeCueRef.current = -1;
               }}
-              className="w-full accent-indigo-500"
+              className="h-1 w-full cursor-pointer accent-[var(--bh-accent)]"
             />
-            {loop && (
-              <div className="mt-0.5 h-0.5 w-full">
+            {loop && duration > 0 && (
+              <div className="relative h-[2px] w-full bg-[var(--bh-surface-2)]">
                 <div
-                  className="h-full bg-emerald-500"
+                  className="absolute inset-y-0 bg-[var(--bh-accent)]"
                   style={{
-                    marginLeft: `${(loop.a / (duration || 1)) * 100}%`,
-                    width: `${((loop.b - loop.a) / (duration || 1)) * 100}%`,
+                    left: `${(loop.a / duration) * 100}%`,
+                    width: `${((loop.b - loop.a) / duration) * 100}%`,
                   }}
                 />
               </div>
             )}
           </div>
 
-          <span className="w-24 text-right text-xs text-zinc-400 light:text-zinc-500">
-            {formatTime(currentTime)} / {formatTime(duration)}
-          </span>
+          {/* Velocidades 0.5× · 0.75× · 1× */}
+          <div
+            role="group"
+            aria-label={t(lang, 'audio.speed')}
+            className="flex shrink-0 overflow-hidden rounded-[3px] border border-[var(--bh-border)]"
+          >
+            {SPEEDS.map((speed, index) => (
+              <button
+                key={speed}
+                type="button"
+                onClick={() => setPlaybackRate(speed)}
+                aria-pressed={playbackRate === speed}
+                className={`${index > 0 ? 'border-l border-[var(--bh-border)]' : ''} px-1.5 py-1 font-mono text-[10px] tabular-nums transition-colors ${
+                  playbackRate === speed
+                    ? 'bg-[var(--bh-accent)] text-[var(--bh-accent-fg)]'
+                    : 'text-[var(--bh-muted)] hover:text-[var(--bh-text)]'
+                }`}
+              >
+                {speed}×
+              </button>
+            ))}
+          </div>
 
-          <div className="flex items-center gap-1">
+          {/* LOOP A-B con LED de estado */}
+          <div className="flex items-center gap-1 rounded-[3px] border border-[var(--bh-border)] px-1.5 py-1">
+            <span className="flex items-center gap-1.5 font-mono text-[9px] uppercase tracking-[0.1em] text-[var(--bh-muted)]">
+              <span className={loop ? LED_ON : LED_OFF} aria-hidden="true" />
+              {t(lang, 'audio.loopAB')}
+            </span>
             <button
+              type="button"
               onClick={handleSetLoopStart}
-              className="rounded-md border border-zinc-700 px-2 py-1.5 text-xs text-zinc-300 hover:bg-zinc-800 light:border-zinc-300 light:text-zinc-700 light:hover:bg-zinc-100"
+              title={t(lang, 'audio.loopAB')}
+              className="h-6 w-6 rounded-[2px] border border-[var(--bh-border)] font-mono text-[9px] font-semibold text-[var(--bh-text)] transition-colors hover:border-[var(--bh-accent)] hover:text-[var(--bh-accent)]"
             >
               A
             </button>
             <button
+              type="button"
               onClick={handleSetLoopEnd}
-              className="rounded-md border border-zinc-700 px-2 py-1.5 text-xs text-zinc-300 hover:bg-zinc-800 light:border-zinc-300 light:text-zinc-700 light:hover:bg-zinc-100"
+              title={t(lang, 'audio.loopAB')}
+              className="h-6 w-6 rounded-[2px] border border-[var(--bh-border)] font-mono text-[9px] font-semibold text-[var(--bh-text)] transition-colors hover:border-[var(--bh-accent)] hover:text-[var(--bh-accent)]"
             >
               B
             </button>
             {loop && (
               <button
+                type="button"
                 onClick={handleClearLoop}
-                className="rounded-md border border-emerald-700 px-2 py-1.5 text-xs text-emerald-400 hover:bg-zinc-800 light:hover:bg-zinc-100"
-                title="Quitar loop"
+                aria-label={t(lang, 'audio.loopABOff')}
+                title={t(lang, 'audio.loopABOff')}
+                className="h-6 w-6 rounded-[2px] border border-[var(--bh-accent)] font-mono text-[9px] font-semibold text-[var(--bh-accent)] transition-colors hover:bg-[var(--bh-accent-soft)]"
               >
-                ✕ loop
+                ✕
               </button>
             )}
           </div>
 
+          {/* AUTO-PAUSE con LED de estado */}
           <button
+            type="button"
             onClick={toggleAutoPause}
             aria-pressed={autoPause}
-            title="Pausa al final de cada oración para repetirla (R repite la oración activa)"
-            className={`rounded-md border px-2 py-1.5 text-xs ${
+            title={t(lang, 'audio.autoPause')}
+            className={`flex items-center gap-1.5 whitespace-nowrap rounded-[3px] border px-1.5 py-1 font-mono text-[9px] font-semibold uppercase tracking-[0.1em] transition-colors ${
               autoPause
-                ? 'border-indigo-500 bg-indigo-500/20 text-indigo-200 light:border-indigo-500 light:bg-indigo-100 light:text-indigo-700'
-                : 'border-zinc-700 text-zinc-300 hover:bg-zinc-800 light:border-zinc-300 light:text-zinc-700 light:hover:bg-zinc-100'
+                ? 'border-[var(--bh-accent)] bg-[var(--bh-accent-soft)] text-[var(--bh-accent)]'
+                : 'border-[var(--bh-border)] text-[var(--bh-muted)] hover:border-[var(--bh-border-strong)] hover:text-[var(--bh-text)]'
             }`}
           >
-            Pausa por frase
+            <span className={autoPause ? LED_ON : LED_OFF} aria-hidden="true" />
+            {t(lang, 'audio.autoPause')}
           </button>
-
-          <select
-            value={playbackRate}
-            onChange={(e) => setPlaybackRate(Number(e.target.value))}
-            className="rounded-md border border-zinc-700 bg-zinc-950 px-2 py-1.5 text-xs text-zinc-200 light:border-zinc-300 light:bg-white light:text-zinc-700"
-          >
-            {SPEEDS.map((s) => (
-              <option key={s} value={s}>{s}×</option>
-            ))}
-          </select>
         </div>
-        {error && <p className="mx-auto mt-2 max-w-3xl text-xs text-red-400">{error}</p>}
+
+        {error && (
+          <p role="alert" className="mx-auto mt-2 max-w-3xl font-mono text-[10px] text-[var(--bh-accent)]">
+            {t(lang, 'common.error')}
+          </p>
+        )}
       </div>
 
       <audio ref={audioRef} src={currentUrl} preload="metadata" />

@@ -1,4 +1,7 @@
 import { useState, useEffect, useRef } from 'react';
+import { t } from '../lib/i18n';
+import type { BaseLanguage } from '../lib/preferences';
+import { REASONING_EFFORTS, type ReasoningEffort } from '../types/provider';
 
 interface AvailableProvider {
   id: string;
@@ -14,9 +17,31 @@ interface Props {
   activeProvider: string;
   activeModel: string;
   onSelect: (providerId: string, modelId: string) => void;
+  /** Idioma base: los textos del desplegable. */
+  lang?: BaseLanguage;
+  /** Esfuerzo de razonamiento activo; si se pasa el handler, se pintan las píldoras. */
+  reasoningEffort?: ReasoningEffort | null;
+  onReasoningEffortChange?: (v: ReasoningEffort | null) => void;
 }
 
-export function ModelSelector({ activeProvider, activeModel, onSelect }: Props) {
+/** Etiquetas cortas (mono) del esfuerzo de razonamiento: AUTO deja decidir al proveedor. */
+const EFFORT_LABELS: Record<ReasoningEffort, string> = {
+  low: 'LOW',
+  medium: 'MED',
+  high: 'HIGH',
+};
+
+const PILL =
+  'px-1.5 py-1 font-mono text-[9px] font-semibold uppercase tracking-[0.08em] transition-colors';
+
+export function ModelSelector({
+  activeProvider,
+  activeModel,
+  onSelect,
+  lang = 'es',
+  reasoningEffort = null,
+  onReasoningEffortChange,
+}: Props) {
   const [open, setOpen] = useState(false);
   const [providers, setProviders] = useState<AvailableProvider[]>([]);
   const [models, setModels] = useState<Record<string, ModelInfo[]>>({});
@@ -94,8 +119,6 @@ export function ModelSelector({ activeProvider, activeModel, onSelect }: Props) 
     }
   }, [loading, models, activeProvider, activeModel, providers, onSelect]);
 
-
-
   useEffect(() => {
     const handleClickOutside = (e: MouseEvent) => {
       if (ref.current && !ref.current.contains(e.target as Node)) {
@@ -125,31 +148,76 @@ export function ModelSelector({ activeProvider, activeModel, onSelect }: Props) 
   };
 
   return (
-    <div ref={ref} className="relative w-40 sm:w-64">
+    <div ref={ref} className="relative flex items-center gap-1.5">
       <button
+        type="button"
         onClick={() => setOpen(!open)}
-        className="w-full truncate rounded-md border border-zinc-700 bg-zinc-800 px-3 py-2 text-left text-sm text-zinc-200 hover:border-zinc-600 light:border-zinc-300 light:bg-white light:text-zinc-800"
+        aria-expanded={open}
+        className="flex h-8 w-[150px] items-center justify-between gap-1 rounded-[3px] border border-[var(--bh-border-strong)] bg-[var(--bh-surface-2)] px-2 font-mono text-[10px] font-semibold uppercase tracking-[0.06em] text-[var(--bh-text)] transition-colors hover:border-[var(--bh-accent)] sm:w-[190px]"
       >
-        {activeModel || 'Seleccionar modelo...'}
+        <span className="truncate">{activeModel || t(lang, 'generation.model')}</span>
+        <span aria-hidden="true" className="shrink-0 text-[var(--bh-muted)]">
+          ▾
+        </span>
       </button>
 
+      {onReasoningEffortChange && (
+        <div
+          role="group"
+          aria-label="reasoning"
+          className="hidden shrink-0 overflow-hidden rounded-[3px] border border-[var(--bh-border-strong)] sm:flex"
+        >
+          <button
+            type="button"
+            onClick={() => onReasoningEffortChange(null)}
+            aria-pressed={reasoningEffort === null}
+            className={`${PILL} ${
+              reasoningEffort === null
+                ? 'bg-[var(--bh-accent)] text-[var(--bh-accent-fg)]'
+                : 'bg-[var(--bh-surface-2)] text-[var(--bh-muted)] hover:text-[var(--bh-text)]'
+            }`}
+          >
+            AUTO
+          </button>
+          {REASONING_EFFORTS.map((effort) => (
+            <button
+              key={effort}
+              type="button"
+              onClick={() => onReasoningEffortChange(effort)}
+              aria-pressed={reasoningEffort === effort}
+              className={`${PILL} border-l border-[var(--bh-border)] ${
+                reasoningEffort === effort
+                  ? 'bg-[var(--bh-accent)] text-[var(--bh-accent-fg)]'
+                  : 'bg-[var(--bh-surface-2)] text-[var(--bh-muted)] hover:text-[var(--bh-text)]'
+              }`}
+            >
+              {EFFORT_LABELS[effort]}
+            </button>
+          ))}
+        </div>
+      )}
+
       {open && (
-        <div className="absolute left-0 top-full z-50 mt-1 max-h-80 w-72 overflow-hidden rounded-md border border-zinc-700 bg-zinc-900 shadow-xl light:border-zinc-300 light:bg-white">
-          <input
-            type="text"
-            value={search}
-            onChange={(e) => setSearch(e.target.value)}
-            placeholder="Buscar modelo..."
-            className="w-full border-b border-zinc-700 bg-transparent px-3 py-2 text-sm text-zinc-200 outline-none placeholder:text-zinc-500 light:border-zinc-300 light:text-zinc-800"
-            autoFocus
-          />
+        <div className="absolute right-0 top-full z-50 mt-1 w-[min(20rem,calc(100vw-1.5rem))] overflow-hidden rounded-[3px] border border-[var(--bh-border-strong)] bg-[var(--bh-surface)] shadow-xl">
+          <div className="border-b border-[var(--bh-border)]">
+            <input
+              type="text"
+              value={search}
+              onChange={(e) => setSearch(e.target.value)}
+              placeholder={`${t(lang, 'common.search')}…`}
+              className="w-full bg-transparent px-2.5 py-2 font-mono text-[11px] text-[var(--bh-text)] outline-none placeholder:text-[var(--bh-muted)]"
+              autoFocus
+            />
+          </div>
           <div className="max-h-64 overflow-y-auto">
             {loading && (
-              <div className="px-3 py-4 text-center text-sm text-zinc-500">Cargando modelos...</div>
+              <div className="px-3 py-4 text-center font-mono text-[10px] uppercase tracking-[0.1em] text-[var(--bh-muted)]">
+                {t(lang, 'common.loading')}
+              </div>
             )}
             {!loading && filteredProviders.length === 0 && (
-              <div className="px-3 py-4 text-center text-sm text-zinc-500">
-                No hay modelos disponibles.
+              <div className="px-3 py-4 text-center font-mono text-[10px] uppercase tracking-[0.1em] text-[var(--bh-muted)]">
+                {t(lang, 'common.none')}
               </div>
             )}
             {!loading &&
@@ -157,62 +225,73 @@ export function ModelSelector({ activeProvider, activeModel, onSelect }: Props) 
                 const providerModels = (models[provider.id] ?? []).filter((m) =>
                   !search ? true : m.id.toLowerCase().includes(search.toLowerCase()),
                 );
-                if (search && providerModels.length === 0 && !provider.name.toLowerCase().includes(search.toLowerCase())) {
+                if (
+                  search &&
+                  providerModels.length === 0 &&
+                  !provider.name.toLowerCase().includes(search.toLowerCase())
+                ) {
                   return null;
                 }
                 return (
                   <div key={provider.id}>
-                    <div className="bg-zinc-800 px-3 py-1.5 text-xs font-semibold uppercase tracking-wide text-indigo-400 light:bg-zinc-100">
+                    <div className="border-y border-[var(--bh-border)] bg-[var(--bh-surface-2)] px-2.5 py-1 font-mono text-[9px] font-semibold uppercase tracking-[0.14em] text-[var(--bh-accent)]">
                       {provider.name}
                     </div>
-                    {(providerModels.length > 0 ? providerModels : models[provider.id] ?? []).map((model) => (
-                      <button
-                        key={model.id}
-                        onClick={() => {
-                          onSelect(provider.id, model.id);
-                          setOpen(false);
-                          setSearch('');
-                        }}
-                        className={`flex w-full items-center justify-between px-3 py-2 text-sm hover:bg-zinc-800 light:hover:bg-zinc-100 ${
-                          provider.id === activeProvider && model.id === activeModel
-                            ? 'bg-zinc-800 text-indigo-400 light:bg-zinc-100'
-                            : 'text-zinc-300 light:text-zinc-700'
-                        }`}
-                      >
-                        <span>{model.name ?? model.id}</span>
-                        {provider.id === activeProvider && model.id === activeModel && (
-                          <span className="text-indigo-400">✓</span>
-                        )}
-                      </button>
-                    ))}
+                    {(providerModels.length > 0 ? providerModels : (models[provider.id] ?? [])).map(
+                      (model) => {
+                        const isActive =
+                          provider.id === activeProvider && model.id === activeModel;
+                        return (
+                          <button
+                            key={model.id}
+                            type="button"
+                            onClick={() => {
+                              onSelect(provider.id, model.id);
+                              setOpen(false);
+                              setSearch('');
+                            }}
+                            className={`flex w-full items-center justify-between gap-2 px-2.5 py-1.5 text-left font-mono text-[11px] transition-colors ${
+                              isActive
+                                ? 'bg-[var(--bh-accent-soft)] text-[var(--bh-accent)]'
+                                : 'text-[var(--bh-text)] hover:bg-[var(--bh-surface-2)]'
+                            }`}
+                          >
+                            <span className="truncate">{model.name ?? model.id}</span>
+                            {isActive && <span aria-hidden="true">✓</span>}
+                          </button>
+                        );
+                      },
+                    )}
                   </div>
                 );
               })}
           </div>
-          <div className="border-t border-zinc-700 p-2 light:border-zinc-300">
+          <div className="border-t border-[var(--bh-border)] p-2">
             {manualMode ? (
-              <div className="flex gap-2">
+              <div className="flex gap-1.5">
                 <input
                   type="text"
                   value={manualModelId}
                   onChange={(e) => setManualModelId(e.target.value)}
                   placeholder="model-id"
-                  className="flex-1 rounded border border-zinc-700 bg-zinc-800 px-2 py-1 text-sm text-zinc-200 light:border-zinc-300 light:bg-white light:text-zinc-800"
+                  className="min-w-0 flex-1 rounded-[2px] border border-[var(--bh-border)] bg-[var(--bh-bg)] px-2 py-1 font-mono text-[11px] text-[var(--bh-text)] outline-none placeholder:text-[var(--bh-muted)]"
                   onKeyDown={(e) => e.key === 'Enter' && handleManualSubmit()}
                 />
                 <button
+                  type="button"
                   onClick={handleManualSubmit}
-                  className="rounded bg-indigo-500 px-3 py-1 text-sm text-white hover:bg-indigo-600"
+                  className="rounded-[2px] bg-[var(--bh-accent)] px-2 py-1 font-mono text-[9px] font-semibold uppercase tracking-[0.08em] text-[var(--bh-accent-fg)]"
                 >
                   OK
                 </button>
               </div>
             ) : (
               <button
+                type="button"
                 onClick={() => setManualMode(true)}
-                className="text-xs text-zinc-500 hover:text-zinc-300 light:hover:text-zinc-700"
+                className="font-mono text-[9px] uppercase tracking-[0.1em] text-[var(--bh-muted)] transition-colors hover:text-[var(--bh-accent)]"
               >
-                Escribir model ID manualmente
+                + {t(lang, 'generation.model')} ID
               </button>
             )}
           </div>

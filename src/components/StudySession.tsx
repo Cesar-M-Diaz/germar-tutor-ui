@@ -2,14 +2,16 @@ import { useState, useCallback, useEffect, useRef } from 'react';
 import { BilingualReader, clearReaderSelection } from './BilingualReader';
 import { SelectionPopover, type SelectionData } from './SelectionPopover';
 import { VOCAB_CHANGED_EVENT } from './StudyDrawer';
+import { useSession } from './SessionContext';
+import { t } from '../lib/i18n';
 import { buildCloze } from '../lib/cloze';
 
 interface Props {
-  htmlEs: string | null;
   htmlDe: string | null;
   germanOnly?: boolean;
   sessionDate: string;
   sessionTopic: string;
+  difficultyLevel?: string | null;
   onTranslate: (text: string, rect: DOMRect) => void;
   onGrammar: (text: string, rect: DOMRect) => void;
 }
@@ -21,7 +23,25 @@ interface Toast {
 
 const TOAST_MS = 2500;
 
-export function StudySession({ htmlEs, htmlDe, germanOnly, sessionDate, sessionTopic, onTranslate, onGrammar }: Props) {
+export function StudySession({
+  htmlDe,
+  germanOnly,
+  sessionDate,
+  sessionTopic,
+  difficultyLevel,
+  onTranslate,
+  onGrammar,
+}: Props) {
+  const {
+    lang,
+    reference,
+    referenceHtml,
+    availableReferences,
+    translating,
+    translateError,
+    setReference,
+    translate,
+  } = useSession();
   const [selection, setSelection] = useState<SelectionData | null>(null);
   const [toast, setToast] = useState<Toast | null>(null);
   const toastTimerRef = useRef<number | null>(null);
@@ -47,53 +67,71 @@ export function StudySession({ htmlEs, htmlDe, germanOnly, sessionDate, sessionT
     setSelection(null);
   }, []);
 
-  const handleSave = useCallback(async (sel: SelectionData) => {
-    const blockText = getBlockText(sel.range);
-    const cloze = blockText ? buildCloze(blockText, sel.text) : null;
+  const handleSave = useCallback(
+    async (sel: SelectionData) => {
+      const blockText = getBlockText(sel.range);
+      const cloze = blockText ? buildCloze(blockText, sel.text) : null;
 
-    // Cierra el popover ya: así un segundo toque no guarda la misma palabra dos veces.
-    dismissSelection();
+      // Cierra el popover ya: así un segundo toque no guarda la misma palabra dos veces.
+      dismissSelection();
 
-    try {
-      const res = await fetch('/api/vocabulary', {
-        method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({
-          word: sel.text,
-          language: sel.language,
-          cloze_sentence: cloze?.cloze_sentence,
-          session_date: sessionDate,
-          session_topic: sessionTopic,
-        }),
-      });
-      if (!res.ok) throw new Error(`HTTP ${res.status}`);
-      window.dispatchEvent(new Event(VOCAB_CHANGED_EVENT));
-      showToast({ kind: 'ok', message: 'Guardada ✓' });
-    } catch {
-      showToast({ kind: 'error', message: 'No se pudo guardar' });
-    }
-  }, [sessionDate, sessionTopic, dismissSelection, showToast]);
+      try {
+        const res = await fetch('/api/vocabulary', {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify({
+            word: sel.text,
+            language: sel.language,
+            cloze_sentence: cloze?.cloze_sentence,
+            session_date: sessionDate,
+            session_topic: sessionTopic,
+          }),
+        });
+        if (!res.ok) throw new Error(`HTTP ${res.status}`);
+        window.dispatchEvent(new Event(VOCAB_CHANGED_EVENT));
+        showToast({ kind: 'ok', message: `${t(lang, 'common.saved')} ✓` });
+      } catch {
+        showToast({ kind: 'error', message: t(lang, 'common.error') });
+      }
+    },
+    [lang, sessionDate, sessionTopic, dismissSelection, showToast],
+  );
 
-  const handleTranslate = useCallback((sel: SelectionData) => {
-    onTranslate(sel.text, sel.rect);
-    dismissSelection();
-  }, [onTranslate, dismissSelection]);
+  const handleTranslate = useCallback(
+    (sel: SelectionData) => {
+      onTranslate(sel.text, sel.rect);
+      dismissSelection();
+    },
+    [onTranslate, dismissSelection],
+  );
 
-  const handleGrammar = useCallback((sel: SelectionData) => {
-    onGrammar(sel.text, sel.rect);
-    dismissSelection();
-  }, [onGrammar, dismissSelection]);
+  const handleGrammar = useCallback(
+    (sel: SelectionData) => {
+      onGrammar(sel.text, sel.rect);
+      dismissSelection();
+    },
+    [onGrammar, dismissSelection],
+  );
 
   return (
     <>
       <BilingualReader
-        htmlEs={htmlEs}
+        lang={lang}
         htmlDe={htmlDe}
+        reference={reference}
+        referenceHtml={referenceHtml}
+        availableReferences={availableReferences}
+        onReferenceChange={setReference}
+        onTranslate={translate}
+        translating={translating}
+        translateError={translateError}
+        difficultyLevel={difficultyLevel}
         germanOnly={germanOnly}
         onSelect={handleSelect}
       />
       {selection && (
         <SelectionPopover
+          lang={lang}
           selection={selection}
           onSave={handleSave}
           onTranslate={handleTranslate}
@@ -105,10 +143,15 @@ export function StudySession({ htmlEs, htmlDe, germanOnly, sessionDate, sessionT
         <div
           role="status"
           aria-live="polite"
-          className={`fixed bottom-28 left-1/2 z-[9999] -translate-x-1/2 rounded-md px-4 py-2 text-sm font-medium text-white shadow-lg ${
-            toast.kind === 'ok' ? 'bg-emerald-600' : 'bg-red-600'
+          className={`fixed bottom-28 left-1/2 z-[9999] -translate-x-1/2 rounded-[3px] border px-3 py-2 font-mono text-[10px] font-semibold uppercase tracking-[0.1em] shadow-xl ${
+            toast.kind === 'ok'
+              ? 'border-[var(--bh-accent)] bg-[var(--bh-surface)] text-[var(--bh-text)]'
+              : 'border-[var(--bh-accent)] bg-[var(--bh-accent)] text-[var(--bh-accent-fg)]'
           }`}
         >
+          {toast.kind === 'ok' && (
+            <span className="mr-2 inline-block h-[7px] w-[7px] rounded-full bg-[var(--bh-accent)]" aria-hidden="true" />
+          )}
           {toast.message}
         </div>
       )}

@@ -3,14 +3,20 @@ import { StudyDrawer } from './StudyDrawer';
 import { useSession } from './SessionContext';
 
 export interface Props {
-  htmlEs: string | null;
   htmlDe: string | null;
   sessionDate: string;
   sessionTopic: string;
+  difficultyLevel?: string | null;
   audioBarHeight: number;
 }
 
-export function SessionController({ htmlEs, htmlDe, sessionDate, sessionTopic, audioBarHeight }: Props) {
+export function SessionController({
+  htmlDe,
+  sessionDate,
+  sessionTopic,
+  difficultyLevel,
+  audioBarHeight,
+}: Props) {
   const {
     drawerOpen,
     activeProvider,
@@ -28,11 +34,11 @@ export function SessionController({ htmlEs, htmlDe, sessionDate, sessionTopic, a
   return (
     <>
       <StudySession
-        htmlEs={htmlEs}
         htmlDe={htmlDe}
         germanOnly={shadowing}
         sessionDate={sessionDate}
         sessionTopic={sessionTopic}
+        difficultyLevel={difficultyLevel}
         onTranslate={triggerTranslate}
         onGrammar={triggerGrammar}
       />
@@ -42,10 +48,11 @@ export function SessionController({ htmlEs, htmlDe, sessionDate, sessionTopic, a
       <div
         className={
           drawerOpen
-            ? 'fixed right-0 top-[64px] z-50 w-full overflow-hidden border-l border-zinc-800 bg-zinc-950 shadow-2xl sm:top-[72px] sm:w-[420px] light:border-zinc-200 light:bg-white'
+            ? 'fixed right-0 top-12 z-50 w-full overflow-hidden border-l border-[var(--bh-border)] bg-[var(--bh-surface)] sm:w-[420px]'
             : 'hidden'
         }
         style={drawerOpen ? { bottom: shadowing ? 0 : `${audioBarHeight}px` } : undefined}
+        data-drawer-frame={drawerOpen ? 'open' : 'closed'}
       >
         <StudyDrawer
           open={drawerOpen}

@@ -1,25 +1,42 @@
 import { useState, useRef, useEffect, useCallback, memo } from 'react';
+import { t } from '../lib/i18n';
+import type { BaseLanguage } from '../lib/preferences';
+import { REFERENCE_LANGUAGES } from './SessionContext';
 
 interface Props {
-  htmlEs: string | null;
+  /** Idioma base del usuario: decide los textos (pestañas, botón de traducir…). */
+  lang: BaseLanguage;
   htmlDe: string | null;
+  /** Columna de referencia activa. */
+  reference: BaseLanguage;
+  /** HTML de esa columna (original del feed o traducido al vuelo). */
+  referenceHtml: string | null;
+  /** Idiomas de referencia con texto disponible ahora mismo. */
+  availableReferences: BaseLanguage[];
+  onReferenceChange: (language: BaseLanguage) => void;
+  onTranslate: (target: BaseLanguage) => void;
+  translating: BaseLanguage | null;
+  translateError: string | null;
+  difficultyLevel?: string | null;
   germanOnly?: boolean;
-  onSelect?: (selection: { text: string; rect: DOMRect; language: 'de' | 'es'; range: Range } | null) => void;
+  onSelect?: (selection: {
+    text: string;
+    rect: DOMRect;
+    language: 'de' | 'es';
+    range: Range;
+  } | null) => void;
 }
 
-type Mode = 'bilingual' | 'de' | 'es';
-
-const MODES: { key: Mode; label: string }[] = [
-  { key: 'bilingual', label: 'Bilingüe' },
-  { key: 'de', label: 'Solo alemán' },
-  { key: 'es', label: 'Solo español' },
-];
+type Mode = 'bilingual' | 'de' | 'reference';
 
 const HIGHLIGHT_NAME = 'reader-selection';
 
 // Espera tras el último cambio de selección antes de anunciarla. En móvil la selección
 // por pulsación larga no dispara pointerup de forma fiable, así que selectionchange es el respaldo.
 const SELECTION_DEBOUNCE_MS = 300;
+
+/** Nombre propio de cada columna de referencia (endónimo, no se traduce). */
+const REFERENCE_TAGS: Record<BaseLanguage, string> = { es: 'Español', en: 'English' };
 
 function supportsCustomHighlight(): boolean {
   return typeof CSS !== 'undefined' && 'highlights' in CSS && typeof Highlight !== 'undefined';
@@ -36,20 +53,45 @@ export function clearReaderSelection(): void {
 
 // Memoizado a propósito: el resaltado (CSS Custom Highlight) guarda Range sobre los nodos
 // del DOM de los artículos, así que el lector no debe re-renderizar al cambiar la selección.
-export const BilingualReader = memo(function BilingualReader({ htmlEs, htmlDe, germanOnly, onSelect }: Props) {
+export const BilingualReader = memo(function BilingualReader({
+  lang,
+  htmlDe,
+  reference,
+  referenceHtml,
+  availableReferences,
+  onReferenceChange,
+  onTranslate,
+  translating,
+  translateError,
+  difficultyLevel,
+  germanOnly,
+  onSelect,
+}: Props) {
   const [mode, setMode] = useState<Mode>('bilingual');
 
   // El modo del usuario NO se sobrescribe mientras germanOnly (shadowing) está
   // activo: effectiveMode fuerza 'de' en la vista y, al desactivar el shadowing,
-  // vuelve automáticamente al modo previo (bilingual/de/es) sin side-effects.
-  const effectiveMode = germanOnly ? 'de' : mode;
+  // vuelve automáticamente al modo previo (bilingual/de/reference) sin side-effects.
+  const effectiveMode: Mode = germanOnly ? 'de' : mode;
   const deRef = useRef<HTMLDivElement>(null);
-  const esRef = useRef<HTMLDivElement>(null);
+  const refRef = useRef<HTMLDivElement>(null);
   // Clave de la última selección anunciada: pointerup y selectionchange pueden describir la
   // misma selección y solo debe emitirse una vez. Se borra al colapsar la selección.
   const lastKeyRef = useRef<string | null>(null);
   // Ratón con botón pulsado: mientras se arrastra no se anuncia desde selectionchange.
   const mouseDownRef = useRef(false);
+
+  const modes: { key: Mode; label: string }[] = [
+    { key: 'bilingual', label: t(lang, 'session.modeBilingual') },
+    { key: 'de', label: t(lang, 'session.modeDeOnly') },
+    { key: 'reference', label: t(lang, 'session.modeRefOnly') },
+  ];
+
+  // Un solo idioma de referencia: la columna no se puede cambiar, solo traducir el que falta.
+  const missing: BaseLanguage | null =
+    availableReferences.length === 0
+      ? (REFERENCE_LANGUAGES.find((language) => language !== lang) ?? REFERENCE_LANGUAGES[0])
+      : (REFERENCE_LANGUAGES.find((language) => !availableReferences.includes(language)) ?? null);
 
   // Track the highlight lifecycle. We bind a copy of the native selection's Range to a
   // CSS Custom Highlight so the visible mark survives even after the browser
@@ -78,8 +120,10 @@ export const BilingualReader = memo(function BilingualReader({ htmlEs, htmlDe, g
 
       const liveRange = sel.getRangeAt(0);
       const container = liveRange.commonAncestorContainer;
+      // El vocabulario solo conoce dos idiomas ('de' | 'es'): la columna de referencia
+      // ocupa siempre el hueco 'es', sea español o la traducción inglesa bajo demanda.
       let language: 'de' | 'es';
-      if (esRef.current?.contains(container)) {
+      if (refRef.current?.contains(container)) {
         language = 'es';
       } else if (deRef.current?.contains(container)) {
         language = 'de';
@@ -137,66 +181,155 @@ export const BilingualReader = memo(function BilingualReader({ htmlEs, htmlDe, g
       document.removeEventListener('pointercancel', handlePointerCancel);
       document.removeEventListener('selectionchange', handleSelectionChange);
     };
-  }, [onSelect, paintHighlight]);
+    // reference entra en las deps para que la selección se etiquete con la columna vigente.
+  }, [onSelect, paintHighlight, reference]);
 
   // Clean up the highlight when the reader unmounts.
   useEffect(() => clearHighlight, [clearHighlight]);
 
+  // Cambiar de idioma o recibir una traducción sustituye los nodos de la columna: el Range
+  // guardado apuntaría a nodos muertos, así que el resaltado se descarta con el contenido.
+  useEffect(() => {
+    lastKeyRef.current = null;
+    clearHighlight();
+  }, [referenceHtml, htmlDe, reference, clearHighlight]);
+
   const renderHtml = (html: string) => (
     <div
-      className="prose prose-invert max-w-none break-words light:prose"
+      className="prose max-w-none break-words font-sans"
       dangerouslySetInnerHTML={{ __html: html }}
     />
   );
 
+  const columnTag = (label: string, level?: string | null) => (
+    <div className="mb-4 flex flex-wrap items-baseline gap-2">
+      <span className="font-mono text-[10px] font-semibold uppercase tracking-[0.16em] text-[var(--bh-accent)]">
+        {label}
+      </span>
+      {level && (
+        <>
+          <span aria-hidden="true" className="font-mono text-[10px] text-[var(--bh-border-strong)]">
+            ·
+          </span>
+          <span className="font-mono text-[10px] uppercase tracking-[0.12em] text-[var(--bh-muted)]">
+            {level}
+          </span>
+        </>
+      )}
+    </div>
+  );
+
   return (
     <div>
-      {!germanOnly && (
-        <div className="mb-4 flex gap-2">
-          {MODES.map(({ key, label }) => (
-            <button
-              key={key}
-              onClick={() => setMode(key)}
-              className={`rounded-md px-3 py-1 text-sm ${
-                effectiveMode === key
-                  ? 'bg-zinc-100 text-zinc-900 light:bg-zinc-900 light:text-white'
-                  : 'bg-zinc-800 text-zinc-300 light:bg-zinc-100 light:text-zinc-600'
-              }`}
+      {/* Barra del lector: modo de vista + idioma de referencia. */}
+      <div className="mb-6 flex flex-wrap items-center justify-between gap-3 border-b border-[var(--bh-border)] pb-3">
+        {germanOnly ? (
+          <span className="font-mono text-[10px] uppercase tracking-[0.16em] text-[var(--bh-muted)]">
+            {t(lang, 'session.modeDeOnly')}
+          </span>
+        ) : (
+          <div
+            role="group"
+            className="flex overflow-hidden rounded-[3px] border border-[var(--bh-border-strong)]"
+          >
+            {modes.map(({ key, label }, index) => (
+              <button
+                key={key}
+                type="button"
+                onClick={() => setMode(key)}
+                aria-pressed={effectiveMode === key}
+                className={`px-2.5 py-1.5 font-mono text-[10px] font-semibold uppercase tracking-[0.1em] transition-colors ${
+                  index > 0 ? 'border-l border-[var(--bh-border)]' : ''
+                } ${
+                  effectiveMode === key
+                    ? 'bg-[var(--bh-surface-2)] text-[var(--bh-text)]'
+                    : 'text-[var(--bh-muted)] hover:text-[var(--bh-text)]'
+                }`}
+              >
+                {label}
+              </button>
+            ))}
+          </div>
+        )}
+
+        <div className="flex flex-wrap items-center gap-2">
+          {availableReferences.length > 1 ? (
+            <div
+              role="group"
+              aria-label={t(lang, 'session.reference')}
+              className="flex overflow-hidden rounded-[3px] border border-[var(--bh-border-strong)]"
             >
-              {label}
+              {availableReferences.map((language, index) => (
+                <button
+                  key={language}
+                  type="button"
+                  onClick={() => onReferenceChange(language)}
+                  aria-pressed={reference === language}
+                  className={`px-2.5 py-1.5 font-mono text-[10px] font-semibold uppercase tracking-[0.14em] transition-colors ${
+                    index > 0 ? 'border-l border-[var(--bh-border)]' : ''
+                  } ${
+                    reference === language
+                      ? 'bg-[var(--bh-accent)] text-[var(--bh-accent-fg)]'
+                      : 'bg-[var(--bh-surface-2)] text-[var(--bh-muted)] hover:text-[var(--bh-text)]'
+                  }`}
+                >
+                  {language.toUpperCase()}
+                </button>
+              ))}
+            </div>
+          ) : missing ? (
+            <button
+              type="button"
+              onClick={() => onTranslate(missing)}
+              disabled={translating !== null}
+              className="bh-btn-outline gap-2 px-2.5 py-1.5 text-[10px]"
+            >
+              <span
+                aria-hidden="true"
+                className={`h-[7px] w-[7px] border ${translating === missing ? 'border-[var(--bh-accent)] bg-[var(--bh-accent)]' : 'border-[var(--bh-accent)]'}`}
+              />
+              {translating === missing
+                ? t(lang, 'session.translating')
+                : t(lang, 'session.translateToOther')}
             </button>
-          ))}
+          ) : null}
+          {translateError && (
+            <p role="alert" className="font-mono text-[10px] text-[var(--bh-accent)]">
+              {translateError}
+            </p>
+          )}
         </div>
-      )}
+      </div>
 
       <div
-        className={`grid gap-6 ${
-          effectiveMode === 'bilingual' ? 'lg:grid-cols-2' : 'grid-cols-1'
-        }`}
+        className={`grid grid-cols-1 ${effectiveMode === 'bilingual' ? 'lg:grid-cols-2' : ''}`}
       >
         {(effectiveMode === 'bilingual' || effectiveMode === 'de') && htmlDe && (
-          <article
-            ref={deRef}
-            lang="de"
-            className="rounded-lg border border-zinc-800 bg-zinc-900 p-4 sm:p-6 light:border-zinc-200 light:bg-white"
-          >
-            <h3 className="mb-4 text-sm font-semibold uppercase tracking-wide text-zinc-500 light:text-zinc-400">
-              Alemán
-            </h3>
-            {renderHtml(htmlDe)}
-          </article>
+          <div ref={deRef} lang="de" className="min-w-0">
+            <article
+              className={`${effectiveMode === 'bilingual' ? 'border-b border-[var(--bh-border)] pb-8 lg:border-b-0 lg:border-r lg:pb-0 lg:pr-8' : ''}`}
+            >
+              {columnTag('Deutsch', difficultyLevel)}
+              {renderHtml(htmlDe)}
+            </article>
+          </div>
         )}
-        {(effectiveMode === 'bilingual' || effectiveMode === 'es') && htmlEs && (
-          <article
-            ref={esRef}
-            lang="es"
-            className="rounded-lg border border-zinc-800 bg-zinc-900 p-4 sm:p-6 light:border-zinc-200 light:bg-white"
-          >
-            <h3 className="mb-4 text-sm font-semibold uppercase tracking-wide text-zinc-500 light:text-zinc-400">
-              Español
-            </h3>
-            {renderHtml(htmlEs)}
-          </article>
+
+        {effectiveMode !== 'de' && (
+          <div ref={refRef} lang={reference} className="min-w-0">
+            <article className={effectiveMode === 'bilingual' ? 'pt-8 lg:pt-0 lg:pl-8' : ''}>
+              {columnTag(REFERENCE_TAGS[reference])}
+              {referenceHtml ? (
+                renderHtml(referenceHtml)
+              ) : (
+                <p className="max-w-prose text-sm text-[var(--bh-muted)]">
+                  {availableReferences.length === 0
+                    ? t(lang, 'session.noTranslation')
+                    : t(lang, 'session.referenceMissing')}
+                </p>
+              )}
+            </article>
+          </div>
         )}
       </div>
     </div>

@@ -1,4 +1,6 @@
 import { useEffect, useLayoutEffect, useRef, useState } from 'react';
+import { t } from '../lib/i18n';
+import type { BaseLanguage } from '../lib/preferences';
 
 export interface SelectionData {
   text: string;
@@ -8,6 +10,7 @@ export interface SelectionData {
 }
 
 interface Props {
+  lang: BaseLanguage;
   selection: SelectionData;
   onSave: (selection: SelectionData) => void;
   onTranslate: (selection: SelectionData) => void;
@@ -17,7 +20,17 @@ interface Props {
 
 const MARGIN = 8;
 
-export function SelectionPopover({ selection, onSave, onTranslate, onGrammar, onDismiss }: Props) {
+const ACTION =
+  'rounded-[2px] px-2.5 py-1.5 font-mono text-[10px] font-semibold uppercase tracking-[0.09em] transition-colors';
+
+export function SelectionPopover({
+  lang,
+  selection,
+  onSave,
+  onTranslate,
+  onGrammar,
+  onDismiss,
+}: Props) {
   const ref = useRef<HTMLDivElement>(null);
   const [position, setPosition] = useState<{ top: number; left: number } | null>(null);
 
@@ -71,34 +84,36 @@ export function SelectionPopover({ selection, onSave, onTranslate, onGrammar, on
   return (
     <div
       ref={ref}
-      className="fixed z-[9999] flex gap-1 rounded-lg border border-zinc-700 bg-zinc-900 p-1 shadow-2xl light:border-zinc-300 light:bg-white"
+      className="fixed z-[9999] flex items-stretch gap-1 whitespace-nowrap rounded-[3px] border border-[var(--bh-border-strong)] bg-[var(--bh-surface)] p-1 shadow-xl"
       style={{
         top: position ? `${position.top}px` : undefined,
         left: position ? `${position.left}px` : undefined,
         visibility: position ? 'visible' : 'hidden',
-        minWidth: '200px',
       }}
     >
       <button
+        type="button"
         onMouseDown={(e) => e.preventDefault()}
         onClick={() => onSave(selection)}
-        className="rounded-md px-3 py-1.5 text-sm text-zinc-300 hover:bg-zinc-800 light:text-zinc-700 light:hover:bg-zinc-100"
+        className={`${ACTION} text-[var(--bh-muted)] hover:bg-[var(--bh-surface-2)] hover:text-[var(--bh-text)]`}
       >
-        Guardar
+        {t(lang, 'common.save')}
       </button>
       <button
+        type="button"
         onMouseDown={(e) => e.preventDefault()}
         onClick={() => onTranslate(selection)}
-        className="rounded-md bg-indigo-500 px-3 py-1.5 text-sm text-white hover:bg-indigo-600"
+        className={`${ACTION} bg-[var(--bh-accent)] text-[var(--bh-accent-fg)] hover:brightness-110`}
       >
-        Traducir
+        {t(lang, 'session.translateToOther')}
       </button>
       <button
+        type="button"
         onMouseDown={(e) => e.preventDefault()}
         onClick={() => onGrammar(selection)}
-        className="rounded-md px-3 py-1.5 text-sm text-zinc-300 hover:bg-zinc-800 light:text-zinc-700 light:hover:bg-zinc-100"
+        className={`${ACTION} text-[var(--bh-muted)] hover:bg-[var(--bh-surface-2)] hover:text-[var(--bh-text)]`}
       >
-        Gramática
+        {t(lang, 'session.grammar')}
       </button>
     </div>
   );

@@ -4,6 +4,8 @@ import { SessionReader } from '../../../components/SessionReader';
 import { loadSession } from '../../../lib/sessions';
 import { requestUser } from '../../../lib/auth/user';
 import { getUserOutputDir } from '../../../lib/config';
+import { getDb } from '../../../lib/database';
+import { resolveRequestLanguage } from '../../../lib/preferences';
 import { remark } from 'remark';
 import html from 'remark-html';
 import remarkGfm from 'remark-gfm';
@@ -19,6 +21,14 @@ if (!session) {
   return Astro.redirect('/404');
 }
 
+// Idioma base de la interfaz: preferencias del usuario → cookie germar_lang → 'es'.
+const lang = resolveRequestLanguage({
+  cookies: Astro.cookies,
+  db: getDb(),
+  userId,
+  isAuthenticated: Boolean(Astro.locals.user),
+});
+
 async function mdToHtml(md: string | null): Promise<string | null> {
   if (!md) return null;
   const result = await remark().use(remarkGfm).use(html).process(md);
@@ -26,8 +36,11 @@ async function mdToHtml(md: string | null): Promise<string | null> {
 }
 
 const htmlEs = await mdToHtml(session.contentEs);
+const htmlEn = await mdToHtml(session.contentEn);
 const htmlDe = await mdToHtml(session.contentDe);
 const htmlResearch = await mdToHtml(session.contentResearch);
+
+const title = lang === 'en' ? (session.titleEn ?? session.titleEs) : session.titleEs;
 
 const audioUrls = session.audioFiles
   .map((file) => {
@@ -38,14 +51,18 @@ const audioUrls = session.audioFiles
   .filter((url): url is string => url !== null);
 ---
 
-<Layout title={`${session.titleEs} — German Learning Feed`} hideHeader={true} fullBleed={true}>
+<Layout title={`${title} — German Learning Feed`} hideHeader={true} fullBleed={true}>
   <SessionReader
-    title={session.titleEs}
+    lang={lang}
+    titleEs={session.titleEs}
+    titleEn={session.titleEn ?? null}
     htmlEs={htmlEs}
+    htmlEn={htmlEn}
     htmlDe={htmlDe}
     htmlResearch={htmlResearch}
     sessionDate={session.date}
     sessionTopic={session.topic}
+    difficultyLevel={session.difficultyLevel ?? null}
     audioUrls={audioUrls}
     client:load
   />

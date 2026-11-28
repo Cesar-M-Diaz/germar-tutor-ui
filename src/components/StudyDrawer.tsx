@@ -3,8 +3,11 @@ import type React from 'react';
 import { useChat } from '@ai-sdk/react';
 import { DefaultChatTransport } from 'ai';
 import { ModelSelector } from './ModelSelector';
-import { REASONING_EFFORTS, type ReasoningEffort } from '../types/provider';
+import { useSession } from './SessionContext';
+import { type ReasoningEffort } from '../types/provider';
 import { Markdown } from './Markdown';
+import { t } from '../lib/i18n';
+import type { BaseLanguage } from '../lib/preferences';
 
 export interface DrawerSeed {
   text: string;
@@ -51,6 +54,25 @@ function getMessageText(msg: { parts: Array<{ type: string; text?: string }> }):
   return stripThinking(raw);
 }
 
+/**
+ * Instrucciones que viajan al tutor al pulsar Traducir / Gramática en el lector.
+ * No son copy de la interfaz (no se muestran), van en el idioma base para que el
+ * modelo responda en esa misma lengua.
+ */
+const SEED_PROMPTS: Record<BaseLanguage, { translate: (text: string) => string; grammar: (text: string) => string }> = {
+  es: {
+    translate: (text) => `Traduce esta frase o palabra del alemán: "${text}"`,
+    grammar: (text) => `Explica la gramática de esta frase o palabra del alemán: "${text}"`,
+  },
+  en: {
+    translate: (text) => `Translate this German sentence or word: "${text}"`,
+    grammar: (text) => `Explain the grammar of this German sentence or word: "${text}"`,
+  },
+};
+
+const TAB_BASE =
+  'border-b-2 px-2.5 py-2 font-mono text-[10px] font-semibold uppercase tracking-[0.12em] transition-colors';
+
 export function StudyDrawer({
   open,
   onClose,
@@ -63,9 +85,10 @@ export function StudyDrawer({
   onProviderModelChange,
   onReasoningEffortChange,
 }: Props) {
+  const { lang, reference } = useSession();
   const [tab, setTab] = useState<'chat' | 'vocab'>('chat');
   const [vocab, setVocab] = useState<VocabWord[]>([]);
-  const [vocabError, setVocabError] = useState<string | null>(null);
+  const [vocabError, setVocabError] = useState(false);
   const [pendingDeleteId, setPendingDeleteId] = useState<string | null>(null);
   const [saveTarget, setSaveTarget] = useState<{ text: string; mode: string } | null>(null);
   const [saving, setSaving] = useState(false);
@@ -83,12 +106,16 @@ export function StudyDrawer({
   const reasoningRef = useRef(reasoningEffort);
   const dateRef = useRef(sessionDate);
   const topicRef = useRef(sessionTopic);
+  // Idioma de la columna de referencia activa: la ruta del chat elige con él el
+  // texto de contexto (contentEs / contentEn) y el idioma de respuesta del tutor.
+  const referenceRef = useRef(reference);
 
   useEffect(() => { providerRef.current = activeProvider; }, [activeProvider]);
   useEffect(() => { modelRef.current = activeModel; }, [activeModel]);
   useEffect(() => { reasoningRef.current = reasoningEffort; }, [reasoningEffort]);
   useEffect(() => { dateRef.current = sessionDate; }, [sessionDate]);
   useEffect(() => { topicRef.current = sessionTopic; }, [sessionTopic]);
+  useEffect(() => { referenceRef.current = reference; }, [reference]);
 
   const { messages, sendMessage, error, status, clearError, stop } = useChat({
     transport: new DefaultChatTransport({
@@ -105,6 +132,7 @@ export function StudyDrawer({
             ...(reasoningRef.current !== null ? { reasoningEffort: reasoningRef.current } : {}),
             sessionDate: dateRef.current,
             sessionTopic: topicRef.current,
+            baseLanguage: referenceRef.current,
           },
         };
       },
@@ -121,9 +149,9 @@ export function StudyDrawer({
       if (!res.ok) throw new Error(`HTTP ${res.status}`);
       const data = await res.json();
       setVocab(data.words ?? []);
-      setVocabError(null);
+      setVocabError(false);
     } catch {
-      setVocabError('No se pudieron cargar las palabras.');
+      setVocabError(true);
     }
   }, [sessionDate, sessionTopic]);
 
@@ -154,14 +182,13 @@ export function StudyDrawer({
     if (seed) {
       stoppedRef.current = false;
       setTab('chat');
+      const prompts = SEED_PROMPTS[lang] ?? SEED_PROMPTS.es;
       const prompt =
-        seed.mode === 'translate'
-          ? `Traduce esta frase/palabra del alemán: "${seed.text}"`
-          : `Explica la gramática de esta frase/palabra del alemán: "${seed.text}"`;
+        seed.mode === 'translate' ? prompts.translate(seed.text) : prompts.grammar(seed.text);
       setSaveTarget({ text: seed.text, mode: seed.mode });
       sendMessage({ text: prompt });
     }
-  }, [seed, sendMessage]);
+  }, [seed, sendMessage, lang]);
 
   const handleSaveFromChat = async (aiResponse: string) => {
     const target = saveTarget;
@@ -188,7 +215,7 @@ export function StudyDrawer({
       loadVocab();
     } catch (err) {
       // Conserva saveTarget para poder reintentar.
-      setSaveError(err instanceof Error ? err.message : 'Error al guardar');
+      setSaveError(err instanceof Error ? err.message : t(lang, 'common.error'));
     } finally {
       setSaving(false);
     }
@@ -196,14 +223,14 @@ export function StudyDrawer({
 
   const handleDeleteVocab = async (id: string) => {
     setPendingDeleteId(null);
-    setVocabError(null);
+    setVocabError(false);
     try {
       const res = await fetch(`/api/vocabulary/${id}`, { method: 'DELETE' });
       // 404: la palabra ya no existe; se refresca la lista igualmente.
       if (!res.ok && res.status !== 404) throw new Error(`HTTP ${res.status}`);
       loadVocab();
     } catch {
-      setVocabError('No se pudo eliminar la palabra. Inténtalo de nuevo.');
+      setVocabError(true);
     }
   };
 
@@ -242,33 +269,45 @@ export function StudyDrawer({
     lastAiText.length > 0;
 
   return (
-    <aside data-testid="chat-drawer" className="flex h-full w-full flex-col overflow-hidden bg-zinc-950 light:bg-white">
-      <div className="flex items-center justify-between border-b border-zinc-800 px-5 py-3 light:border-zinc-200">
-        <div className="flex gap-1">
+    <aside
+      data-testid="chat-drawer"
+      className="flex h-full w-full flex-col overflow-hidden bg-[var(--bh-surface)] text-[var(--bh-text)]"
+    >
+      <div className="flex items-center justify-between border-b border-[var(--bh-border)] px-3">
+        <div role="tablist" className="flex">
           <button
+            type="button"
+            role="tab"
+            aria-selected={tab === 'chat'}
             onClick={() => setTab('chat')}
-            className={`rounded-md px-3 py-1.5 text-sm ${
+            className={`${TAB_BASE} ${
               tab === 'chat'
-                ? 'bg-zinc-800 text-zinc-100 light:bg-zinc-100 light:text-zinc-900'
-                : 'text-zinc-500'
+                ? 'border-[var(--bh-accent)] text-[var(--bh-text)]'
+                : 'border-transparent text-[var(--bh-muted)] hover:text-[var(--bh-text)]'
             }`}
           >
-            Chat IA
+            {t(lang, 'session.assistant')}
           </button>
           <button
+            type="button"
+            role="tab"
+            aria-selected={tab === 'vocab'}
             onClick={() => setTab('vocab')}
-            className={`rounded-md px-3 py-1.5 text-sm ${
+            className={`${TAB_BASE} ${
               tab === 'vocab'
-                ? 'bg-zinc-800 text-zinc-100 light:bg-zinc-100 light:text-zinc-900'
-                : 'text-zinc-500'
+                ? 'border-[var(--bh-accent)] text-[var(--bh-text)]'
+                : 'border-transparent text-[var(--bh-muted)] hover:text-[var(--bh-text)]'
             }`}
           >
-            Palabras ({vocab.length})
+            {t(lang, 'vocab.title')} ({vocab.length})
           </button>
         </div>
         <button
+          type="button"
           onClick={onClose}
-          className="text-lg text-zinc-500 hover:text-zinc-300 light:hover:text-zinc-700"
+          aria-label={t(lang, 'common.close')}
+          title={t(lang, 'common.close')}
+          className="h-7 w-7 rounded-[3px] border border-transparent font-mono text-[11px] text-[var(--bh-muted)] transition-colors hover:border-[var(--bh-border)] hover:text-[var(--bh-text)]"
         >
           ✕
         </button>
@@ -276,130 +315,110 @@ export function StudyDrawer({
 
       {tab === 'chat' && (
         <>
-          <div className="border-b border-zinc-800 px-4 py-2 light:border-zinc-200">
-            <div className="flex items-center gap-2">
-              <ModelSelector
-                activeProvider={activeProvider}
-                activeModel={activeModel}
-                onSelect={onProviderModelChange}
-              />
-              <div
-                role="group"
-                aria-label="Nivel de razonamiento"
-                className="flex shrink-0 overflow-hidden rounded-md border border-zinc-700 light:border-zinc-300"
-              >
-                <button
-                  onClick={() => onReasoningEffortChange(null)}
-                  aria-pressed={reasoningEffort === null}
-                  className={`px-2 py-2 text-xs ${
-                    reasoningEffort === null
-                      ? 'bg-indigo-500 text-white'
-                      : 'bg-zinc-800 text-zinc-400 hover:text-zinc-200 light:bg-white light:text-zinc-600 light:hover:text-zinc-800'
-                  }`}
-                  title="Dejar que el proveedor decida si razonar"
-                >
-                  Auto
-                </button>
-                {REASONING_EFFORTS.map((effort) => (
-                  <button
-                    key={effort}
-                    onClick={() => onReasoningEffortChange(effort)}
-                    aria-pressed={reasoningEffort === effort}
-                    className={`border-l border-zinc-700 px-2 py-2 text-xs light:border-zinc-300 ${
-                      reasoningEffort === effort
-                        ? 'bg-indigo-500 text-white'
-                        : 'bg-zinc-800 text-zinc-400 hover:text-zinc-200 light:bg-white light:text-zinc-600 light:hover:text-zinc-800'
-                    }`}
-                    title={`Razonamiento ${effort === 'low' ? 'bajo' : effort === 'medium' ? 'medio' : 'alto'}`}
-                  >
-                    {effort === 'low' ? 'Bajo' : effort === 'medium' ? 'Medio' : 'Alto'}
-                  </button>
-                ))}
-              </div>
-            </div>
+          <div className="border-b border-[var(--bh-border)] px-3 py-2">
+            <ModelSelector
+              lang={lang}
+              activeProvider={activeProvider}
+              activeModel={activeModel}
+              onSelect={onProviderModelChange}
+              reasoningEffort={reasoningEffort}
+              onReasoningEffortChange={onReasoningEffortChange}
+            />
           </div>
 
-          <div ref={messagesRef} className="flex-1 min-h-0 overflow-y-auto px-5 py-4">
+          <div ref={messagesRef} className="min-h-0 flex-1 overflow-y-auto px-3 py-4">
             {messages.length === 0 && (
-              <p className="text-sm text-zinc-500">
-                Selecciona texto en el lector y pulsa Traducir o Gramática, o escribe una pregunta.
+              <p className="font-mono text-[10px] uppercase leading-relaxed tracking-[0.08em] text-[var(--bh-muted)]">
+                {t(lang, 'vocab.emptyHint')}
               </p>
             )}
             {messages.map((m) => (
-              <div
-                key={m.id}
-                className={`mb-4 ${m.role === 'user' ? 'text-zinc-400' : ''}`}
-              >
-                <div className="mb-1 text-xs font-semibold uppercase tracking-wide text-zinc-600">
-                  {m.role === 'user' ? 'Tú' : 'IA'}
-                </div>
+              <div key={m.id} className="mb-4">
                 {m.role === 'user' ? (
-                  <div className="inline-block rounded-lg bg-zinc-800 px-3 py-2 text-sm text-zinc-200 light:bg-zinc-100 light:text-zinc-800">
+                  <div className="ml-auto w-fit max-w-[88%] rounded-[3px] border border-[var(--bh-border)] bg-[var(--bh-surface-2)] px-2.5 py-1.5 text-[13px] leading-relaxed text-[var(--bh-text)]">
                     {getMessageText(m)}
                   </div>
                 ) : (
-                  <Markdown
-                    content={getMessageText(m)}
-                    className="prose prose-invert max-w-none text-sm light:prose"
-                  />
+                  <>
+                    <div className="mb-1 font-mono text-[9px] font-semibold uppercase tracking-[0.14em] text-[var(--bh-accent)]">
+                      {t(lang, 'session.assistant')}
+                    </div>
+                    <Markdown content={getMessageText(m)} className="prose max-w-none text-[13px]" />
+                  </>
                 )}
               </div>
             ))}
             {isLoading && (
-              <div className="mb-4 text-sm text-zinc-500">La IA está escribiendo…</div>
+              <div className="mb-4 font-mono text-[10px] uppercase tracking-[0.1em] text-[var(--bh-muted)]">
+                {t(lang, 'common.loading')}
+              </div>
             )}
             {canSave && (
               <button
+                type="button"
                 onClick={() => handleSaveFromChat(lastAiText)}
                 disabled={saving}
-                className="mb-4 rounded-md bg-emerald-600 px-3 py-1.5 text-sm text-white hover:bg-emerald-700 disabled:cursor-not-allowed disabled:opacity-50"
+                className="bh-btn-outline mb-4 gap-2 px-2.5 py-1.5 text-[10px]"
               >
-                {saving ? 'Guardando…' : 'Guardar palabra'}
+                <span aria-hidden="true" className="h-[7px] w-[7px] border border-[var(--bh-accent)]" />
+                {saving ? t(lang, 'common.loading') : t(lang, 'common.save')}
               </button>
             )}
             {savedFlash && (
-              <div role="status" className="mb-4 text-sm font-medium text-emerald-400">
-                Guardada ✓
+              <div
+                role="status"
+                className="mb-4 font-mono text-[10px] font-semibold uppercase tracking-[0.1em] text-[var(--bh-accent)]"
+              >
+                {t(lang, 'common.saved')} ✓
               </div>
             )}
             {saveError && (
-              <div className="mb-4 rounded-md border border-red-900/50 bg-red-900/20 px-3 py-2 text-sm text-red-200">
-                No se pudo guardar la palabra: {saveError}
+              <div
+                role="alert"
+                className="mb-4 rounded-[3px] border border-[var(--bh-accent)] bg-[var(--bh-accent-soft)] px-2.5 py-1.5 font-mono text-[10px] text-[var(--bh-text)]"
+              >
+                {t(lang, 'common.error')} · <span className="text-[var(--bh-muted)]">{saveError}</span>
               </div>
             )}
             {error && (
-              <div data-testid="chat-error" className="rounded-md border border-red-900/50 bg-red-900/20 px-3 py-2 text-sm text-red-200">
-                Error: {error.message}
+              <div
+                data-testid="chat-error"
+                role="alert"
+                className="rounded-[3px] border border-[var(--bh-accent)] bg-[var(--bh-accent-soft)] px-2.5 py-1.5 font-mono text-[10px] text-[var(--bh-text)]"
+              >
+                {t(lang, 'common.error')} · <span className="text-[var(--bh-muted)]">{error.message}</span>
               </div>
             )}
           </div>
 
           <form
             onSubmit={handleSubmit}
-            className="flex gap-2 border-t border-zinc-800 px-5 py-3 light:border-zinc-200"
+            className="flex items-center gap-1.5 border-t border-[var(--bh-border)] px-3 py-2"
           >
             <input
               data-testid="chat-input"
               value={input}
               onChange={handleInputChange}
-              placeholder="Pregunta algo sobre el texto..."
-              className="flex-1 rounded-lg border border-zinc-700 bg-zinc-900 px-3 py-2 text-sm text-zinc-200 placeholder:text-zinc-600 light:border-zinc-300 light:bg-white light:text-zinc-800"
+              placeholder={t(lang, 'comprehension.enterAnswer')}
+              className="h-8 min-w-0 flex-1 rounded-[3px] border border-[var(--bh-border)] bg-[var(--bh-bg)] px-2 font-mono text-[11px] text-[var(--bh-text)] outline-none transition-colors placeholder:text-[var(--bh-muted)] focus:border-[var(--bh-accent)]"
             />
             <button
               data-testid="chat-send"
               type="submit"
               disabled={isLoading || !input.trim()}
-              className="rounded-lg bg-indigo-500 px-4 py-2 text-sm text-white hover:bg-indigo-600 disabled:cursor-not-allowed disabled:opacity-50"
+              aria-label={t(lang, 'common.next')}
+              title={t(lang, 'common.next')}
+              className="flex h-8 w-8 shrink-0 items-center justify-center rounded-[3px] bg-[var(--bh-accent)] font-mono text-[11px] text-[var(--bh-accent-fg)] transition-[filter] hover:brightness-110 disabled:cursor-not-allowed disabled:opacity-40"
             >
-              Enviar
+              →
             </button>
             {status === 'streaming' && (
               <button
                 type="button"
                 onClick={handleStop}
-                className="rounded-lg bg-red-500 px-4 py-2 text-sm text-white hover:bg-red-600"
+                className="bh-btn-outline shrink-0 px-2 py-1.5 text-[10px]"
               >
-                Detener
+                {t(lang, 'audio.pause')}
               </button>
             )}
           </form>
@@ -407,54 +426,60 @@ export function StudyDrawer({
       )}
 
       {tab === 'vocab' && (
-        <div className="flex-1 min-h-0 overflow-y-auto px-5 py-4">
+        <div className="min-h-0 flex-1 overflow-y-auto px-3 py-4">
           {vocabError && (
-            <div role="alert" className="mb-4 rounded-md border border-red-900/50 bg-red-900/20 px-3 py-2 text-sm text-red-200">
-              {vocabError}
+            <div
+              role="alert"
+              className="mb-4 rounded-[3px] border border-[var(--bh-accent)] bg-[var(--bh-accent-soft)] px-2.5 py-1.5 font-mono text-[10px] text-[var(--bh-text)]"
+            >
+              {t(lang, 'common.error')}
             </div>
           )}
           {vocab.length === 0 ? (
-            <p className="text-sm text-zinc-500">
-              No hay palabras guardadas para esta sesión todavía.
+            <p className="font-mono text-[10px] uppercase leading-relaxed tracking-[0.08em] text-[var(--bh-muted)]">
+              {t(lang, 'vocab.empty')}
             </p>
           ) : (
             vocab.map((w) => (
               <div
                 key={w.id}
-                className="flex items-start justify-between border-b border-zinc-900 py-3 light:border-zinc-100"
+                className="flex items-start justify-between gap-2 border-b border-[var(--bh-border)] py-2.5"
               >
-                <div className="flex-1">
-                  <div className="font-semibold text-indigo-400">{w.word}</div>
+                <div className="min-w-0 flex-1">
+                  <div className="font-display text-[15px] font-semibold text-[var(--bh-accent)]">
+                    {w.word}
+                  </div>
                   {w.translation && (
-                    <div className="text-sm text-zinc-400">{w.translation}</div>
+                    <div className="text-[12px] text-[var(--bh-text)]">{w.translation}</div>
                   )}
                   {w.context && (
-                    <div className="mt-1 text-xs italic text-zinc-600">{w.context}</div>
+                    <div className="mt-1 text-[11px] italic text-[var(--bh-muted)]">{w.context}</div>
                   )}
                 </div>
                 {pendingDeleteId === w.id ? (
-                  <div className="ml-2 flex shrink-0 items-center gap-1 text-sm">
-                    <span className="text-zinc-400">¿Eliminar?</span>
+                  <div className="flex shrink-0 items-center gap-1">
                     <button
+                      type="button"
                       onClick={() => handleDeleteVocab(w.id)}
-                      className="rounded px-2 py-1 font-medium text-red-400 hover:bg-red-900/30"
+                      className="bh-btn-outline px-2 py-1 text-[9px]"
                     >
-                      Sí
+                      {t(lang, 'common.yes')}
                     </button>
-                    <span className="text-zinc-600">/</span>
                     <button
+                      type="button"
                       onClick={() => setPendingDeleteId(null)}
-                      className="rounded px-2 py-1 text-zinc-400 hover:bg-zinc-800"
+                      className="px-1.5 py-1 font-mono text-[9px] uppercase tracking-[0.1em] text-[var(--bh-muted)] hover:text-[var(--bh-text)]"
                     >
-                      No
+                      {t(lang, 'common.no')}
                     </button>
                   </div>
                 ) : (
                   <button
+                    type="button"
                     onClick={() => setPendingDeleteId(w.id)}
-                    className="ml-2 shrink-0 text-sm text-zinc-600 hover:text-red-400"
+                    className="shrink-0 px-1.5 py-1 font-mono text-[9px] uppercase tracking-[0.1em] text-[var(--bh-muted)] transition-colors hover:text-[var(--bh-accent)]"
                   >
-                    Eliminar
+                    {t(lang, 'common.delete')}
                   </button>
                 )}
               </div>

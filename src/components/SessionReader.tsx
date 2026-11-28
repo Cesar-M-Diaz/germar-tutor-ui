@@ -5,86 +5,125 @@ import { ThemeToggle } from './ThemeToggle';
 import { SessionController } from './SessionController';
 import { AudioPlayer } from './AudioPlayer';
 import { ShadowingPlayer } from './ShadowingPlayer';
+import { t } from '../lib/i18n';
+import type { BaseLanguage } from '../lib/preferences';
 
 interface Props {
-  title: string;
+  /** Idioma base resuelto en el servidor (es | en). */
+  lang: BaseLanguage;
+  titleEs: string;
+  titleEn: string | null;
   htmlEs: string | null;
+  htmlEn: string | null;
   htmlDe: string | null;
   htmlResearch: string | null;
   sessionDate: string;
   sessionTopic: string;
+  difficultyLevel?: string | null;
   audioUrls: string[];
 }
 
+interface InnerProps extends Omit<Props, 'lang' | 'htmlEs' | 'htmlEn'> {}
+
 function SessionReaderInner({
-  title,
-  htmlEs,
+  titleEs,
+  titleEn,
   htmlDe,
   htmlResearch,
   sessionDate,
   sessionTopic,
+  difficultyLevel,
   audioUrls,
-}: Props) {
-  const { drawerOpen, shadowing, setShadowing } = useSession();
+}: InnerProps) {
+  const { lang, drawerOpen, shadowing, setShadowing, reference } = useSession();
   const [audioBarHeight, setAudioBarHeight] = useState(0);
+  const title = lang === 'en' && titleEn ? titleEn : titleEs;
 
   return (
-    <div className="min-h-screen">
-      <header className="fixed left-0 right-0 top-0 z-60 border-b border-zinc-800 bg-zinc-950/90 px-4 py-3 backdrop-blur light:border-zinc-200 light:bg-white/90 sm:px-8 sm:py-4">
-        <div className="flex items-center justify-between gap-2">
-          <a href="/" className="shrink-0 text-base font-bold sm:text-xl">
-            <span className="sm:hidden">German</span>
-            <span className="hidden sm:inline">German Learning Feed</span>
+    <div className="min-h-screen bg-[var(--bh-bg)] text-[var(--bh-text)]">
+      {/* Barra superior Bauhaus: 48 px, LED de señal y vuelta al feed. */}
+      <header className="fixed inset-x-0 top-0 z-[60] flex h-12 items-center justify-between gap-2 border-b border-[var(--bh-border)] bg-[var(--bh-bg)] px-3 sm:px-6">
+        <div className="flex min-w-0 items-center gap-2 sm:gap-3">
+          <a href="/" title={t(lang, 'session.back')} className="group flex shrink-0 items-center gap-2">
+            <span className="bh-led" aria-hidden="true" />
+            <span className="font-mono text-[10px] font-semibold uppercase tracking-[0.14em] text-[var(--bh-muted)] transition-colors group-hover:text-[var(--bh-accent)]">
+              <span aria-hidden="true">←</span> {t(lang, 'nav.feed')}
+            </span>
           </a>
-          <div className="flex items-center gap-2">
-            <StudyHeaderControls />
-            <button
-              data-testid="shadowing-toggle"
-              onClick={() => setShadowing(!shadowing)}
-              aria-pressed={shadowing}
-              className={`shrink-0 rounded-md px-2.5 py-2 text-sm font-medium transition-colors sm:px-3 ${
+          <span aria-hidden="true" className="hidden h-4 w-px bg-[var(--bh-border)] sm:block" />
+          <span className="hidden truncate font-mono text-[10px] uppercase tracking-[0.12em] text-[var(--bh-muted)] sm:block">
+            {sessionDate} · {sessionTopic}
+          </span>
+        </div>
+
+        <div className="flex items-center gap-1.5 sm:gap-2">
+          <StudyHeaderControls />
+          <button
+            data-testid="shadowing-toggle"
+            type="button"
+            onClick={() => setShadowing(!shadowing)}
+            aria-pressed={shadowing}
+            title={t(lang, 'session.shadowing')}
+            className={`${shadowing ? 'bh-btn-primary' : 'bh-btn-outline'} gap-1.5 px-1.5 py-2 text-[9px] sm:px-2.5 sm:text-[10px]`}
+          >
+            <span
+              aria-hidden="true"
+              className={
                 shadowing
-                  ? 'bg-emerald-600 text-white'
-                  : 'bg-zinc-800 text-zinc-200 hover:bg-zinc-700 light:bg-zinc-100 light:text-zinc-800 light:hover:bg-zinc-200'
-              }`}
-            >
-              <span className="hidden sm:inline">Shadowing</span>
-              <span className="sm:hidden">Sombras</span>
-            </button>
-            <ThemeToggle />
-          </div>
+                  ? 'bh-led'
+                  : 'inline-block h-[7px] w-[7px] shrink-0 rounded-full border border-[var(--bh-border-strong)]'
+              }
+            />
+            <span>{t(lang, 'session.shadowing')}</span>
+          </button>
+          <ThemeToggle
+            labels={{
+              dark: t(lang, 'nav.dark'),
+              light: t(lang, 'nav.light'),
+              ariaLabel: `${t(lang, 'nav.dark')} / ${t(lang, 'nav.light')}`,
+            }}
+          />
         </div>
       </header>
 
-      <main className={`px-4 pb-32 pt-24 transition-all duration-300 sm:px-8 ${drawerOpen ? 'mr-0 sm:mr-[420px]' : ''}`}>
-        <div className="mb-6">
-          <a href="/" className="text-sm text-zinc-400 hover:text-zinc-200">
-            Volver al inicio
-          </a>
+      <main
+        className={`pt-12 transition-[margin-right] duration-300 ${drawerOpen ? 'sm:mr-[420px]' : ''}`}
+      >
+        <div className="mx-auto max-w-[1440px] px-4 pb-44 pt-6 sm:px-6 sm:pt-8 lg:px-10">
+          <div className="mb-6 border-b border-[var(--bh-border)] pb-5">
+            <div className="mb-3 flex flex-wrap items-center gap-1.5">
+              <span className="bh-tag">{sessionDate}</span>
+              <span className="bh-tag">{sessionTopic}</span>
+              {difficultyLevel && <span className="bh-tag-accent">{difficultyLevel}</span>}
+              <span className="bh-tag">
+                {t(lang, 'session.reference')} · {reference.toUpperCase()}
+              </span>
+            </div>
+            <h1 className="max-w-4xl font-display text-2xl font-semibold leading-tight tracking-tight text-[var(--bh-text)] sm:text-3xl lg:text-4xl">
+              {title}
+            </h1>
+          </div>
+
+          <SessionController
+            htmlDe={htmlDe}
+            sessionDate={sessionDate}
+            sessionTopic={sessionTopic}
+            difficultyLevel={difficultyLevel}
+            audioBarHeight={audioBarHeight}
+          />
+
+          {htmlResearch && (
+            <details className="mt-12 border border-[var(--bh-border)] bg-[var(--bh-surface)]">
+              <summary className="cursor-pointer px-4 py-3 font-mono text-[10px] font-semibold uppercase tracking-[0.14em] text-[var(--bh-muted)] transition-colors hover:text-[var(--bh-accent)]">
+                {t(lang, 'session.research')}
+              </summary>
+              <div
+                className="prose max-w-none break-words border-t border-[var(--bh-border)] px-4 py-4 sm:px-6"
+                dangerouslySetInnerHTML={{ __html: htmlResearch }}
+              />
+            </details>
+          )}
         </div>
-
-        <header className="mb-8">
-          <div className="mb-2 text-sm text-zinc-400">{sessionDate} · {sessionTopic}</div>
-          <h1 className="mb-2 text-3xl font-bold">{title}</h1>
-        </header>
-
-        <SessionController
-          htmlEs={htmlEs}
-          htmlDe={htmlDe}
-          sessionDate={sessionDate}
-          sessionTopic={sessionTopic}
-          audioBarHeight={audioBarHeight}
-        />
-
-        {htmlResearch && (
-          <details className="mt-8 rounded-lg border border-zinc-800 bg-zinc-900 light:border-zinc-200 light:bg-white">
-            <summary className="cursor-pointer p-4 font-semibold">Ver research log</summary>
-            <div
-              className="prose prose-invert max-w-none break-words border-t border-zinc-800 p-4 light:prose light:border-zinc-200"
-              dangerouslySetInnerHTML={{ __html: htmlResearch }}
-            />
-          </details>
-        )}
       </main>
 
       {shadowing ? (
@@ -96,10 +135,16 @@ function SessionReaderInner({
   );
 }
 
-export function SessionReader(props: Props) {
+export function SessionReader({ lang, htmlEs, htmlEn, ...rest }: Props) {
   return (
-    <SessionProvider>
-      <SessionReaderInner {...props} />
+    <SessionProvider
+      lang={lang}
+      htmlEs={htmlEs}
+      htmlEn={htmlEn}
+      sessionDate={rest.sessionDate}
+      sessionTopic={rest.sessionTopic}
+    >
+      <SessionReaderInner {...rest} />
     </SessionProvider>
   );
 }

@@ -1,4 +1,6 @@
 import { useEffect, useRef, useState } from 'react';
+import { useSession } from './SessionContext';
+import { t } from '../lib/i18n';
 
 interface Props {
   urls: string[];
@@ -7,7 +9,16 @@ interface Props {
 
 const SPEEDS = [0.75, 1, 1.25, 1.5];
 
+/** Barra de tiempo mono con dos dígitos (01:12 / 02:34). */
+function formatTime(seconds: number): string {
+  if (!isFinite(seconds) || isNaN(seconds)) return '00:00';
+  const minutes = Math.floor(seconds / 60);
+  const rest = Math.floor(seconds % 60);
+  return `${String(minutes).padStart(2, '0')}:${String(rest).padStart(2, '0')}`;
+}
+
 export function AudioPlayer({ urls, onHeightChange }: Props) {
+  const { lang } = useSession();
   const audioRef = useRef<HTMLAudioElement>(null);
   const rootRef = useRef<HTMLDivElement>(null);
   const [currentIndex, setCurrentIndex] = useState(0);
@@ -15,7 +26,7 @@ export function AudioPlayer({ urls, onHeightChange }: Props) {
   const [currentTime, setCurrentTime] = useState(0);
   const [duration, setDuration] = useState(0);
   const [playbackRate, setPlaybackRate] = useState(1);
-  const [error, setError] = useState<string | null>(null);
+  const [error, setError] = useState(false);
   // Espejo de la velocidad para el efecto de carga: audio.load() la restablece y
   // playbackRate no puede ir en sus deps (reiniciaría la reproducción).
   const playbackRateRef = useRef(playbackRate);
@@ -41,14 +52,14 @@ export function AudioPlayer({ urls, onHeightChange }: Props) {
 
     setCurrentTime(0);
     setDuration(0);
-    setError(null);
+    setError(false);
     audio.load();
     // load() restablece playbackRate al defaultPlaybackRate: reaplicar la velocidad elegida.
     audio.playbackRate = playbackRateRef.current;
     if (isPlaying) {
       audio.play().catch((err) => {
         setIsPlaying(false);
-        setError('No se pudo reproducir el audio.');
+        setError(true);
         console.error(err);
       });
     }
@@ -89,7 +100,7 @@ export function AudioPlayer({ urls, onHeightChange }: Props) {
       }
     };
     const onError = () => {
-      setError('Error al cargar el archivo de audio.');
+      setError(true);
       setIsPlaying(false);
     };
 
@@ -122,7 +133,7 @@ export function AudioPlayer({ urls, onHeightChange }: Props) {
     if (isPlaying) {
       audio.play().catch((err) => {
         setIsPlaying(false);
-        setError('No se pudo reproducir el audio.');
+        setError(true);
         console.error(err);
       });
     } else {
@@ -134,84 +145,98 @@ export function AudioPlayer({ urls, onHeightChange }: Props) {
   // reglas de React si `urls` cambiara de tamaño entre renders.
   if (urls.length === 0) return null;
 
-  const formatTime = (t: number) => {
-    if (!isFinite(t) || isNaN(t)) return '0:00';
-    const m = Math.floor(t / 60);
-    const s = Math.floor(t % 60);
-    return `${m}:${s.toString().padStart(2, '0')}`;
-  };
-
   return (
-    <div ref={rootRef} className="fixed bottom-0 left-0 right-0 z-40 border-t border-zinc-800 bg-zinc-900 px-4 py-3 shadow-lg sm:py-4 light:border-zinc-200 light:bg-white">
-      <div className="flex flex-col gap-3">
-        <div className="flex items-center justify-between text-sm">
-          <span className="truncate font-medium text-zinc-200 light:text-zinc-700">Reproductor de audio</span>
-          <span className="text-zinc-400 light:text-zinc-500">Parte {currentIndex + 1} de {urls.length}</span>
+    <div
+      ref={rootRef}
+      data-testid="audio-player"
+      className="fixed inset-x-0 bottom-0 z-40 border-t border-[var(--bh-border)] bg-[var(--bh-surface)]"
+    >
+      <div className="mx-auto flex max-w-[1440px] flex-wrap items-center gap-x-3 gap-y-2 px-3 py-2.5 sm:px-6">
+        {/* Selector de partes: cuadros mono P1 / P2 / P3. */}
+        <div
+          role="group"
+          aria-label={t(lang, 'audio.part', { part: currentIndex + 1 })}
+          className="flex items-center gap-1"
+        >
+          {urls.map((_, index) => (
+            <button
+              key={index}
+              type="button"
+              onClick={() => setCurrentIndex(index)}
+              aria-pressed={index === currentIndex}
+              className={`h-7 min-w-7 rounded-[3px] border px-1 font-mono text-[10px] font-semibold uppercase tracking-[0.06em] transition-colors ${
+                index === currentIndex
+                  ? 'border-[var(--bh-accent)] bg-[var(--bh-accent)] text-[var(--bh-accent-fg)]'
+                  : 'border-[var(--bh-border)] bg-[var(--bh-surface-2)] text-[var(--bh-muted)] hover:border-[var(--bh-border-strong)] hover:text-[var(--bh-text)]'
+              }`}
+            >
+              P{index + 1}
+            </button>
+          ))}
         </div>
 
-        {/* Fila 1: transporte + seek. Seek a su propia línea en móvil. */}
-        <div className="flex flex-wrap items-center gap-2 sm:gap-3">
-          <div className="flex items-center gap-2">
+        <span aria-hidden="true" className="hidden h-5 w-px bg-[var(--bh-border)] sm:block" />
+
+        {/* Transporte: botón cuadrado vermilion de 3 px de radio. */}
+        <button
+          type="button"
+          onClick={() => setIsPlaying((p) => !p)}
+          aria-label={isPlaying ? t(lang, 'audio.pause') : t(lang, 'audio.play')}
+          className="flex h-9 w-9 shrink-0 items-center justify-center rounded-[3px] bg-[var(--bh-accent)] text-[var(--bh-accent-fg)] transition-[filter] hover:brightness-110 active:brightness-95"
+        >
+          <span aria-hidden="true" className="text-[11px] leading-none">
+            {isPlaying ? '❚❚' : '▶'}
+          </span>
+        </button>
+
+        <span className="shrink-0 font-mono text-[10px] tabular-nums tracking-[0.08em] text-[var(--bh-muted)]">
+          {formatTime(currentTime)} / {formatTime(duration)}
+        </span>
+
+        <input
+          type="range"
+          min={0}
+          max={duration || 1}
+          step={0.1}
+          value={currentTime}
+          aria-label={t(lang, 'audio.play')}
+          onChange={(e) => {
+            const next = Number(e.target.value);
+            if (audioRef.current) audioRef.current.currentTime = next;
+            setCurrentTime(next);
+          }}
+          className="h-1 min-w-[110px] flex-1 cursor-pointer accent-[var(--bh-accent)]"
+        />
+
+        {/* Velocidades: píldoras mono. */}
+        <div
+          role="group"
+          aria-label={t(lang, 'audio.speed')}
+          className="flex shrink-0 overflow-hidden rounded-[3px] border border-[var(--bh-border)]"
+        >
+          {SPEEDS.map((speed, index) => (
             <button
-              onClick={() => setCurrentIndex((i) => Math.max(0, i - 1))}
-              disabled={currentIndex === 0}
-              aria-label="Parte anterior"
-              className="rounded-md bg-zinc-800 px-2.5 py-2 text-zinc-200 disabled:opacity-40 light:bg-zinc-100 light:text-zinc-700"
+              key={speed}
+              type="button"
+              onClick={() => setPlaybackRate(speed)}
+              aria-pressed={playbackRate === speed}
+              className={`${index > 0 ? 'border-l border-[var(--bh-border)]' : ''} px-1.5 py-1 font-mono text-[10px] tabular-nums transition-colors ${
+                playbackRate === speed
+                  ? 'bg-[var(--bh-surface-2)] text-[var(--bh-text)]'
+                  : 'text-[var(--bh-muted)] hover:text-[var(--bh-text)]'
+              }`}
             >
-              ◀
+              {speed}×
             </button>
-
-            <button
-              onClick={() => setIsPlaying((p) => !p)}
-              className="rounded-md bg-zinc-100 px-4 py-2 font-semibold text-zinc-900 light:bg-zinc-900 light:text-white"
-            >
-              {isPlaying ? 'Pausa' : 'Reproducir'}
-            </button>
-
-            <button
-              onClick={() =>
-                setCurrentIndex((i) => Math.min(urls.length - 1, i + 1))
-              }
-              disabled={currentIndex === urls.length - 1}
-              aria-label="Parte siguiente"
-              className="rounded-md bg-zinc-800 px-2.5 py-2 text-zinc-200 disabled:opacity-40 light:bg-zinc-100 light:text-zinc-700"
-            >
-              ▶
-            </button>
-          </div>
-
-          <div className="flex min-w-0 flex-1 items-center gap-2">
-            <input
-              type="range"
-              min={0}
-              max={duration || 1}
-              step={0.1}
-              value={currentTime}
-              onChange={(e) => {
-                const t = Number(e.target.value);
-                if (audioRef.current) audioRef.current.currentTime = t;
-                setCurrentTime(t);
-              }}
-              className="w-full accent-zinc-100"
-            />
-            <span className="shrink-0 text-right text-xs text-zinc-400 light:text-zinc-500">
-              {formatTime(currentTime)} / {formatTime(duration)}
-            </span>
-          </div>
-
-          <select
-            value={playbackRate}
-            onChange={(e) => setPlaybackRate(Number(e.target.value))}
-            className="rounded-md border border-zinc-700 bg-zinc-950 px-2 py-2 text-sm text-zinc-200 light:border-zinc-300 light:bg-white light:text-zinc-700"
-          >
-            {SPEEDS.map((s) => (
-              <option key={s} value={s}>{s}x</option>
-            ))}
-          </select>
+          ))}
         </div>
-
-        {error ? <p className="text-sm text-red-400">{error}</p> : null}
       </div>
+
+      {error && (
+        <p role="alert" className="mx-auto max-w-[1440px] px-3 pb-2 font-mono text-[10px] text-[var(--bh-accent)] sm:px-6">
+          {t(lang, 'common.error')}
+        </p>
+      )}
 
       <audio ref={audioRef} src={currentUrl} preload="metadata" />
     </div>
