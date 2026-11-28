@@ -56,6 +56,11 @@ export default defineConfig({
       process.env.NODE_ENV === 'production'
         ? 'node_modules/.vite-build'
         : 'node_modules/.vite',
+    build: {
+      // Evita que Vite incruste subconjuntos pequeños de .woff2 como data: URIs
+      // (bloqueados por la CSP estricta `font-src 'self'`).
+      assetsInlineLimit: (filePath) => (filePath.endsWith('.woff2') ? false : undefined),
+    },
     server: {
       // Permite tunnels efímeros (ngrok, cloudflared) en desarrollo. Astro
       // solo aplica esto con `astro dev`, nunca en el build de producción.
