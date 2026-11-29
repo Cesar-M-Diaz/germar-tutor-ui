@@ -38,7 +38,7 @@ flowchart LR
     SCHED["src/lib/generator/scheduler.ts<br/>tick cada 60 s"]
     QUEUE["src/lib/generator/queue.ts<br/>una generación a la vez"]
     PIPE["src/lib/generator/pipeline.ts<br/>runGeneration"]
-    RES["src/lib/generator/research.ts<br/>noticias y lectura"]
+    RES["src/lib/generator/research.ts y htmlText.ts<br/>noticias, lectura y texto del HTML"]
     TTS["src/lib/generator/tts.ts y align.ts<br/>audio, cues, ffmpeg"]
     FEEDW["src/lib/generator/feedFiles.ts<br/>temporales y commit"]
   end
@@ -93,7 +93,7 @@ flowchart LR
   DBM --> SQLITE
 ```
 
-Toda petición pasa por el middleware: arranca el scheduler una vez por proceso, resuelve el acceso y añade las cabeceras de seguridad. Las páginas SSR leen el feed y el vocabulario; las rutas de `api` llaman a la IA, a la cola de generación o a los ficheros de audio. La generación nunca corre dentro de una petición: se encola, la cola ejecuta un run cada vez y los ficheros se publican al final, de golpe. Las claves de proveedor salen de `providers.ts`, que prefiere la clave cifrada en la DB y solo usa variables de entorno para el propietario.
+Ninguna petición puede traer más de 1 MiB de cuerpo (`bodySizeLimit` del adaptador). Toda petición pasa por el middleware: arranca el scheduler una vez por proceso, resuelve el acceso y añade las cabeceras de seguridad. Las páginas SSR leen el feed y el vocabulario; las rutas de `api` llaman a la IA, a la cola de generación o a los ficheros de audio. La generación nunca corre dentro de una petición: se encola, la cola ejecuta un run cada vez y los ficheros se publican al final, de golpe. Las claves de proveedor salen de `providers.ts`, que prefiere la clave cifrada en la DB y solo usa variables de entorno para el propietario.
 
 ## 2. Una petición autenticada
 
@@ -720,7 +720,7 @@ flowchart LR
     P3(["3 · Frase cloze en el navegador<br/>buildCloze, sin IA"])
     P4(["4 · Traducir o explicar en el cajón<br/>chat del tutor"])
     P5(["5 · Guardar la respuesta como ai_note<br/>StudyDrawer"])
-    P6(["6 · POST /api/vocabulary<br/>validación"])
+    P6(["6 · POST /api/vocabulary<br/>validación y tope de 20.000 palabras"])
     P7(["7 · insertWord y recordActivity<br/>una transacción"])
     P8(["8 · PATCH /api/vocabulary/:id"])
     P9(["9 · Palabras de la sesión<br/>cajón y /vocab"])
@@ -789,7 +789,7 @@ flowchart LR
     LS[("localStorage<br/>modelo y esfuerzo de razonamiento")]
     M[("Historial del chat<br/>memoria del navegador")]
     P1(["1 · Armar la petición<br/>useChat"])
-    P2(["2 · POST /api/chat<br/>máx. 200 mensajes"])
+    P2(["2 · POST /api/chat<br/>sanitizeChatMessages: solo texto, topes"])
     F1[("feed: -de.md y referencia -es.md o -en.md")]
     P3(["3 · buildSystemPrompt<br/>máx. 6000 caracteres por columna"])
     D3[("provider_credentials")]
@@ -817,7 +817,7 @@ flowchart LR
     P6 -->|"ai_note"| D1
 ```
 
-`/api/chat` no escribe nada: lee el texto de la sesión del feed, rehace el system prompt en cada turno y devuelve la respuesta en streaming. El historial vive solo en la memoria del navegador y se reenvía entero en cada turno, así que el coste crece con la conversación, y a los 200 mensajes la API responde 400. La clave se descifra en el servidor y nunca vuelve al navegador.
+`/api/chat` no escribe nada: lee el texto de la sesión del feed, rehace el system prompt en cada turno y devuelve la respuesta en streaming. El historial vive solo en la memoria del navegador y se reenvía entero en cada turno, así que el coste crece con la conversación. `sanitizeChatMessages` deja pasar solo texto de usuario y asistente, con topes (200 mensajes, 8.000 caracteres por mensaje del usuario, 200.000 en total), y rechaza adjuntos y mensajes de sistema; la respuesta tiene un máximo de 8.192 tokens. La clave se descifra en el servidor y nunca vuelve al navegador.
 
 ### Comprensión auditiva y shadowing
 
