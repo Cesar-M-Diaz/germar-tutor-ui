@@ -40,6 +40,8 @@ Run a single test file: `npx vitest run tests/lib/srs.test.ts`.
 
 ## Architecture
 
+Diagrams of the system, generation pipeline, auth, data model and data flows: [`ARCHITECTURE.md`](ARCHITECTURE.md). This section is the prose map of the code.
+
 ### Feed
 - `src/lib/config.ts` — `getOutputDir` (feed dir), `getAllowedAudioDir` (audio sandbox root), `getDataDir` (SQLite dir).
 - `src/lib/sessions.ts` — scans the feed dir and groups files into sessions (`<date>-<topic>[-{es|de|research|partN}].(md|ogg|cues.json)`). Legacy `-aN.ogg` ignored. `.last-session.json` supplies titles/word-count/difficulty for the most recent session. `loadAudioCues` reads a `.cues.json` sidecar. The scan is cached per directory keyed by an mtime+size fingerprint of its files — metadata-only, a cache hit reads no content.
@@ -131,6 +133,13 @@ Run a single test file: `npx vitest run tests/lib/srs.test.ts`.
 - DB columns are snake_case (e.g. `session_date`, `created_at`, `ai_note`, `due_at`, `cloze_sentence`); TypeScript types mirror them 1:1.
 - Content is bilingual (ES + DE) with an optional research panel; preserve that structure when editing reader UI.
 - Theming is dark-first with `light:` overrides (see `src/styles/global.css` for the custom variant).
+
+## Pull requests
+
+`main` is protected by a ruleset: no direct pushes, everything lands through a PR, and merging requires the checks *Typecheck and tests* and *Diagrama en la descripción* plus every review conversation resolved. Third-party actions are pinned to a full commit SHA with a version comment.
+
+- **Every PR description includes a Mermaid diagram** (a ```` ```mermaid ```` block) of what the PR changes: only the pieces it touches and how they connect, with new or changed parts marked. Fill in `.github/pull_request_template.md`. CI (`.github/workflows/pr-rules.yml`) fails without the diagram; an empty block or a diagram left inside an HTML comment does not count. Trivial PRs (typos, dependency bumps) take the `sin-diagrama` label instead.
+- **If a PR changes the architecture, it updates [`ARCHITECTURE.md`](ARCHITECTURE.md) in the same PR.** Architecture means: new or removed modules, request or data flows, the DB schema, auth, external services, deploy. The diagrams there must stay true to the code.
 
 ## External: hermes audio pipeline (legacy — the in-app generator replaces it once deployed)
 
