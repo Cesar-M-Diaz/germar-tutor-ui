@@ -1,11 +1,14 @@
 import type { APIRoute } from 'astro';
 import { requestUser } from '../../../lib/auth/user';
 import { getDb } from '../../../lib/database';
+import { SAFE_DATE_REGEX, SAFE_TOPIC_REGEX } from '../../../lib/sessions';
 import {
+  countVocabulary,
   insertWord,
   getWordsBySession,
   getAllWords,
   normalizeOptionalText,
+  MAX_WORDS_PER_USER,
   VOCAB_MAX_LENGTH,
   type VocabTextField,
 } from '../../../lib/vocabulary';
@@ -45,6 +48,8 @@ export const GET: APIRoute = async ({ url, locals }) => {
 /**
  * POST /api/vocabulary — alta de una palabra. Solo se copian los campos conocidos
  * (el resto del body se ignora); id, fechas y estado SRS los asigna el servidor.
+ * session_date y session_topic siguen el formato de las sesiones del feed, y cada usuario
+ * tiene un tope de MAX_WORDS_PER_USER palabras (409 al superarlo).
  */
 export const POST: APIRoute = async ({ request, locals }) => {
   let body: unknown;
@@ -69,6 +74,13 @@ export const POST: APIRoute = async ({ request, locals }) => {
     typeof session_topic !== 'string'
   ) {
     return jsonError(400, 'Invalid field types: word, session_date and session_topic must be strings');
+  }
+  // Mismo formato que las rutas de sesión: sin "../" ni textos largos en la BD.
+  if (!SAFE_DATE_REGEX.test(session_date)) {
+    return jsonError(400, 'Invalid field: session_date must have the format YYYY-MM-DD');
+  }
+  if (!SAFE_TOPIC_REGEX.test(session_topic)) {
+    return jsonError(400, 'Invalid field: session_topic must be 1-80 characters (letters, digits, "_" or "-")');
   }
 
   const trimmedWord = word.trim();
@@ -110,6 +122,11 @@ export const POST: APIRoute = async ({ request, locals }) => {
   try {
     const { userId } = requestUser(locals);
     const db = getDb();
+    // Tope por usuario antes de insertar. Sin await entre el COUNT y el INSERT, dos altas
+    // concurrentes del mismo proceso no pueden adelantarse y superarlo.
+    if (countVocabulary(db, userId) >= MAX_WORDS_PER_USER) {
+      return jsonError(409, 'Has llegado al límite de palabras guardadas');
+    }
     const created = insertWord(db, newWord, userId);
 
     return new Response(JSON.stringify(created), {

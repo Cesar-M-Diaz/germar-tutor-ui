@@ -8,7 +8,7 @@ import { getDb } from '../lib/database';
 import { t } from '../lib/i18n';
 import type { BaseLanguage } from '../lib/preferences';
 import { resolveRequestLanguage } from '../lib/preferences';
-import { getDueWords } from '../lib/vocabulary';
+import { countDueVocabulary } from '../lib/vocabulary';
 
 interface Props {
   title?: string;
@@ -50,13 +50,14 @@ const lang = pageLanguage();
 
 /**
  * Badge vermilion de Practicar: lo aporta la página cuando ya lo contó (feed) y, si no,
- * se cuenta aquí — una sola consulta a getDueWords, nunca una por enlace.
+ * se cuenta aquí — una sola consulta countDueVocabulary (COUNT en SQL, sin cargar filas),
+ * nunca una por enlace.
  */
 function pendingDueCount(): number {
   if (typeof Astro.props.dueCount === 'number') return Astro.props.dueCount;
   if (hideHeader) return 0;
   try {
-    return getDueWords(getDb(), Date.now(), userId).length;
+    return countDueVocabulary(getDb(), Date.now(), userId);
   } catch (err) {
     console.error('[layout] no se pudo contar el vocabulario pendiente:', err);
     return 0;

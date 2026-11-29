@@ -8,6 +8,11 @@ export default defineConfig({
   output: 'server',
   adapter: node({
     mode: 'standalone',
+    // Tope del cuerpo de cualquier petición. Sin él, el adaptador acepta hasta 1 GiB y lo
+    // carga entero en memoria: un PUT anónimo de cientos de MB a una ruta pública tumbaba la
+    // máquina de 256 MB. 1 MiB cubre de sobra el mayor cuerpo legítimo (el chat, que además
+    // envía solo texto y tiene su propio tope de caracteres).
+    bodySizeLimit: 1024 * 1024,
   }),
   integrations: [react()],
   // Content Security Policy (solo en build/preview; Astro la desactiva en `astro dev`).

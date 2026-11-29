@@ -13,6 +13,10 @@ import { DEFAULT_USER_ID, isOwnerUser } from '../auth/user';
 import { getDb } from '../database';
 import { getProviderKey } from '../providerCredentials';
 import { getProviderApiKey } from '../providers';
+import { decodeEntities, extractReadableText, extractTitle, MAX_ARTICLE_CHARS, plainText, truncate } from './htmlText';
+
+// El texto de HTML vive en htmlText.ts; estos nombres siguen exportados desde aquí.
+export { decodeEntities, extractReadableText, extractTitle, MAX_ARTICLE_CHARS } from './htmlText';
 
 export type Logger = (line: string) => void;
 export type NewsLanguage = 'es' | 'de' | 'en';
@@ -42,8 +46,7 @@ export interface ResearchResult {
 export const USER_AGENT = 'germar-tutor/1.0 (+personal news reader)';
 const FETCH_TIMEOUT_MS = 15_000;
 const MAX_FEED_BYTES = 2 * 1024 * 1024;
-const MAX_ARTICLE_BYTES = 2 * 1024 * 1024;
-export const MAX_ARTICLE_CHARS = 6000;
+const MAX_ARTICLE_BYTES = 1024 * 1024;
 const MIN_ARTICLE_CHARS = 200;
 const MAX_RESULTS = 8;
 const MAX_REDIRECTS = 5;
@@ -56,114 +59,6 @@ const LANG_PARAMS: Record<NewsLanguage, { hl: string; gl: string }> = {
   de: { hl: 'de', gl: 'DE' },
   en: { hl: 'en', gl: 'US' },
 };
-
-// ---------------------------------------------------------------------------
-// Texto y entidades
-// ---------------------------------------------------------------------------
-
-const NAMED_ENTITIES = new Map<string, string>([
-  ['amp', '&'], ['lt', '<'], ['gt', '>'], ['quot', '"'], ['apos', "'"], ['nbsp', ' '],
-  ['ndash', '–'], ['mdash', '—'], ['hellip', '…'], ['laquo', '«'], ['raquo', '»'],
-  ['bdquo', '„'], ['ldquo', '“'], ['rdquo', '”'], ['lsquo', '‘'], ['rsquo', '’'],
-  ['auml', 'ä'], ['ouml', 'ö'], ['uuml', 'ü'], ['Auml', 'Ä'], ['Ouml', 'Ö'], ['Uuml', 'Ü'],
-  ['szlig', 'ß'], ['eacute', 'é'], ['egrave', 'è'], ['aacute', 'á'], ['oacute', 'ó'],
-  ['iacute', 'í'], ['uacute', 'ú'], ['ntilde', 'ñ'], ['iquest', '¿'], ['iexcl', '¡'],
-  ['euro', '€'], ['copy', '©'], ['reg', '®'], ['middot', '·'], ['deg', '°'],
-]);
-
-/** Decodifica entidades HTML (con nombre y numéricas) en una sola pasada. */
-export function decodeEntities(text: string): string {
-  return text.replace(/&(#x[0-9a-fA-F]+|#\d+|[a-zA-Z][a-zA-Z0-9]*);/g, (match, body: string) => {
-    if (body.startsWith('#')) {
-      const hex = body[1] === 'x' || body[1] === 'X';
-      const code = hex ? parseInt(body.slice(2), 16) : parseInt(body.slice(1), 10);
-      return Number.isFinite(code) && code > 0 && code <= 0x10ffff ? String.fromCodePoint(code) : match;
-    }
-    return NAMED_ENTITIES.get(body) ?? match;
-  });
-}
-
-/** Fragmento HTML a texto: una línea por bloque, espacios colapsados, entidades decodificadas. */
-function plainText(fragment: string): string {
-  const withBreaks = fragment
-    .replace(/<br\s*\/?>/gi, '\n')
-    .replace(/<li\b[^>]*>/gi, '\n')
-    .replace(/<\/(p|div|li|h[1-6]|blockquote|tr|section|figcaption)\s*>/gi, '\n');
-  const withoutTags = withBreaks.replace(/<\/?[a-zA-Z][^>]*>/g, '');
-  return decodeEntities(withoutTags)
-    .split('\n')
-    .map((line) => line.replace(/\s+/g, ' ').trim())
-    .filter((line) => line.length > 0)
-    .join('\n');
-}
-
-function truncate(text: string, max: number): string {
-  if (text.length <= max) return text;
-  const cut = text.slice(0, max);
-  const lastSpace = cut.lastIndexOf(' ');
-  return (lastSpace > max * 0.8 ? cut.slice(0, lastSpace) : cut).trimEnd();
-}
-
-/** Texto legible de un artículo: `<article>` más largo, o el clúster más denso de `<p>`. */
-export function extractReadableText(html: string): string {
-  const doc = html
-    .replace(/<!--[\s\S]*?-->/g, ' ')
-    .replace(/<(script|style|noscript|nav|footer|header|aside|form|svg|iframe|button|select|textarea|template)\b[^>]*>[\s\S]*?(?:<\/\1\s*>|$)/gi, ' ');
-
-  let body = '';
-  const articles = [...doc.matchAll(/<article\b[^>]*>([\s\S]*?)<\/article\s*>/gi)]
-    .map((match) => plainText(match[1]))
-    .sort((a, b) => b.length - a.length);
-  if (articles.length > 0 && articles[0].length >= 300) {
-    body = articles[0];
-  } else {
-    body = densestParagraphs(doc) || plainText(doc);
-  }
-  return truncate(body.trim(), MAX_ARTICLE_CHARS);
-}
-
-/** Textos de los `<p>` del clúster más denso (párrafos separados por poco marcado). */
-function densestParagraphs(doc: string): string {
-  const paragraphs: Array<{ start: number; end: number; text: string }> = [];
-  for (const match of doc.matchAll(/<p\b[^>]*>([\s\S]*?)<\/p\s*>/gi)) {
-    const start = match.index ?? 0;
-    const text = plainText(match[1]);
-    if (text.length >= 40) paragraphs.push({ start, end: start + match[0].length, text });
-  }
-
-  const clusters: Array<typeof paragraphs> = [];
-  let current: typeof paragraphs = [];
-  for (const paragraph of paragraphs) {
-    const previous = current[current.length - 1];
-    if (previous && paragraph.start - previous.end > 1500) {
-      clusters.push(current);
-      current = [];
-    }
-    current.push(paragraph);
-  }
-  if (current.length > 0) clusters.push(current);
-
-  let best: string[] = [];
-  let bestLength = 0;
-  for (const cluster of clusters) {
-    const texts = cluster.map((p) => p.text);
-    const length = texts.reduce((n, t) => n + t.length, 0);
-    if (length > bestLength) {
-      best = texts;
-      bestLength = length;
-    }
-  }
-  return best.join('\n');
-}
-
-/** Título de la página (og:title o <title>). */
-function extractTitle(html: string): string {
-  const og =
-    /<meta[^>]+property=["']og:title["'][^>]*content=["']([^"']*)["']/i.exec(html) ??
-    /<meta[^>]+content=["']([^"']*)["'][^>]*property=["']og:title["']/i.exec(html);
-  const raw = og?.[1] ?? /<title[^>]*>([\s\S]*?)<\/title\s*>/i.exec(html)?.[1] ?? '';
-  return plainText(raw).replace(/\s+/g, ' ').slice(0, 200);
-}
 
 // ---------------------------------------------------------------------------
 // Feeds RSS (Bing News y Google News)

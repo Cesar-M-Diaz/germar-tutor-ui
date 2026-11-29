@@ -124,7 +124,14 @@ export function StudyDrawer({
         return {
           body: {
             id,
-            messages: currentMessages,
+            // Solo el texto viaja al servidor: el razonamiento y los pasos del asistente no se usan allí.
+            messages: currentMessages.map((message) => ({
+              id: message.id,
+              role: message.role,
+              parts: message.parts.flatMap((part) =>
+                part.type === 'text' ? [{ type: 'text' as const, text: part.text }] : [],
+              ),
+            })),
             trigger,
             messageId,
             providerId: providerRef.current,
