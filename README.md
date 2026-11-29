@@ -19,6 +19,8 @@ cp .env.example .env   # añade al menos una API key (OPENROUTER_API_KEY para ge
 npm run dev            # http://localhost:4321
 ```
 
+> **Login en local: usa siempre el puerto 4321.** Es el único puerto de localhost registrado en Auth0 (Allowed Callback URLs y Allowed Logout URLs). Si 4321 está ocupado, `astro dev` arranca en otro puerto (4322…) y el login falla con *Callback URL mismatch*: libera el 4321 o añade en Auth0 `http://localhost:<puerto>/auth/auth0/callback` y `http://localhost:<puerto>/login`. En localhost, Auth0 siempre muestra una pantalla de consentimiento; es normal.
+
 Sin hermes puedes apuntar al feed de ejemplo de los tests:
 
 ```bash
@@ -33,7 +35,10 @@ Ver [`.env.example`](.env.example).
 |---|---|
 | `FEED_OUTPUT_DIR` | Carpeta del feed (`.md`, `.ogg`, `.cues.json`). Por defecto `~/.hermes/cron/output/german-news-feed` |
 | `DATA_DIR` | Carpeta de la base SQLite (`vocab.db`). Por defecto `~/.germar-tutor/data` |
-| `GOOGLE_CLIENT_ID` / `GOOGLE_CLIENT_SECRET` | Login con Google (recomendado en producción). Redirect URI: `${APP_URL}/auth/google/callback` |
+| `AUTH0_DOMAIN` / `AUTH0_CLIENT_ID` / `AUTH0_CLIENT_SECRET` | Login con Auth0 (el que usa producción; tiene prioridad sobre Google). Callback: `${APP_URL}/auth/auth0/callback`. En local, solo en el puerto 4321 (ver *Desarrollo*) |
+| `OWNER_EMAIL` | Correo del propietario: conserva el feed raíz y los datos de la instalación monousuario |
+| `ALLOW_PUBLIC_SIGNUP` | `1` = cualquier cuenta con correo verificado puede registrarse (cada una con sus datos aislados) |
+| `GOOGLE_CLIENT_ID` / `GOOGLE_CLIENT_SECRET` | Login con Google (alternativa a Auth0). Redirect URI: `${APP_URL}/auth/google/callback` |
 | `ALLOWED_EMAILS` | Emails con acceso, separados por comas. Vacía = nadie entra |
 | `APP_URL` | URL pública de la app (p. ej. `https://tutor.tudominio.com`) |
 | `APP_PASSWORD` / `APP_USER` | Alternativa sin Google: HTTP Basic para toda la app. En producción, sin Google ni `APP_PASSWORD` la app responde 503 |

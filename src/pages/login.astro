@@ -3,7 +3,7 @@ import Layout from '../layouts/Layout.astro';
 import { BauhausCanvas } from '../components/BauhausCanvas';
 import { LanguageToggle } from '../components/LanguageToggle';
 import { ThemeToggle } from '../components/ThemeToggle';
-import { getAuth0Settings, getAuthMode } from '../lib/auth/config';
+import { getAuth0Settings, getAuthMode, isPublicSignupAllowed } from '../lib/auth/config';
 import { sanitizeNextPath } from '../lib/auth/google';
 import { t } from '../lib/i18n';
 import type { BaseLanguage } from '../lib/preferences';
@@ -71,6 +71,8 @@ const authMode = getAuthMode(process.env);
 const auth0Enabled = authMode === 'auth0';
 const googleEnabled = authMode === 'google';
 const signupAllowed = auth0Enabled && Boolean(getAuth0Settings(process.env)?.allowPublicSignup);
+// «Solo entran las cuentas autorizadas» solo es verdad con el registro cerrado.
+const accessRestricted = (auth0Enabled || googleEnabled) && !isPublicSignupAllowed(process.env);
 const next = sanitizeNextPath(Astro.url.searchParams.get('next'));
 const nextQuery = next ? `next=${encodeURIComponent(next)}` : '';
 const auth0LoginHref = nextQuery ? `/auth/auth0?${nextQuery}` : '/auth/auth0';
@@ -187,12 +189,12 @@ const googleLoginHref = nextQuery ? `/auth/google?${nextQuery}` : '/auth/google'
               </p>
             )}
 
-            <p
-              class="mt-6 flex items-center gap-2 font-mono text-[10px] uppercase tracking-[0.14em] text-[var(--bh-muted)]"
-            >
-              <span class="bh-led-green" aria-hidden="true"></span>
-              {t(lang, 'login.footer')}
-            </p>
+            {accessRestricted && (
+              <p class="mt-6 flex items-center gap-2 font-mono text-[10px] uppercase tracking-[0.14em] text-[var(--bh-muted)]">
+                <span class="bh-led-green" aria-hidden="true"></span>
+                {t(lang, 'login.footer')}
+              </p>
+            )}
           </section>
 
           <aside class="lg:pl-2">
