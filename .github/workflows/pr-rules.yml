@@ -1,0 +1,56 @@
+name: PR rules
+
+# Regla del repo (AGENTS.md → Pull requests): la descripción de cada PR incluye un diagrama
+# Mermaid de lo que modifica. Los PRs triviales se saltan el check con la etiqueta `sin-diagrama`.
+# Corre también al editar la descripción y al poner o quitar etiquetas. Es un check obligatorio
+# del ruleset de main.
+#
+# Va con `pull_request` (no `pull_request_target`) para que el PR que introduzca un cambio en este
+# check lo pase con su propia versión; el job no hace checkout ni llama a la API, así que no
+# necesita ningún permiso.
+
+on:
+  pull_request:
+    types: [opened, edited, reopened, synchronize, ready_for_review, labeled, unlabeled]
+
+permissions: {}
+
+concurrency:
+  group: pr-rules-${{ github.event.pull_request.number }}
+  cancel-in-progress: true
+
+jobs:
+  diagram:
+    name: Diagrama en la descripción
+    runs-on: ubuntu-latest
+    timeout-minutes: 2
+    steps:
+      - name: Buscar un bloque mermaid
+        env:
+          # La descripción llega por variable de entorno, nunca interpolada en el script.
+          PR_BODY: ${{ github.event.pull_request.body }}
+          SKIP: ${{ contains(github.event.pull_request.labels.*.name, 'sin-diagrama') }}
+        run: |
+          if [ "$SKIP" = "true" ]; then
+            echo "Etiqueta sin-diagrama: check omitido."
+            exit 0
+          fi
+          # Cuenta un bloque ```mermaid (o ~~~, o más backticks) que empiece por un tipo de
+          # diagrama, fuera de los comentarios HTML de bloque (los que GitHub oculta: empiezan a
+          # principio de línea y acaban en la primera línea con -->). El ejemplo de la plantilla
+          # vive en uno y no cuenta.
+          if printf '%s' "$PR_BODY" | perl -0777 -ne '
+              s/\r\n?/\n/g;
+              s/^ {0,3}<!--.*?(?:-->|\z)//gms;
+              my $kw = qr/(?:flowchart|graph|sequenceDiagram|classDiagram|stateDiagram(?:-v2)?|erDiagram|journey|gantt|pie|mindmap|timeline|gitGraph|quadrantChart|requirementDiagram|C4\w+|sankey(?:-beta)?|xychart(?:-beta)?|block(?:-beta)?|architecture(?:-beta)?|kanban|packet(?:-beta)?)\b/;
+              while (/^ {0,3}(`{3,}|~{3,})[ \t]*(?i:mermaid)[ \t]*\n(.*?)^ {0,3}\1[ \t]*$/gms) {
+                my $body = $2;
+                $body =~ s/^[ \t]*%%.*$//mg;
+                exit 0 if $body =~ /\A\s*(?:---\n.*?\n---\s*)?$kw/s;
+              }
+              exit 1'; then
+            echo "Diagrama Mermaid encontrado."
+          else
+            echo "::error title=Falta el diagrama::La descripción del PR debe incluir un bloque mermaid que explique lo que modifica (AGENTS.md → Pull requests). Si el PR es trivial, ponle la etiqueta sin-diagrama."
+            exit 1
+          fi

@@ -63,4 +63,15 @@ npx astro check   # typecheck
 npm run e2e       # playwright
 ```
 
-Más detalle de la arquitectura en [`AGENTS.md`](AGENTS.md).
+## Arquitectura
+
+Diagramas de la arquitectura en [`ARCHITECTURE.md`](ARCHITECTURE.md); el mapa del código para agentes, en [`AGENTS.md`](AGENTS.md).
+
+## Pull requests
+
+`main` está protegida por un ruleset: nada de push directo, todo entra por PR, y para mergear tienen que pasar *Typecheck and tests* y *Diagrama en la descripción*, y no puede quedar ninguna conversación de review abierta.
+
+Reglas del repo (detalle en [`AGENTS.md`](AGENTS.md) → *Pull requests*):
+
+- **Cada PR lleva en su descripción un diagrama Mermaid de lo que modifica.** La plantilla de PR tiene el hueco; el check `PR rules` falla si falta o si el bloque está vacío. Para PRs triviales (erratas, dependencias), etiqueta `sin-diagrama`.
+- **Si un PR cambia la arquitectura, actualiza [`ARCHITECTURE.md`](ARCHITECTURE.md)** en el mismo PR.
