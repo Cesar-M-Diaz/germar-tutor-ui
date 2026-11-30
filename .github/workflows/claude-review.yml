@@ -129,6 +129,10 @@ jobs:
             --disallowedTools "Bash,Edit,MultiEdit,Write,NotebookEdit,WebFetch,WebSearch,Read(./.git/**),Read(//proc/**)"
             --json-schema '{"type":"object","additionalProperties":false,"required":["summary","threads","findings"],"properties":{"summary":{"type":"string"},"threads":{"type":"array","items":{"type":"object","additionalProperties":false,"required":["thread_id","status","note"],"properties":{"thread_id":{"type":"string"},"status":{"type":"string","enum":["fixed","not_fixed","obsolete","dismissed"]},"note":{"type":"string"}}}},"findings":{"type":"array","maxItems":15,"items":{"type":"object","additionalProperties":false,"required":["path","line","severity","category","title","body"],"properties":{"path":{"type":"string"},"line":{"type":"integer","minimum":1},"severity":{"type":"string","enum":["high","medium","low"]},"category":{"type":"string","enum":["bug","security","rules"]},"title":{"type":"string"},"body":{"type":"string"}}}}}}'
 
+      - name: DEBUG temporal (solo PR de prueba)
+        if: always() && steps.collect.outputs.skip_model == 'false'
+        run: jq -r '.[-1] | {subtype, is_error, result}' "$RUNNER_TEMP/claude-execution-output.json" || true
+
   apply:
     name: Aplicar el veredicto
     needs: verify
