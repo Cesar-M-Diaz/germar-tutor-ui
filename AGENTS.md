@@ -63,6 +63,7 @@ Diagrams of the system, generation pipeline, auth, data model and data flows: [`
 - Sessions (`src/lib/auth/sessions.ts`): 256-bit random token in the `germar_session` cookie (HttpOnly, SameSite=Lax, Secure on https/production), only its sha256 in `auth_sessions`, 30-day sliding expiry. `context.locals.user` is typed in `src/env.d.ts`.
 - Public paths: `/login`, `/auth/*`, `/api/health`, favicons, `/theme-init.js`, `/_astro/*`. Pages without a session redirect to `/login?next=…`; `/api/*` returns 401 JSON.
 - Security headers on every response (nosniff, Referrer-Policy, X-Frame-Options DENY) plus a **CSP** from `astro.config.mjs` (`security.csp`, build/preview only — Astro hashes its scripts). Consequences: no inline `<script>` (the theme bootstrap is `public/theme-init.js`) and no SSR-rendered `style=""` attributes (blocked; React-set styles after hydration are fine — e.g. the practice progress bar is a native `<progress>`).
+- Request bodies are capped at 1 MiB (`bodySizeLimit` in `astro.config.mjs`; the adapter default was 1 GiB, buffered in memory). Do not raise it without a per-route reason.
 - The middleware also starts the daily generation scheduler (`ensureSchedulerStarted`, idempotent, no-op under VITEST or `DISABLE_SCHEDULER=1`).
 
 ### Provider credentials & settings
@@ -71,7 +72,7 @@ Diagrams of the system, generation pipeline, auth, data model and data flows: [`
 
 ### Generation (`src/lib/generator/`, contract in `src/types/generation.ts`)
 - `pipeline.ts` `runGeneration` — research → writer → speech → audio → feed files:
-  - `research.ts`: news search chain **Tavily → SearXNG (`SEARXNG_URL`) → Bing / Google News RSS**. Tavily Extract is preferred for reading articles: when Tavily is available, the server does not fetch model-chosen URLs itself (without Tavily, `readArticle` keeps the SSRF-guarded fetch).
+  - `research.ts`: news search chain **Tavily → SearXNG (`SEARXNG_URL`) → Bing / Google News RSS**. `readPage` tries Tavily Extract first and falls back to the SSRF-guarded `fetchArticle` (1 MB cap). Text extraction from HTML lives in `htmlText.ts` and is linear-time by design: never run regexes with lazy `[\s\S]*?` or `[^>]*` scans over fetched HTML.
   - `writer.ts`: Spanish markdown + German translation with a validated `## 📐 GRAMMATIK DEUTSCH` section (JSON output, one retry).
   - `speech.ts`: markdown → speech text (headings end with ".", grammar section dropped), split into 2000–2500-char parts on sentence boundaries.
   - `tts.ts`: **Gemini TTS via OpenRouter** (`POST https://openrouter.ai/api/v1/audio/speech`), one request per part (~2.5 min of audio). Raw PCM (s16le 24 kHz mono) is encoded to MP3 48 kbps by **ffmpeg** (spawned by Node). Default model `google/gemini-3.8-flash-lite-tts` (~0.08 USD per session); `google/gemini-3.8-flash-tts` is the alternative. Voice selectable, default `Kore`.
@@ -81,11 +82,11 @@ Diagrams of the system, generation pipeline, auth, data model and data flows: [`
 
 ### API (`src/pages/api/**`, plain `.ts` GET/POST/DELETE returning `Response`)
 - `audio/[date]/[topic]/[part].ts` — serves `.ogg` as a byte-range stream (206 + `Content-Range`, 304 via ETag, `Accept-Ranges`) so the browser can seek and cache. The files are really MP3 (legacy and new), so `Content-Type` is sniffed from the first 12 bytes (`ID3` or MPEG frame sync → `audio/mpeg`, `OggS` → `audio/ogg`, `RIFF….WAVE` → `audio/wav`, anything else → `audio/ogg`), cached per (path, mtime, size). `.../[part]/cues.ts` serves the alignment sidecar. Both enforce path-traversal protection against `getAllowedAudioDir()`.
-- `chat.ts` — streaming chat via `streamText` (Vercel AI SDK `toUIMessageStreamResponse`); accepts `reasoningEffort` (`low|medium|high|null`) and maps it to `providerOptions`. `messages` must be a non-empty array (≤ 200); `abortSignal: request.signal` cancels the upstream call when the client stops.
+- `chat.ts` — streaming chat via `streamText` (Vercel AI SDK `toUIMessageStreamResponse`); accepts `reasoningEffort` (`low|medium|high|null`) and maps it to `providerOptions`. `messages` goes through `sanitizeChatMessages` (`src/lib/chatMessages.ts`): user/assistant text parts only, size caps, 400 for file parts or system messages, 413 over the caps; `maxOutputTokens` 8192; `abortSignal: request.signal` cancels the upstream call when the client stops.
 - `comprehension/generate-questions.ts`, `comprehension/evaluate-answer.ts` — LLM-generated listening exercises (open questions + true/false with correction). Both take `date/topic/part` and load the German text **server-side** from the `.cues.json` sidecar (never trust client-supplied source text); LLM calls get a 60 s timeout via `llmAbortSignal`. Shared helpers (`jsonError`, `methodNotAllowed`, `isRecord`, `extractJson`, `llmAbortSignal`) live in `src/lib/api.ts`; every route exports `ALL` → 405.
 - `providers/` — available providers + models.
 - `admin/feed.ts` — GET the feed report (incomplete runs + leftovers), DELETE a list of file names permanently. Destructive: gated behind `confirm` in the UI and re-validated server-side.
-- `vocabulary/index.ts` (POST validates every field + max lengths), `vocabulary/[id].ts` (DELETE, review POST, `PATCH {word?, translation?, context?}` → `updateWord`), `vocabulary/due.ts`.
+- `vocabulary/index.ts` (POST validates every field + max lengths, `session_date`/`session_topic` with the session regexes, and caps each user at `MAX_WORDS_PER_USER` = 20,000 → 409), `vocabulary/[id].ts` (DELETE, review POST, `PATCH {word?, translation?, context?}` → `updateWord`), `vocabulary/due.ts`.
 - `stats.ts`.
 - `GET|POST /api/generation/voice-preview` — short sample of the chosen TTS voice, cached under `DATA_DIR/voice-previews`. The UI plays the **GET** URL in an `<audio>` created inside the click (iOS Safari needs play() in the gesture; the CSP `media-src 'self'` blocks `blob:` URLs).
 

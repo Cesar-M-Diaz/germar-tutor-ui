@@ -5,7 +5,7 @@ import os from 'node:os';
 import { GET as listGet, POST, ALL as listAll } from '../../src/pages/api/vocabulary/index';
 import { DELETE, PATCH, POST as reviewPost, ALL as reviewAll } from '../../src/pages/api/vocabulary/[id]';
 import { GET as dueGet, ALL as dueAll } from '../../src/pages/api/vocabulary/due';
-import { resetDb } from '../../src/lib/database';
+import { getDb, resetDb } from '../../src/lib/database';
 import { FRESH_STATE } from '../../src/lib/srs';
 import * as vocabLib from '../../src/lib/vocabulary';
 
@@ -575,5 +575,62 @@ describe('POST /api/vocabulary validation of optional fields', () => {
     expect(body.repetitions).toBe(0);
     expect(body.due_at).toBeNull();
     expect(body).not.toHaveProperty('unknown');
+  });
+});
+
+/** Inserta `count` palabras de `userId` directamente en la BD, sin pasar por la API. */
+function seedWords(userId: string, count: number) {
+  const db = getDb();
+  const insert = db.prepare(
+    `INSERT INTO vocabulary (id, user_id, word, session_date, session_topic, language, created_at)
+     VALUES (@id, @user_id, @word, '2026-06-12', 'llm-hardware', 'de', @created_at)`,
+  );
+  db.transaction(() => {
+    for (let i = 0; i < count; i++) {
+      insert.run({ id: `${userId}-${i}`, user_id: userId, word: `palabra ${i}`, created_at: i });
+    }
+  })();
+}
+
+describe('POST /api/vocabulary: formato de sesión y tope por usuario', () => {
+  it('returns 400 when session_date is not YYYY-MM-DD', async () => {
+    for (const session_date of ['2026-6-12', '12-06-2026', '2026/06/12', '2026-06-12 ', '../2026-06-12']) {
+      const response = await postWord({ ...BASE_WORD, session_date });
+      expect(response.status).toBe(400);
+      expect((await response.json()).error).toContain('session_date');
+    }
+  });
+
+  it('returns 400 JSON when session_topic has unsafe characters or is longer than 80', async () => {
+    for (const session_topic of ['../x', 'a/b', 'con espacios', 'a'.repeat(81), 'a'.repeat(200)]) {
+      const response = await postWord({ ...BASE_WORD, session_topic });
+      expect(response.status).toBe(400);
+      expect(response.headers.get('Content-Type')).toContain('application/json');
+      expect((await response.json()).error).toContain('session_topic');
+    }
+  });
+
+  it('accepts topics of letters (umlauts), digits, _ and - up to 80 characters', async () => {
+    for (const session_topic of ['llm-hardware', 'Größe_politik-2', 'a'.repeat(80)]) {
+      expect((await postWord({ ...BASE_WORD, session_topic })).status).toBe(201);
+    }
+  });
+
+  it('answers 409 once the user has MAX_WORDS_PER_USER words, and stores nothing more', async () => {
+    seedWords('default', vocabLib.MAX_WORDS_PER_USER - 1);
+
+    // La última palabra que cabe entra; la siguiente ya supera el tope.
+    expect((await postWord(BASE_WORD)).status).toBe(201);
+
+    const blocked = await postWord({ ...BASE_WORD, word: 'Hund' });
+    expect(blocked.status).toBe(409);
+    expect(await blocked.json()).toEqual({ error: 'Has llegado al límite de palabras guardadas' });
+    expect(vocabLib.countVocabulary(getDb())).toBe(vocabLib.MAX_WORDS_PER_USER);
+  });
+
+  it('counts only the words of the requesting user toward the cap', async () => {
+    seedWords('otro@example.com', vocabLib.MAX_WORDS_PER_USER);
+
+    expect((await postWord(BASE_WORD)).status).toBe(201);
   });
 });

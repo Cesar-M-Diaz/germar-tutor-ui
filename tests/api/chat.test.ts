@@ -26,6 +26,7 @@ vi.mock('../../src/lib/providers', async (importOriginal) => {
 
 import { streamText } from 'ai';
 import { buildSystemPrompt, MAX_TEXT_CHARS } from '../../src/lib/chat';
+import { MAX_USER_TEXT_CHARS } from '../../src/lib/chatMessages';
 import { getModel, getProviderConfig } from '../../src/lib/providers';
 import { POST, ALL } from '../../src/pages/api/chat';
 
@@ -402,6 +403,86 @@ describe('POST /api/chat baseLanguage', () => {
 
     expect(res.status).toBe(200);
     expect(mockedStreamText.mock.calls[0][0].system).toContain('TRADUCCIÓN AL ESPAÑOL');
+  });
+});
+
+describe('POST /api/chat message sanitization', () => {
+  beforeEach(() => {
+    process.env.FEED_OUTPUT_DIR = FIXTURE_DIR;
+    mockedStreamText.mockReset();
+    mockedStreamText.mockReturnValue({
+      toUIMessageStreamResponse: vi.fn(() => new Response('ok')),
+    });
+    mockedGetModel.mockClear();
+    vi.mocked(getProviderConfig).mockReturnValue(DEFAULT_PROVIDER_CONFIG);
+  });
+
+  afterEach(() => {
+    delete process.env.FEED_OUTPUT_DIR;
+  });
+
+  it('rejects a file part from the user with 400 before any model is created', async () => {
+    const res = await POST(req({
+      ...baseBody(),
+      messages: [{
+        id: 'm1',
+        role: 'user',
+        parts: [
+          { type: 'text', text: 'Mira esto' },
+          { type: 'file', mediaType: 'application/pdf', url: 'https://example.com/big.pdf' },
+        ],
+      }],
+    }));
+
+    expect(res.status).toBe(400);
+    expect((await res.json()).error).toBe('Only text messages are supported');
+    expect(mockedGetModel).not.toHaveBeenCalled();
+    expect(mockedStreamText).not.toHaveBeenCalled();
+  });
+
+  it('rejects an oversize user message with 413 before any model is created', async () => {
+    const res = await POST(req({
+      ...baseBody(),
+      messages: [{ id: 'm1', role: 'user', parts: [{ type: 'text', text: 'x'.repeat(MAX_USER_TEXT_CHARS + 1) }] }],
+    }));
+
+    expect(res.status).toBe(413);
+    expect(mockedGetModel).not.toHaveBeenCalled();
+    expect(mockedStreamText).not.toHaveBeenCalled();
+  });
+
+  it('streams only the sanitized text: assistant reasoning and step parts never reach the model', async () => {
+    const res = await POST(req({
+      ...baseBody(),
+      messages: [
+        { id: 'm1', role: 'user', parts: [{ type: 'text', text: 'Hola' }] },
+        {
+          id: 'm2',
+          role: 'assistant',
+          parts: [
+            { type: 'step-start' },
+            { type: 'reasoning', text: 'pensando...' },
+            { type: 'text', text: 'Hola, ¿qué tal?' },
+          ],
+        },
+        { id: 'm3', role: 'user', parts: [{ type: 'text', text: 'Bien' }] },
+      ],
+    }));
+
+    expect(res.status).toBe(200);
+    expect(mockedStreamText.mock.calls[0][0].messages).toEqual([
+      { id: 'm1', role: 'user', parts: [{ type: 'text', text: 'Hola' }] },
+      { id: 'm2', role: 'assistant', parts: [{ type: 'text', text: 'Hola, ¿qué tal?' }] },
+      { id: 'm3', role: 'user', parts: [{ type: 'text', text: 'Bien' }] },
+    ]);
+  });
+
+  it('caps the output tokens and retries at most once', async () => {
+    const res = await POST(req(baseBody()));
+
+    expect(res.status).toBe(200);
+    expect(mockedStreamText.mock.calls[0][0].maxOutputTokens).toBe(8192);
+    expect(mockedStreamText.mock.calls[0][0].maxRetries).toBe(1);
   });
 });
 

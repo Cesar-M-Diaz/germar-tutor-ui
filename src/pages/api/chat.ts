@@ -9,9 +9,10 @@ import { buildSystemPrompt } from '../../lib/chat';
 import { getDb } from '../../lib/database';
 import { parseBaseLanguage, resolveRequestLanguage } from '../../lib/preferences';
 import { isNonEmptyString, isRecord, jsonError, methodNotAllowed } from '../../lib/api';
+import { sanitizeChatMessages } from '../../lib/chatMessages';
 
-/** Máximo de mensajes del historial por petición. */
-const MAX_MESSAGES = 200;
+/** Tope de tokens de salida por respuesta: acota el coste y la duración de cada petición. */
+const MAX_OUTPUT_TOKENS = 8192;
 
 /** ID de chat que envía useChat como `id`: formato de generateId() y apto para cabeceras HTTP. */
 const CHAT_ID_PATTERN = /^[A-Za-z0-9_-]{1,128}$/;
@@ -37,9 +38,9 @@ export const POST: APIRoute = async ({ request, locals, cookies }) => {
   ) {
     return jsonError(400, 'Missing required fields: messages, providerId, modelId, sessionDate, sessionTopic');
   }
-  if (!Array.isArray(messages) || messages.length === 0 || messages.length > MAX_MESSAGES) {
-    return jsonError(400, `messages must be a non-empty array with at most ${MAX_MESSAGES} entries`);
-  }
+  // Historial saneado: solo texto de usuario y asistente, con topes de tamaño (ver chatMessages.ts).
+  const sanitized = sanitizeChatMessages(messages);
+  if (!sanitized.ok) return jsonError(sanitized.status, sanitized.error);
 
   // undefined and null both mean Auto (no reasoning option); anything else
   // must be a valid low | medium | high.
@@ -84,13 +85,16 @@ export const POST: APIRoute = async ({ request, locals, cookies }) => {
   }
 
   try {
-    const modelMessages = await convertToModelMessages(messages);
+    const modelMessages = await convertToModelMessages(sanitized.messages);
     const result = streamText({
       model,
       system: systemPrompt,
       messages: modelMessages,
       // Si el navegador cancela (stop o cierre), también se aborta la petición upstream.
       abortSignal: request.signal,
+      maxOutputTokens: MAX_OUTPUT_TOKENS,
+      // Un solo reintento ante fallos transitorios del proveedor.
+      maxRetries: 1,
       ...(isReasoningEffort(reasoningEffort)
         ? { providerOptions: buildReasoningProviderOptions(providerId, reasoningEffort) }
         : {}),

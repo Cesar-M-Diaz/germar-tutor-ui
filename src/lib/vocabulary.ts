@@ -19,6 +19,12 @@ export const VOCAB_MAX_LENGTH = {
 
 export type VocabTextField = keyof typeof VOCAB_MAX_LENGTH;
 
+/**
+ * Palabras guardadas por usuario. La BD SQLite es un volumen compartido: la API de alta
+ * responde 409 al llegar a este tope para que nadie pueda llenarlo para todos.
+ */
+export const MAX_WORDS_PER_USER = 20000;
+
 /** Texto opcional: null, undefined o solo espacios → null; si no, el texto recortado. */
 export function normalizeOptionalText(value: string | null | undefined): string | null {
   if (value === null || value === undefined) return null;

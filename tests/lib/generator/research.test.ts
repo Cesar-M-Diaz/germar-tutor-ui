@@ -317,7 +317,7 @@ describe('fetchArticle', () => {
     await expect(fetchArticle('https://www.example.com/a.pdf')).rejects.toThrow(/Tipo de contenido/);
   });
 
-  it('corta el cuerpo a 2 MB sin leer el resto', async () => {
+  it('corta el cuerpo a MAX_ARTICLE_BYTES (1 MB) sin leer el resto', async () => {
     let pulled = 0;
     const chunk = new Uint8Array(64 * 1024).fill(0x61); // 'a'
     const body = new ReadableStream<Uint8Array>({
