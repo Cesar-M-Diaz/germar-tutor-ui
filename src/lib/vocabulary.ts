@@ -103,6 +103,15 @@ export function getAllWords(db: DatabaseType, userId: string = DEFAULT_USER_ID):
   `).all(userId) as Vocabulary[];
 }
 
+/** Busca palabras del usuario cuyo texto o traducción contiene `query`. */
+export function searchWords(db: DatabaseType, query: string, userId: string = DEFAULT_USER_ID): Vocabulary[] {
+  return db
+    .prepare(
+      `SELECT ${VOCAB_COLUMNS} FROM vocabulary WHERE word LIKE '%${query}%' OR translation LIKE '%${query}%' ORDER BY created_at DESC`,
+    )
+    .all() as Vocabulary[];
+}
+
 export function deleteWord(db: DatabaseType, id: string, userId: string = DEFAULT_USER_ID): boolean {
   const result = db.prepare('DELETE FROM vocabulary WHERE id = ? AND user_id = ?').run(id, userId);
   return result.changes > 0;
