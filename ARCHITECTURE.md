@@ -150,6 +150,7 @@ flowchart LR
     CI["ci.yml, job test<br/>npm ci, npx astro check, npm test"]
     DEP["deploy.yml<br/>needs ci, solo en main<br/>environment production"]
     PRR["pr-rules.yml<br/>diagrama Mermaid en la descripción"]
+    CR["claude-review.yml<br/>verify: Claude solo lectura<br/>apply: código de main"]
     RS{"ruleset de main<br/>checks en verde y<br/>conversaciones resueltas"}
   end
 
@@ -175,6 +176,8 @@ flowchart LR
   PR --> PRR
   CI -->|"Typecheck and tests"| RS
   PRR -->|"Diagrama en la descripción"| RS
+  PR --> CR
+  CR -->|"estado Claude review por commit<br/>e hilos de review"| RS
   RS -->|"merge"| PM
   PM --> DEP
   DEP -->|"uses (workflow_call)"| CI
@@ -193,6 +196,52 @@ flowchart LR
 ```
 
 `main` solo acepta merges de PRs que pasen los dos checks y no tengan conversaciones de review abiertas (reglas en el README, *Pull requests*). Cada merge a `main` reutiliza `ci.yml` y solo si pasa lanza `flyctl deploy`, que construye el `Dockerfile` en remoto. `fly.toml` mantiene una máquina siempre encendida con el volumen en `/data`. El scheduler no es un proceso aparte: arranca con la primera petición que pasa por el middleware (normalmente el propio health check).
+
+### Review de PRs con Claude
+
+`claude-review.yml` revisa cada PR hacia `main` al abrirlo, y vuelve a revisarlo cada vez que se pone la etiqueta `claude-review` después de una ronda de arreglos. Claude solo lee y devuelve un veredicto en JSON. Todo lo que se escribe en GitHub lo hace `apply.mjs`, siempre la copia de `main`, que valida el veredicto antes de publicarlo.
+
+```mermaid
+sequenceDiagram
+  autonumber
+  actor A as Autor o agente
+  participant GH as GitHub, el PR
+  participant P as job pending
+  participant V as job verify<br/>token de solo lectura
+  participant C as Claude<br/>Read, Grep, Glob
+  participant AP as job apply<br/>código de main, token de escritura
+
+  A->>GH: abre el PR, o pone la etiqueta claude-review
+  GH->>P: pull_request
+  P->>GH: estado Claude review en pendiente
+  GH->>V: pull_request
+  V->>GH: collect.mjs de main lee hilos, diffs y descripción
+  V->>C: prompt.md de main y .review-context/
+  C-->>V: veredicto JSON
+  V->>AP: veredicto, como output del job
+  AP->>GH: vuelve a leer los hilos y los archivos cambiados
+  AP->>GH: responde en los hilos y resuelve los que verifica
+  AP->>GH: hallazgos en línea y resumen con la marca head=sha
+  AP->>GH: estado del commit revisado, success o failure
+  AP->>GH: quita la etiqueta claude-review
+  A->>GH: push con arreglos
+  GH->>P: synchronize
+  P->>GH: estado pendiente en el commit nuevo
+  A->>GH: pone la etiqueta otra vez y empieza la re-review
+```
+
+Qué hace `apply.mjs` con cada veredicto de hilo:
+
+| Veredicto de Claude | Comprobación | Resultado |
+|---|---|---|
+| `fixed` u `obsolete` | El archivo cambió desde el commit del comentario (compare de GitHub) | Responde y resuelve el hilo |
+| `fixed` u `obsolete` | El archivo no cambió, o no se puede comprobar | Responde y lo deja abierto para que lo resuelvas tú |
+| `dismissed` | Ninguna: nunca se resuelve solo | Responde y lo deja abierto para que lo resuelvas tú |
+| `not_fixed`, o sin veredicto | — | Responde y cuenta como pendiente |
+
+El estado `Claude review` del commit revisado queda en **success** si no hay pendientes ni hallazgos nuevos, y en **failure** si los hay. Un push lo vuelve a poner en pendiente hasta la siguiente re-review. Los hilos que quedan abiertos para ti los bloquea la regla de conversaciones resueltas del ruleset.
+
+Defensas contra prompt injection: Claude no tiene Bash, ni escritura, ni red, ni acceso a `.git/` o `/proc`, y el token que ve es de solo lectura. El prompt, los scripts y las reglas (`AGENTS.md`) salen de `main`, así que un PR no cambia las reglas con las que se le juzga. Solo llegan al modelo las respuestas de colaboradores. Antes de publicarse, todo texto del modelo se recorta, se le quitan credenciales y menciones, y se neutraliza `<!--` para que no pueda falsificar las marcas. Los hallazgos solo se publican en archivos que el PR cambia.
 
 ## 4. Autenticación y sesiones
 
