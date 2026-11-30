@@ -69,7 +69,9 @@ Diagramas de la arquitectura en [`ARCHITECTURE.md`](ARCHITECTURE.md); el mapa de
 
 ## Pull requests
 
-`main` está protegida por un ruleset: nada de push directo, todo entra por PR, y para mergear tienen que pasar *Typecheck and tests* y *Diagrama en la descripción*, y no puede quedar ninguna conversación de review abierta.
+`main` está protegida por un ruleset: nada de push directo, todo entra por PR, y para mergear tienen que pasar *Typecheck and tests*, *Diagrama en la descripción* y el estado *Claude review*, y no puede quedar ninguna conversación de review abierta.
+
+**Review de Claude.** Claude revisa cada PR al abrirlo y deja los hallazgos como hilos en línea. Después de arreglarlos, haz push y pon la etiqueta `claude-review`: la re-review comprueba cada hilo contra el código, resuelve los arreglados, revisa los commits nuevos y quita la etiqueta. Cada push deja el estado *Claude review* en pendiente hasta la siguiente re-review. Cómo funciona y qué defensas tiene: [`ARCHITECTURE.md`](ARCHITECTURE.md) → *Review de PRs con Claude*.
 
 Reglas del repo (detalle en [`AGENTS.md`](AGENTS.md) → *Pull requests*):
 

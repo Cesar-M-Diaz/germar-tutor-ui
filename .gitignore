@@ -15,3 +15,6 @@ playwright-report/
 # Per-session agent artifacts (not project config)
 .reasonix/
 .zcode/
+
+# Contexto que genera scripts/claude-review/collect.mjs (solo en CI)
+.review-context/
