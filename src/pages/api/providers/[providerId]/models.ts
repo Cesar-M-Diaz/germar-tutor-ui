@@ -2,8 +2,6 @@ import type { APIRoute } from 'astro';
 import { requestUser } from '../../../../lib/auth/user';
 import { getProviderConfig, getProviderApiKey, fetchProviderModels } from '../../../../lib/providers';
 import { methodNotAllowed } from '../../../../lib/api';
-import { getDb } from '../../../../lib/database';
-import { aiLimitResponse, consumeAiQuota } from '../../../../lib/rateLimit';
 
 export const GET: APIRoute = async ({ params, locals }) => {
   const { providerId } = params;
@@ -29,9 +27,6 @@ export const GET: APIRoute = async ({ params, locals }) => {
       headers: { 'Content-Type': 'application/json' },
     });
   }
-
-  const quota = consumeAiQuota(getDb(), userId, 'provider-check');
-  if (!quota.ok) return aiLimitResponse(quota);
 
   try {
     const models = await fetchProviderModels(providerId, { userId });

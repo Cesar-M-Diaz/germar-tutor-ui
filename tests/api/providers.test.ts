@@ -83,79 +83,25 @@ describe('GET /api/providers', () => {
   });
 });
 
-describe('GET /api/providers/:providerId/models AI usage limits', () => {
-  beforeEach(async () => {
-    const { resetAiQuotaMemory } = await import('../../src/lib/rateLimit');
-    resetAiQuotaMemory();
-  });
-
-  // Modules are reset after each test (see afterEach), so each test loads its own rateLimit and DB state.
-  async function load() {
-    const { AI_LIMITS, consumeAiQuota } = await import('../../src/lib/rateLimit');
-    const { getDb } = await import('../../src/lib/database');
-    const { GET } = await import('../../src/pages/api/providers/[providerId]/models');
-    const countedCalls = () =>
-      (getDb().prepare('SELECT COALESCE(SUM(count), 0) AS n FROM ai_usage').get() as { n: number }).n;
-    return { AI_LIMITS, consumeAiQuota, getDb, GET, countedCalls };
-  }
-
-  function listing(providerId: string) {
-    return {
-      request: new Request(`http://localhost/api/providers/${providerId}/models`),
-      params: { providerId },
-    } as any;
-  }
-
-  it('answers 429 with Retry-After once the minute window is full, before the provider is contacted', async () => {
+describe('GET /api/providers/:providerId/models and the AI quota', () => {
+  // Listing models spends no tokens and fetchProviderModels caches the list for 5 minutes per
+  // provider and user, so the route is not rate-limited: a 429 there would empty the model selector.
+  it('never counts a listing against the AI quota', async () => {
     process.env.KIMI_API_KEY = 'test-key';
-    const { AI_LIMITS, consumeAiQuota, getDb, GET } = await load();
-    for (let i = 0; i < AI_LIMITS['provider-check'].perMinute; i += 1) {
-      consumeAiQuota(getDb(), 'default', 'provider-check');
-    }
-    const fetchSpy = vi.spyOn(globalThis, 'fetch');
-
-    const response = await GET(listing('kimi'));
-
-    expect(response.status).toBe(429);
-    expect(Number(response.headers.get('Retry-After'))).toBeGreaterThanOrEqual(1);
-    expect(fetchSpy).not.toHaveBeenCalled();
-  });
-
-  it('answers unknown providers and providers without a key with 404 and spends no quota', async () => {
-    delete process.env.KIMI_API_KEY;
-    const { GET, countedCalls } = await load();
-
-    expect((await GET(listing('nonexistent'))).status).toBe(404);
-    expect((await GET(listing('kimi'))).status).toBe(404);
-    expect(countedCalls()).toBe(0);
-  });
-
-  it('a listing that reaches the provider counts one unit', async () => {
-    process.env.KIMI_API_KEY = 'test-key';
-    vi.spyOn(globalThis, 'fetch').mockResolvedValueOnce(
+    vi.spyOn(globalThis, 'fetch').mockResolvedValue(
       new Response(JSON.stringify({ data: [{ id: 'moonshot-v1-8k' }] }), {
         status: 200,
         headers: { 'Content-Type': 'application/json' },
       }),
     );
-    const { GET, countedCalls } = await load();
+    const { getDb } = await import('../../src/lib/database');
+    const { GET } = await import('../../src/pages/api/providers/[providerId]/models');
+    const listing = { request: new Request('http://localhost/api/providers/kimi/models'), params: { providerId: 'kimi' } } as any;
 
-    expect((await GET(listing('kimi'))).status).toBe(200);
-    expect(countedCalls()).toBe(1);
-  });
-
-  it('answers 429 with the daily message once the daily cap is used up', async () => {
-    process.env.KIMI_API_KEY = 'test-key';
-    const { AI_LIMITS, getDb, GET } = await load();
-    const today = new Date().toISOString().slice(0, 10);
-    getDb()
-      .prepare('INSERT INTO ai_usage (user_id, bucket, day, count) VALUES (?, ?, ?, ?)')
-      .run('default', 'provider-check', today, AI_LIMITS['provider-check'].perDay);
-
-    const response = await GET(listing('kimi'));
-
-    expect(response.status).toBe(429);
-    expect(await response.json()).toEqual({ error: expect.stringContaining('límite diario') });
+    expect((await GET(listing)).status).toBe(200);
+    expect((await GET(listing)).status).toBe(200);
+    const counted = getDb().prepare('SELECT COALESCE(SUM(count), 0) AS n FROM ai_usage').get() as { n: number };
+    expect(counted.n).toBe(0);
   });
 });
 

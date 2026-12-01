@@ -717,7 +717,7 @@ The feed is a flat directory with no index: a session is the pair `date-topic`, 
 | `app_settings` | `lib/generator/settings.ts` (key `generation`), `lib/preferences.ts` (key `preferences`) | the same | `api/generation/settings.ts`, `api/preferences.ts`, the queue and the scheduler, pages that use the language |
 | `generation_topics` | `lib/generator/topics.ts` | `lib/generator/topics.ts` | `api/generation/topics/*`, scheduler, queue |
 | `generation_runs` | `lib/generator/runs.ts`; `topics.ts` sets `topic_id` to NULL on delete | `lib/generator/runs.ts` | `api/generation/runs.ts`, `api/generation/topics/[id]/run.ts`, queue, scheduler |
-| `ai_usage` | `lib/rateLimit.ts` `consumeAiQuota`, a check and an increment in one transaction; rows older than seven days are purged | `lib/rateLimit.ts` | `api/chat.ts`, `api/comprehension/*`, `api/sessions/[date]/[topic]/translate.ts`, `api/generation/voice-preview.ts`, `api/providers/[providerId]/models.ts`, `api/settings/providers/[providerId]/test.ts` |
+| `ai_usage` | `lib/rateLimit.ts` `consumeAiQuota`, a check and an increment in one transaction; rows older than seven days are purged | `lib/rateLimit.ts` | `api/chat.ts`, `api/comprehension/*`, `api/sessions/[date]/[topic]/translate.ts`, `api/generation/voice-preview.ts`, `api/settings/providers/[providerId]/test.ts` |
 
 ## 8. Data flows
 
@@ -998,7 +998,7 @@ flowchart LR
   P4 -->|"hasKey, source, keyHint"| U
 ```
 
-The key travels in plain text only once, in the PUT. It is encrypted with AES-256-GCM (key derived from `SECRETS_KEY`) and stored with a `key_hint` of 4 characters in plain text. Each use decrypts it in memory, with no cache. *Probar conexión* (test connection) costs a little: on some providers it makes a real completion request, and on Tavily a search, using the key of whoever presses it. Each test, and each model listing that reaches the provider, counts against the `provider-check` limit (10 per minute, 100 per UTC day); a refused one answers 429 before any request leaves the server.
+The key travels in plain text only once, in the PUT. It is encrypted with AES-256-GCM (key derived from `SECRETS_KEY`) and stored with a `key_hint` of 4 characters in plain text. Each use decrypts it in memory, with no cache. *Probar conexión* (test connection) costs a little: on some providers it makes a real completion request, and on Tavily a search, using the key of whoever presses it. Each test counts against the `provider-check` limit (10 per minute, 100 per UTC day); a refused one answers 429 before any request leaves the server. Listing a provider's models is free and cached for 5 minutes, so it is not limited.
 
 ### Preferences and generation settings
 
