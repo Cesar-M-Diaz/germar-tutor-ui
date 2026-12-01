@@ -225,13 +225,13 @@ const SECRET_PATTERNS = [
 ];
 
 /**
- * Replaces anything that looks like a credential with `[redactado]`.
+ * Replaces anything that looks like a credential with `[redacted]`.
  * @param {string} text
  * @returns {string}
  */
 export function redactSecrets(text) {
   let out = text;
-  for (const pattern of SECRET_PATTERNS) out = out.replace(pattern, '[redactado]');
+  for (const pattern of SECRET_PATTERNS) out = out.replace(pattern, '[redacted]');
   return out;
 }
 
@@ -277,7 +277,7 @@ export function sanitizeModelText(value, maxLength) {
   text = text.replace(/<!--/g, '&lt;!--');
   text = mapOutsideCode(text, (prose) =>
     prose
-      .replace(/!\[[^\]\n]*\]\([^)\n]*\)/g, '[imagen omitida]')
+      .replace(/!\[[^\]\n]*\]\([^)\n]*\)/g, '[image removed]')
       .replace(/\[([^\]\n]*)\]\(([^)\s]*)\)/g, '$1 ($2)')
       .replace(/(^|[^A-Za-z0-9_])@(?=[A-Za-z0-9])/g, '$1@​'),
   );

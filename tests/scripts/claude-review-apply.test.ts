@@ -21,7 +21,7 @@ const REPO = `${API}/repos/acme/widgets`;
 const GRAPHQL = `${API}/graphql`;
 const SUMMARY_URL = 'https://github.com/acme/widgets/pull/42#issuecomment-9';
 const RUN_URL = 'https://github.com/acme/widgets/actions/runs/999';
-const LEFTOVER_HEADING = '### Hallazgos que no se pudieron publicar en línea';
+const LEFTOVER_HEADING = '### Findings that could not be posted inline';
 const FILE_PATCH = '@@ -1,2 +1,3 @@\n const a = 1;\n+const b = eval(x);\n const c = 3;';
 
 const ENV: Record<string, string | undefined> = {
@@ -175,7 +175,7 @@ const resolves = (calls: Call[]) =>
 const labelDeletes = (calls: Call[]) => callsOf(calls, 'DELETE', /\/labels\/claude-review$/);
 
 function verdict(over: Record<string, unknown> = {}) {
-  return { summary: 'Resumen de prueba.', threads: [], findings: [], ...over };
+  return { summary: 'Test summary.', threads: [], findings: [], ...over };
 }
 
 function thread(id: string, databaseId: number, over: Record<string, unknown> = {}) {
@@ -188,7 +188,7 @@ function thread(id: string, databaseId: number, over: Record<string, unknown> = 
         {
           databaseId,
           author: { __typename: 'Bot', login: 'github-actions' },
-          body: `${FINDING_MARKER}\n**🟠 MEDIUM · Bug · Algo**`,
+          body: `${FINDING_MARKER}\n**🟠 MEDIUM · Bug · Something**`,
           url: `https://github.com/acme/widgets/pull/42#discussion_r${databaseId}`,
           originalCommit: { oid: OLD },
         },
@@ -218,8 +218,8 @@ function finding(over: Record<string, unknown> = {}): Finding {
     line: 2,
     severity: 'high',
     category: 'security',
-    title: 'eval de entrada',
-    body: 'Ejecuta código.',
+    title: 'eval of input',
+    body: 'Runs code.',
     ...over,
   } as Finding;
 }
@@ -281,7 +281,7 @@ describe('parseVerdict', () => {
     const out = parseVerdict(JSON.stringify(verdict({ findings: findings.slice(0, 13) })))!;
     expect(out.findings.filter((f) => f.placeable).map((f) => f.path)).toEqual(good);
     expect(out.findings.filter((f) => !f.placeable)).toHaveLength(bad.length);
-    expect(out.findings.find((f) => !f.placeable && f.path === '(sin ruta)')).toBeDefined();
+    expect(out.findings.find((f) => !f.placeable && f.path === '(no path)')).toBeDefined();
   });
 
   it('keeps findings whose line is not a positive integer as not placeable, with line 0', () => {
@@ -308,11 +308,11 @@ describe('parseVerdict', () => {
     const out = parseVerdict(
       JSON.stringify(
         verdict({
-          findings: [finding({ title: 'Línea\nuno\t dos', body: '' }), finding({ line: 3, title: '   ', body: '' })],
+          findings: [finding({ title: 'Title\nline\t two', body: '' }), finding({ line: 3, title: '   ', body: '' })],
         }),
       ),
     );
-    expect(out?.findings.map((f) => f.title)).toEqual(['Línea uno dos']);
+    expect(out?.findings.map((f) => f.title)).toEqual(['Title line two']);
   });
 
   it('keeps MAX_FINDINGS findings and counts the further valid ones as omitted', () => {
@@ -328,15 +328,15 @@ describe('parseVerdict', () => {
     const out = parseVerdict(
       JSON.stringify(
         verdict({
-          summary: `Hola ${summaryMarker(HEAD)}`,
-          threads: [{ thread_id: 'A', status: 'not_fixed', note: `mira ${secret}` }],
+          summary: `Hello ${summaryMarker(HEAD)}`,
+          threads: [{ thread_id: 'A', status: 'not_fixed', note: `look at ${secret}` }],
           findings: [finding({ body: summaryMarker(OTHER) })],
         }),
       ),
     );
     expect(readSummaryMarker(out?.summary)).toBeNull();
     expect(out?.summary).not.toContain('<!--');
-    expect(out?.threads[0].note).toBe('mira [redactado]');
+    expect(out?.threads[0].note).toBe('look at [redacted]');
     expect(out?.findings[0].body).not.toContain('<!--');
   });
 
@@ -344,14 +344,14 @@ describe('parseVerdict', () => {
     const out = parseVerdict(
       JSON.stringify(
         verdict({
-          summary: ' Listo ',
+          summary: ' Ready ',
           threads: [{ thread_id: 'A', status: 'dismissed', note: 'ok' }],
-          findings: [finding({ title: 'XSS', body: 'mira\n\n```suggestion\nx\n```' })],
+          findings: [finding({ title: 'XSS', body: 'see\n\n```suggestion\nx\n```' })],
         }),
       ),
     );
     expect(out).toEqual({
-      summary: 'Listo',
+      summary: 'Ready',
       threads: [{ thread_id: 'A', status: 'dismissed', note: 'ok' }],
       findings: [
         {
@@ -360,7 +360,7 @@ describe('parseVerdict', () => {
           severity: 'high',
           category: 'security',
           title: 'XSS',
-          body: 'mira\n\n```suggestion\nx\n```',
+          body: 'see\n\n```suggestion\nx\n```',
           placeable: true,
         },
       ],
@@ -400,48 +400,48 @@ describe('commentableLines', () => {
 
 describe('findingBody', () => {
   it('starts with the finding marker and labels severity and category', () => {
-    expect(findingBody(finding({ body: '' }))).toBe(`${FINDING_MARKER}\n**🔴 HIGH · Seguridad · eval de entrada**`);
+    expect(findingBody(finding({ body: '' }))).toBe(`${FINDING_MARKER}\n**🔴 HIGH · Security · eval of input**`);
     const full = findingBody({
       path: 'a.ts',
       line: 1,
       severity: 'low',
       category: 'rules',
-      title: 'Regla',
-      body: 'Cuerpo',
+      title: 'Rule',
+      body: 'Body',
       placeable: true,
     });
-    expect(full).toBe(`${FINDING_MARKER}\n**🟡 LOW · Reglas · Regla**\n\nCuerpo`);
+    expect(full).toBe(`${FINDING_MARKER}\n**🟡 LOW · Rules · Rule**\n\nBody`);
   });
 });
 
 describe('replyBody', () => {
   it('builds each reply and leaves the note out when it is empty', () => {
-    expect(replyBody('fixed', 'ok')).toBe('✅ **Resuelto** · ok');
-    expect(replyBody('obsolete', '')).toBe('🗑️ **Ya no aplica**');
-    expect(replyBody('not_fixed', 'falta X')).toBe('❌ **Sigue pendiente** · falta X');
+    expect(replyBody('fixed', 'ok')).toBe('✅ **Resolved** · ok');
+    expect(replyBody('obsolete', '')).toBe('🗑️ **No longer applies**');
+    expect(replyBody('not_fixed', 'missing X')).toBe('❌ **Still open** · missing X');
     expect(replyBody('dismissed', 'x')).toBe(
-      '🙆 **Claude coincide en descartarlo** · x\n\nSi estás de acuerdo, resuelve el hilo tú.',
+      '🙆 **Claude agrees to dismiss it** · x\n\nIf you agree, resolve the thread yourself.',
     );
     expect(replyBody('unverified', '')).toBe(
-      '🤔 **Claude cree que está resuelto, pero el archivo no cambió desde el comentario**\n\nCompruébalo y resuelve el hilo tú si estás de acuerdo.',
+      '🤔 **Claude thinks it is resolved, but the file did not change since the comment**\n\nCheck it and resolve the thread yourself if you agree.',
     );
-    expect(replyBody('unverifiable', '')).toContain('no se pudo comprobar que el archivo cambiara');
+    expect(replyBody('unverifiable', '')).toContain('could not verify that the file changed');
     expect(() => replyBody('constructor' as any, '')).toThrow();
   });
 });
 
 describe('statusFor', () => {
   it('succeeds when nothing blocks and counts the blocking items otherwise', () => {
-    expect(statusFor(counts())).toEqual({ state: 'success', description: 'Revisado: sin hallazgos pendientes' });
+    expect(statusFor(counts())).toEqual({ state: 'success', description: 'Reviewed: no open findings' });
     // Threads for humans never block: the ruleset already does.
     expect(statusFor(counts({ needsHuman: 3, resolved: 2 })).state).toBe('success');
     const failing = statusFor(counts({ pending: 1, unjudged: 1, findings: 2, omitted: 1 }));
     expect(failing).toEqual({
       state: 'failure',
-      description: '5 pendientes: arregla, haz push y pon la etiqueta claude-review',
+      description: '5 open: fix, push and add the claude-review label',
     });
     expect(statusFor(counts({ pending: 1 })).description).toBe(
-      '1 pendiente: arregla, haz push y pon la etiqueta claude-review',
+      '1 open: fix, push and add the claude-review label',
     );
     expect(failing.description.length).toBeLessThanOrEqual(140);
   });
@@ -452,17 +452,17 @@ describe('buildSummary', () => {
     const text = buildSummary({
       reviewedSha: HEAD,
       headSha: HEAD,
-      summary: 'Todo bien.',
+      summary: 'All good.',
       counts: counts({ resolved: 1 }),
       pending: [],
       needsHuman: [],
       leftover: [],
     });
     expect(text.split('\n')[0]).toBe(summaryMarker(HEAD));
-    expect(text).toContain(`## 🤖 Review de Claude · \`${HEAD.slice(0, 7)}\``);
-    expect(text).toContain('✅ **Listo**');
-    expect(text).toContain('- Resueltos: 1');
-    expect(text).toContain('Todo bien.');
+    expect(text).toContain(`## 🤖 Claude review · \`${HEAD.slice(0, 7)}\``);
+    expect(text).toContain('✅ **Ready**');
+    expect(text).toContain('- Resolved: 1');
+    expect(text).toContain('All good.');
     expect(text).not.toContain('### ');
   });
 
@@ -472,22 +472,22 @@ describe('buildSummary', () => {
       summary: '',
       counts: counts({ pending: 1, needsHuman: 1, findings: 1 }),
       pending: [
-        { path: 'src/a.ts', url: 'https://github.com/acme/widgets/pull/42#discussion_r1', note: 'sigue igual' },
+        { path: 'src/a.ts', url: 'https://github.com/acme/widgets/pull/42#discussion_r1', note: 'still the same' },
       ],
       needsHuman: [
-        { path: 'docs/`x`.md', url: 'javascript:alert(1)', note: '', reason: 'Claude coincide en descartarlo' },
+        { path: 'docs/`x`.md', url: 'javascript:alert(1)', note: '', reason: 'Claude agrees to dismiss it' },
       ],
       leftover: [
-        finding({ path: 'README.md', line: 7, title: 'Fuga', body: 'línea\n# no es título' }),
+        finding({ path: 'README.md', line: 7, title: 'Leak', body: 'line\n# is not a title' }),
       ],
     });
-    expect(text).toContain('### Siguen pendientes');
-    expect(text).toContain('- [`src/a.ts`](https://github.com/acme/widgets/pull/42#discussion_r1) · sigue igual');
-    expect(text).toContain('### Para que los resuelvas tú');
-    expect(text).toContain('- `docs/x.md` — Claude coincide en descartarlo');
+    expect(text).toContain('### Still open');
+    expect(text).toContain('- [`src/a.ts`](https://github.com/acme/widgets/pull/42#discussion_r1) · still the same');
+    expect(text).toContain('### For you to resolve');
+    expect(text).toContain('- `docs/x.md` — Claude agrees to dismiss it');
     expect(text).not.toContain('javascript:');
     expect(text).toContain(LEFTOVER_HEADING);
-    expect(text).toContain('- 🔴 **HIGH** · Seguridad · Fuga (`README.md`:7) — línea # no es título');
+    expect(text).toContain('- 🔴 **HIGH** · Security · Leak (`README.md`:7) — line # is not a title');
     expect(text).not.toMatch(/^# /m);
   });
 
@@ -501,7 +501,7 @@ describe('buildSummary', () => {
       needsHuman: [],
       leftover: [],
     });
-    expect(text).toContain('Se han subido commits después de esta review');
+    expect(text).toContain('New commits were pushed after this review');
   });
 
   it('stays under the GitHub comment limit', () => {
@@ -530,7 +530,7 @@ describe('main: verify failed or verdict invalid', () => {
       {
         state: 'error',
         context: 'Claude review',
-        description: 'La review falló: vuelve a poner la etiqueta claude-review',
+        description: 'The Claude review failed: add the claude-review label again',
         target_url: RUN_URL,
       },
     ]);
@@ -547,7 +547,7 @@ describe('main: verify failed or verdict invalid', () => {
   it('treats an invalid verdict like a failed verify', async () => {
     const { calls } = await runApply('{"summary": 1}');
     expect(statuses(calls)[0]).toMatchObject({ state: 'error', target_url: RUN_URL });
-    expect(summaries(calls)[0]).toContain('veredicto inválido');
+    expect(summaries(calls)[0]).toContain('invalid verdict');
     expect(labelDeletes(calls)).toHaveLength(1);
     expect(process.exitCode).toBe(1);
   });
@@ -556,31 +556,31 @@ describe('main: verify failed or verdict invalid', () => {
 describe('main: open threads', () => {
   it('replies to and resolves a fixed thread whose file changed since the comment', async () => {
     const { calls, unmatched } = await runApply(
-      verdict({ threads: [{ thread_id: 'PRRT_1', status: 'fixed', note: 'Ya no hay SQL.' }] }),
+      verdict({ threads: [{ thread_id: 'PRRT_1', status: 'fixed', note: 'No more SQL.' }] }),
       { threads: [thread('PRRT_1', 101)], ancestor: { [OLD]: [{ filename: 'src/a.ts' }] } },
     );
     expect(replies(calls)).toEqual([
-      { url: `${REPO}/pulls/42/comments/101/replies`, body: '✅ **Resuelto** · Ya no hay SQL.' },
+      { url: `${REPO}/pulls/42/comments/101/replies`, body: '✅ **Resolved** · No more SQL.' },
     ]);
     expect(resolves(calls).map((call) => call.body.variables)).toEqual([{ threadId: 'PRRT_1' }]);
     expect(statuses(calls)[0]).toMatchObject({ state: 'success' });
-    expect(summaries(calls)[0]).toContain('- Resueltos: 1');
+    expect(summaries(calls)[0]).toContain('- Resolved: 1');
     expect(process.exitCode).toBeUndefined();
     expect(unmatched).toEqual([]);
   });
 
   it('does not resolve a fixed thread whose file did not change, and asks a human', async () => {
     const { calls } = await runApply(
-      verdict({ threads: [{ thread_id: 'PRRT_1', status: 'fixed', note: 'Creo que sí.' }] }),
+      verdict({ threads: [{ thread_id: 'PRRT_1', status: 'fixed', note: 'I think so.' }] }),
       { threads: [thread('PRRT_1', 101)], ancestor: { [OLD]: [{ filename: 'other.ts' }] } },
     );
     expect(replies(calls)[0].body).toBe(
-      '🤔 **Claude cree que está resuelto, pero el archivo no cambió desde el comentario** · Creo que sí.\n\nCompruébalo y resuelve el hilo tú si estás de acuerdo.',
+      '🤔 **Claude thinks it is resolved, but the file did not change since the comment** · I think so.\n\nCheck it and resolve the thread yourself if you agree.',
     );
     expect(resolves(calls)).toEqual([]);
     expect(statuses(calls)[0]).toMatchObject({ state: 'success' });
-    expect(summaries(calls)[0]).toContain('### Para que los resuelvas tú');
-    expect(summaries(calls)[0]).toContain('el archivo no cambió desde el comentario');
+    expect(summaries(calls)[0]).toContain('### For you to resolve');
+    expect(summaries(calls)[0]).toContain('the file did not change since the comment');
   });
 
   it('treats a failed compare as unverifiable and does not resolve', async () => {
@@ -588,28 +588,28 @@ describe('main: open threads', () => {
       verdict({ threads: [{ thread_id: 'PRRT_1', status: 'fixed', note: '' }] }),
       { threads: [thread('PRRT_1', 101)], ancestor: { [OLD]: 'error' } },
     );
-    expect(replies(calls)[0].body).toContain('pero no se pudo comprobar que el archivo cambiara');
+    expect(replies(calls)[0].body).toContain('but it could not verify that the file changed');
     expect(resolves(calls)).toEqual([]);
     expect(statuses(calls)[0].state).toBe('success');
   });
 
   it('resolves an obsolete thread as no longer applicable when its file changed', async () => {
     const { calls } = await runApply(
-      verdict({ threads: [{ thread_id: 'PRRT_1', status: 'obsolete', note: 'Se borró.' }] }),
+      verdict({ threads: [{ thread_id: 'PRRT_1', status: 'obsolete', note: 'It was deleted.' }] }),
       { threads: [thread('PRRT_1', 101)], ancestor: { [OLD]: [{ filename: 'src/a.ts' }] } },
     );
-    expect(replies(calls)[0].body).toBe('🗑️ **Ya no aplica** · Se borró.');
+    expect(replies(calls)[0].body).toBe('🗑️ **No longer applies** · It was deleted.');
     expect(resolves(calls)).toHaveLength(1);
-    expect(summaries(calls)[0]).toContain('- Ya no aplican: 1');
+    expect(summaries(calls)[0]).toContain('- No longer applies: 1');
   });
 
   it('never resolves a dismissed thread, even when its file changed', async () => {
     const { calls } = await runApply(
-      verdict({ threads: [{ thread_id: 'PRRT_1', status: 'dismissed', note: 'Es un falso positivo.' }] }),
+      verdict({ threads: [{ thread_id: 'PRRT_1', status: 'dismissed', note: 'It is a false positive.' }] }),
       { threads: [thread('PRRT_1', 101)], ancestor: { [OLD]: [{ filename: 'src/a.ts' }] } },
     );
     expect(replies(calls)[0].body).toBe(
-      '🙆 **Claude coincide en descartarlo** · Es un falso positivo.\n\nSi estás de acuerdo, resuelve el hilo tú.',
+      '🙆 **Claude agrees to dismiss it** · It is a false positive.\n\nIf you agree, resolve the thread yourself.',
     );
     expect(resolves(calls)).toEqual([]);
     expect(statuses(calls)[0]).toMatchObject({ state: 'success' });
@@ -617,16 +617,16 @@ describe('main: open threads', () => {
 
   it('blocks with a failure status while a thread is still not fixed', async () => {
     const { calls } = await runApply(
-      verdict({ threads: [{ thread_id: 'PRRT_1', status: 'not_fixed', note: 'Falta el escape.' }] }),
+      verdict({ threads: [{ thread_id: 'PRRT_1', status: 'not_fixed', note: 'The escape is missing.' }] }),
       { threads: [thread('PRRT_1', 101)] },
     );
-    expect(replies(calls)[0].body).toBe('❌ **Sigue pendiente** · Falta el escape.');
+    expect(replies(calls)[0].body).toBe('❌ **Still open** · The escape is missing.');
     expect(resolves(calls)).toEqual([]);
     expect(statuses(calls)[0]).toMatchObject({
       state: 'failure',
-      description: '1 pendiente: arregla, haz push y pon la etiqueta claude-review',
+      description: '1 open: fix, push and add the claude-review label',
     });
-    expect(summaries(calls)[0]).toContain('### Siguen pendientes');
+    expect(summaries(calls)[0]).toContain('### Still open');
   });
 
   it('blocks on an open thread without a verdict and does not reply to it', async () => {
@@ -634,10 +634,10 @@ describe('main: open threads', () => {
     expect(replies(calls)).toEqual([]);
     expect(statuses(calls)[0]).toMatchObject({
       state: 'failure',
-      description: '1 pendiente: arregla, haz push y pon la etiqueta claude-review',
+      description: '1 open: fix, push and add the claude-review label',
     });
-    expect(summaries(calls)[0]).toContain('- Sin veredicto: 1');
-    expect(summaries(calls)[0]).toContain('sin veredicto en esta review');
+    expect(summaries(calls)[0]).toContain('- No verdict: 1');
+    expect(summaries(calls)[0]).toContain('no verdict in this review');
   });
 
   it('ignores verdicts for threads that are not open or not ours', async () => {
@@ -653,7 +653,7 @@ describe('main: open threads', () => {
     expect(replies(calls)).toEqual([]);
     expect(resolves(calls)).toEqual([]);
     expect(statuses(calls)[0]).toMatchObject({ state: 'success' });
-    expect(logs.some((line) => line.includes('ignoro 2 veredicto'))).toBe(true);
+    expect(logs.some((line) => line.includes('ignoring 2 verdicts'))).toBe(true);
   });
 
   it('keeps a thread for a human when the resolve fails, without failing the run', async () => {
@@ -661,9 +661,9 @@ describe('main: open threads', () => {
       verdict({ threads: [{ thread_id: 'PRRT_1', status: 'fixed', note: '' }] }),
       { threads: [thread('PRRT_1', 101)], ancestor: { [OLD]: [{ filename: 'src/a.ts' }] }, resolve: 'error' },
     );
-    expect(replies(calls)[0].body).toBe('✅ **Resuelto**');
+    expect(replies(calls)[0].body).toBe('✅ **Resolved**');
     expect(statuses(calls)[0]).toMatchObject({ state: 'success' });
-    expect(summaries(calls)[0]).toContain('no se pudo resolver el hilo automáticamente');
+    expect(summaries(calls)[0]).toContain('could not resolve the thread automatically');
     expect(process.exitCode).toBeUndefined();
   });
 
@@ -682,7 +682,7 @@ describe('main: open threads', () => {
 
   it('says when commits were pushed after the reviewed one, and links the summary from the status', async () => {
     const { calls } = await runApply(verdict(), { headRefOid: OTHER });
-    expect(summaries(calls)[0]).toContain('Se han subido commits después de esta review');
+    expect(summaries(calls)[0]).toContain('New commits were pushed after this review');
     expect(statuses(calls)[0]).toMatchObject({ state: 'success', target_url: SUMMARY_URL });
   });
 
@@ -705,7 +705,7 @@ describe('main: findings', () => {
     expect(reviewPosts[0]).toMatchObject({
       commit_id: HEAD,
       event: 'COMMENT',
-      body: '🤖 Review de Claude: 1 hallazgo',
+      body: '🤖 Claude review: 1 finding',
     });
     expect(reviewPosts[0].comments).toEqual([
       { path: 'src/a.ts', line: 2, side: 'RIGHT', body: findingBody(finding()) },
@@ -714,14 +714,14 @@ describe('main: findings', () => {
     expect(callsOf(calls, 'POST', /\/pulls\/42\/comments$/)).toEqual([]);
     expect(statuses(calls)[0]).toMatchObject({
       state: 'failure',
-      description: '1 pendiente: arregla, haz push y pon la etiqueta claude-review',
+      description: '1 open: fix, push and add the claude-review label',
     });
-    expect(summaries(calls)[0]).toContain('- Hallazgos nuevos: 1');
+    expect(summaries(calls)[0]).toContain('- New findings: 1');
   });
 
   it('falls back to one comment per finding when the review is rejected, then to a file comment', async () => {
     const { calls } = await runApply(
-      verdict({ findings: [finding({ title: 'uno', line: 2 }), finding({ title: 'dos', line: 3 })] }),
+      verdict({ findings: [finding({ title: 'one', line: 2 }), finding({ title: 'two', line: 3 })] }),
       {
         files: [{ filename: 'src/a.ts', patch: FILE_PATCH }],
         extra: [
@@ -741,15 +741,15 @@ describe('main: findings', () => {
     ]);
     expect(posts[2].path).toBe('src/a.ts');
     expect(summaries(calls)[0]).not.toContain(LEFTOVER_HEADING);
-    expect(statuses(calls)[0]).toMatchObject({ state: 'failure', description: expect.stringContaining('2 pendientes') });
+    expect(statuses(calls)[0]).toMatchObject({ state: 'failure', description: expect.stringContaining('2 open') });
   });
 
   it('keeps findings in the summary when neither the line nor the file can take a comment', async () => {
     const { calls } = await runApply(
       verdict({
         findings: [
-          finding({ path: 'docs/otro.md', title: 'fuera del PR' }),
-          finding({ line: 40, title: 'línea fuera del diff' }),
+          finding({ path: 'docs/other.md', title: 'outside the PR' }),
+          finding({ line: 40, title: 'line outside the diff' }),
         ],
       }),
       {
@@ -759,12 +759,12 @@ describe('main: findings', () => {
     );
     const summary = summaries(calls)[0];
     expect(summary).toContain(LEFTOVER_HEADING);
-    expect(summary).toContain('fuera del PR');
-    expect(summary).toContain('línea fuera del diff');
+    expect(summary).toContain('outside the PR');
+    expect(summary).toContain('line outside the diff');
     expect(callsOf(calls, 'POST', /\/pulls\/42\/reviews$/)).toEqual([]);
     expect(statuses(calls)[0]).toMatchObject({
       state: 'failure',
-      description: '2 pendientes: arregla, haz push y pon la etiqueta claude-review',
+      description: '2 open: fix, push and add the claude-review label',
     });
   });
 
@@ -772,8 +772,8 @@ describe('main: findings', () => {
     const { calls } = await runApply(
       verdict({
         findings: [
-          finding({ path: '../../etc/passwd', title: 'ruta rara' }),
-          finding({ line: 0, title: 'sin línea' }),
+          finding({ path: '../../etc/passwd', title: 'odd path' }),
+          finding({ line: 0, title: 'no line' }),
         ],
       }),
       { files: [{ filename: 'src/a.ts', patch: FILE_PATCH }] },
@@ -781,8 +781,8 @@ describe('main: findings', () => {
     expect(callsOf(calls, 'POST', /\/pulls\/42\/reviews$/)).toEqual([]);
     expect(callsOf(calls, 'POST', /\/pulls\/42\/comments$/)).toEqual([]);
     const summary = summaries(calls)[0];
-    expect(summary).toContain('ruta rara (`../../etc/passwd`:');
-    expect(summary).toContain('sin línea (`src/a.ts`)');
+    expect(summary).toContain('odd path (`../../etc/passwd`:');
+    expect(summary).toContain('no line (`src/a.ts`)');
     expect(statuses(calls)[0]).toMatchObject({ state: 'failure' });
   });
 
@@ -798,9 +798,9 @@ describe('main: findings', () => {
     const { calls } = await runApply(verdict({ findings }), { files: [] });
     expect(statuses(calls)[0]).toMatchObject({
       state: 'failure',
-      description: '17 pendientes: arregla, haz push y pon la etiqueta claude-review',
+      description: '17 open: fix, push and add the claude-review label',
     });
-    expect(summaries(calls)[0]).toContain('(2 más no se publicaron: máximo 15 por review)');
+    expect(summaries(calls)[0]).toContain('(2 more not posted: at most 15 per review)');
   });
 });
 
@@ -809,11 +809,11 @@ describe('main: clean and skipped reviews', () => {
     const { calls } = await runApply(verdict());
     expect(statuses(calls)[0]).toMatchObject({
       state: 'success',
-      description: 'Revisado: sin hallazgos pendientes',
+      description: 'Reviewed: no open findings',
       target_url: SUMMARY_URL,
     });
     expect(summaries(calls)[0].startsWith(summaryMarker(HEAD))).toBe(true);
-    expect(summaries(calls)[0]).toContain('Resumen de prueba.');
+    expect(summaries(calls)[0]).toContain('Test summary.');
     expect(labelDeletes(calls)).toHaveLength(1);
     expect(process.exitCode).toBeUndefined();
   });
@@ -837,7 +837,7 @@ describe('main: label, errors and secrets', () => {
       ],
     });
     expect(statuses(calls).map((status) => status.state)).toEqual(['error']);
-    expect(summaries(calls)[0]).toContain('no terminó');
+    expect(summaries(calls)[0]).toContain('did not finish');
     expect(labelDeletes(calls)).toHaveLength(1);
     expect(process.exitCode).toBe(1);
   });
@@ -871,7 +871,7 @@ describe('main: label, errors and secrets', () => {
       extra: [on('DELETE', /\/labels\/claude-review$/, { status: 500, text: 'nope' })],
     });
     const printed = vi.mocked(console.error).mock.calls.flat().join('\n');
-    expect(printed).toContain('no se pudo quitar la etiqueta');
+    expect(printed).toContain('could not remove the label');
     expect(process.exitCode).toBeUndefined();
   });
 

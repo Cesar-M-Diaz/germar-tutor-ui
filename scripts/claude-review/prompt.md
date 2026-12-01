@@ -31,7 +31,7 @@ Skip this step when `threads.json` is empty. Otherwise read the current code whe
 - `obsolete`: the code was removed or rewritten, so the finding no longer applies.
 - `dismissed`: the code did not change, but a reply argues the finding was never a real problem and, after checking the code, you agree. If you do not agree, it stays `not_fixed` and the note says why.
 
-`note`: one or two sentences in Spanish with the evidence (`path:line`). For `not_fixed`, say what remains. Every thread in `threads.json` gets exactly one verdict, and none outside it.
+`note`: one or two sentences in English with the evidence (`path:line`). For `not_fixed`, say what remains. Every thread in `threads.json` gets exactly one verdict, and none outside it.
 
 ## Step 2: review the changes
 
@@ -51,13 +51,13 @@ Each finding:
 - `line`: a line on the **new** side of `pr.diff` (an added or context line of a hunk), at or near the problem. Findings on other lines are not posted inline.
 - `severity`: `high` (security hole, data loss, crash in a main path), `medium` (wrong behaviour in a real case), `low` (minor but real).
 - `category`: `bug`, `security` or `rules`.
-- `title`: one line in Spanish.
-- `body`: in Spanish. The failure scenario (concrete inputs or state → wrong result) and the fix. Quote the rule for `rules`. For a small, self-contained fix you may add a ```` ```suggestion ```` block that fixes it entirely.
+- `title`: one line in English.
+- `body`: in English. The failure scenario (concrete inputs or state → wrong result) and the fix. Quote the rule for `rules`. For a small, self-contained fix you may add a ```` ```suggestion ```` block that fixes it entirely.
 
 At most 15 findings, the most severe first. One finding per problem.
 
 ## Step 3: summary
 
-`summary`: two or three sentences in Spanish. Say whether the PR is ready (no `not_fixed` threads and no findings) or what is left.
+`summary`: two or three sentences in English. Say whether the PR is ready (no `not_fixed` threads and no findings) or what is left.
 
 Return the result only through the structured output. Empty arrays are fine.

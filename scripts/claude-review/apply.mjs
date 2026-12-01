@@ -54,9 +54,9 @@ const COMPARE_FILE_LIMIT = 300;
 /** Pages of 100 review threads. The cap stops a misbehaving cursor; reaching it fails the run. */
 const MAX_THREAD_PAGES = 50;
 const LEFTOVER_CHARS = 1000;
-const NO_VERDICT_NOTE = 'sin veredicto en esta review';
-const FOOTER = '<sub>Cuando lo arregles, haz push y pon la etiqueta `claude-review`.</sub>';
-const LEFTOVER_HEADING = '### Hallazgos que no se pudieron publicar en línea';
+const NO_VERDICT_NOTE = 'no verdict in this review';
+const FOOTER = '<sub>When you fix it, push and add the `claude-review` label.</sub>';
+const LEFTOVER_HEADING = '### Findings that could not be posted inline';
 const THREAD_STATUSES = new Set(['fixed', 'not_fixed', 'obsolete', 'dismissed']);
 const SEVERITIES = new Set(['high', 'medium', 'low']);
 const CATEGORIES = new Set(['bug', 'security', 'rules']);
@@ -68,8 +68,8 @@ const SEVERITY_EMOJI = new Map([
 ]);
 const CATEGORY_LABEL = new Map([
   ['bug', 'Bug'],
-  ['security', 'Seguridad'],
-  ['rules', 'Reglas'],
+  ['security', 'Security'],
+  ['rules', 'Rules'],
 ]);
 const HUNK_RE = /^@@ -\d+(?:,\d+)? \+(\d+)(?:,\d+)? @@/;
 const RUN_ID_RE = /^[1-9][0-9]*$/;
@@ -79,24 +79,24 @@ const UNSAFE_PATH_RE = /[\u0000-\u001F\u007F‪-‮⁦-⁩]/;
 
 /** Reply texts per kind. `unverified` and `unverifiable` are "fixed" claims the file history does not back. */
 const REPLY_TEXT = new Map([
-  ['fixed', { head: '✅ **Resuelto**', footer: '' }],
-  ['obsolete', { head: '🗑️ **Ya no aplica**', footer: '' }],
+  ['fixed', { head: '✅ **Resolved**', footer: '' }],
+  ['obsolete', { head: '🗑️ **No longer applies**', footer: '' }],
   [
     'unverified',
     {
-      head: '🤔 **Claude cree que está resuelto, pero el archivo no cambió desde el comentario**',
-      footer: 'Compruébalo y resuelve el hilo tú si estás de acuerdo.',
+      head: '🤔 **Claude thinks it is resolved, but the file did not change since the comment**',
+      footer: 'Check it and resolve the thread yourself if you agree.',
     },
   ],
   [
     'unverifiable',
     {
-      head: '🤔 **Claude cree que está resuelto, pero no se pudo comprobar que el archivo cambiara**',
-      footer: 'Compruébalo y resuelve el hilo tú si estás de acuerdo.',
+      head: '🤔 **Claude thinks it is resolved, but it could not verify that the file changed**',
+      footer: 'Check it and resolve the thread yourself if you agree.',
     },
   ],
-  ['not_fixed', { head: '❌ **Sigue pendiente**', footer: '' }],
-  ['dismissed', { head: '🙆 **Claude coincide en descartarlo**', footer: 'Si estás de acuerdo, resuelve el hilo tú.' }],
+  ['not_fixed', { head: '❌ **Still open**', footer: '' }],
+  ['dismissed', { head: '🙆 **Claude agrees to dismiss it**', footer: 'If you agree, resolve the thread yourself.' }],
 ]);
 
 const STATE_QUERY = `
@@ -151,9 +151,9 @@ export async function main(deps = {}) {
     process.exitCode = 1;
     if (sha !== null) {
       try {
-        await failReview(ctx, sha, 'error interno: mira el log del run');
+        await failReview(ctx, sha, 'internal error: check the run log');
       } catch (again) {
-        logFailure(ctx, 'tampoco se pudo avisar del fallo', again);
+        logFailure(ctx, 'could not report the failure either', again);
       }
     }
   } finally {
@@ -210,7 +210,7 @@ export function parseVerdict(text) {
     valid.push({
       path: placeable
         ? entry.path
-        : collapse(sanitizeModelText(typeof entry.path === 'string' ? entry.path : '', 300)) || '(sin ruta)',
+        : collapse(sanitizeModelText(typeof entry.path === 'string' ? entry.path : '', 300)) || '(no path)',
       line: isLine(entry.line) ? entry.line : 0,
       placeable,
       severity: SEVERITIES.has(entry.severity) ? entry.severity : 'medium',
@@ -279,7 +279,7 @@ export function findingBody(finding) {
  */
 export function replyBody(kind, note) {
   const entry = REPLY_TEXT.get(kind);
-  if (entry === undefined) throw new Error(`replyBody: tipo de respuesta desconocido: ${String(kind)}`);
+  if (entry === undefined) throw new Error(`replyBody: unknown reply kind: ${String(kind)}`);
   const text = sanitizeModelText(note, LIMITS.note);
   const head = text === '' ? entry.head : `${entry.head} · ${text}`;
   return entry.footer === '' ? head : `${head}\n\n${entry.footer}`;
@@ -293,10 +293,10 @@ export function replyBody(kind, note) {
  */
 export function statusFor(counts) {
   const blocking = blockingOf(counts);
-  if (blocking === 0) return { state: 'success', description: 'Revisado: sin hallazgos pendientes' };
+  if (blocking === 0) return { state: 'success', description: 'Reviewed: no open findings' };
   return {
     state: 'failure',
-    description: `${blocking} ${plural(blocking, 'pendiente', 'pendientes')}: arregla, haz push y pon la etiqueta claude-review`,
+    description: `${blocking} open: fix, push and add the claude-review label`,
   };
 }
 
@@ -319,37 +319,37 @@ export function buildSummary(input) {
   const blocking = blockingOf(counts);
   const lines = [
     summaryMarker(reviewedSha),
-    `## 🤖 Review de Claude · ${codeSpan(reviewedSha.slice(0, 7))}`,
+    `## 🤖 Claude review · ${codeSpan(reviewedSha.slice(0, 7))}`,
     '',
     blocking === 0
-      ? '✅ **Listo**: no quedan hallazgos pendientes.'
-      : `❌ **${blocking} ${plural(blocking, 'pendiente', 'pendientes')}**: arréglalos, haz push y pon la etiqueta \`claude-review\`.`,
+      ? '✅ **Ready**: no open findings remain.'
+      : `❌ **${blocking} open ${plural(blocking, 'item', 'items')}**: fix, push and add the \`claude-review\` label.`,
   ];
   if (headSha && headSha !== reviewedSha) {
     lines.push(
       '',
-      `⚠️ Se han subido commits después de esta review (${codeSpan(headSha.slice(0, 7))}). Pon la etiqueta \`claude-review\` otra vez para revisarlos.`,
+      `⚠️ New commits were pushed after this review (${codeSpan(headSha.slice(0, 7))}). Add the \`claude-review\` label again to review them.`,
     );
   }
   lines.push(
     '',
-    `- Resueltos: ${counts.resolved}`,
-    `- Ya no aplican: ${counts.obsolete}`,
-    `- Siguen pendientes: ${counts.pending}`,
-    `- Para que los resuelvas tú: ${counts.needsHuman}`,
-    `- Sin veredicto: ${counts.unjudged}`,
-    `- Hallazgos nuevos: ${counts.findings}${
-      counts.omitted > 0 ? ` (${counts.omitted} más no se publicaron: máximo ${MAX_FINDINGS} por review)` : ''
+    `- Resolved: ${counts.resolved}`,
+    `- No longer applies: ${counts.obsolete}`,
+    `- Still open: ${counts.pending}`,
+    `- For you to resolve: ${counts.needsHuman}`,
+    `- No verdict: ${counts.unjudged}`,
+    `- New findings: ${counts.findings}${
+      counts.omitted > 0 ? ` (${counts.omitted} more not posted: at most ${MAX_FINDINGS} per review)` : ''
     }`,
   );
   if (summary !== '') lines.push('', summary);
   if (pending.length > 0) {
-    lines.push('', '### Siguen pendientes', '', ...pending.map((row) => withNote(`- ${threadLink(row)}`, row.note)));
+    lines.push('', '### Still open', '', ...pending.map((row) => withNote(`- ${threadLink(row)}`, row.note)));
   }
   if (needsHuman.length > 0) {
     lines.push(
       '',
-      '### Para que los resuelvas tú',
+      '### For you to resolve',
       '',
       ...needsHuman.map((row) => withNote(`- ${threadLink(row)} — ${row.reason ?? ''}`, row.note)),
     );
@@ -359,7 +359,7 @@ export function buildSummary(input) {
   }
   lines.push('', FOOTER);
   const text = lines.join('\n');
-  return text.length <= MAX_COMMENT_CHARS ? text : `${text.slice(0, MAX_COMMENT_CHARS - 80)}\n\n… (resumen recortado)`;
+  return text.length <= MAX_COMMENT_CHARS ? text : `${text.slice(0, MAX_COMMENT_CHARS - 80)}\n\n… (summary truncated)`;
 }
 
 /**
@@ -372,11 +372,11 @@ async function fetchPullState(ctx) {
   let after = null;
   for (let page = 0; ; page += 1) {
     if (page === MAX_THREAD_PAGES) {
-      throw new Error(`el PR tiene más de ${MAX_THREAD_PAGES * 100} hilos de revisión`);
+      throw new Error(`The PR has more than ${MAX_THREAD_PAGES * 100} review threads`);
     }
     const data = await graphql(ctx, STATE_QUERY, { owner: ctx.owner, name: ctx.repo, number: ctx.number, after });
     const pr = data?.repository?.pullRequest;
-    if (!isRecord(pr)) throw new Error(`no se encuentra el PR #${ctx.number}`);
+    if (!isRecord(pr)) throw new Error(`Pull request #${ctx.number} not found`);
     const connection = isRecord(pr.reviewThreads) ? pr.reviewThreads : {};
     const nodes = Array.isArray(connection.nodes) ? connection.nodes : [];
     threads.push(...nodes.filter(isRecord));
@@ -385,7 +385,7 @@ async function fetchPullState(ctx) {
       return { baseRefOid: pr.baseRefOid, headRefOid: pr.headRefOid, threads };
     }
     if (typeof next.endCursor !== 'string' || next.endCursor === after) {
-      throw new Error('paginación de hilos sin cursor válido');
+      throw new Error('Review thread pagination without a valid cursor');
     }
     after = next.endCursor;
   }
@@ -402,7 +402,7 @@ async function review(ctx, sha) {
   const verdict = readVerdict(ctx.env);
   if (verify !== 'success' || verdict === null) {
     const reason =
-      verify !== 'success' ? `VERIFY_RESULT=${VERIFY_RESULTS.has(verify) ? verify : 'desconocido'}` : 'veredicto inválido';
+      verify !== 'success' ? `VERIFY_RESULT=${VERIFY_RESULTS.has(verify) ? verify : 'unknown'}` : 'invalid verdict';
     await failReview(ctx, sha, reason);
     return;
   }
@@ -414,7 +414,7 @@ async function review(ctx, sha) {
   if (ignored.length > 0) {
     const ids = ignored.slice(0, 5).map((entry) => sanitizeModelText(entry.thread_id, 100));
     ctx.log(
-      `ignoro ${ignored.length} veredicto(s) de hilos que no están abiertos o no son de la review: ${ids.join(', ')}`,
+      `ignoring ${ignored.length} ${plural(ignored.length, 'verdict', 'verdicts')} for threads that are not open or not from this review: ${ids.join(', ')}`,
     );
   }
   const verdicts = new Map(verdict.threads.map((entry) => [entry.thread_id, entry]));
@@ -438,9 +438,9 @@ async function review(ctx, sha) {
   await postStatus(ctx, sha, state, description, summaryUrl ?? runUrl);
 
   ctx.log(
-    `claude-review: ${state} · resueltos=${counts.resolved} ya-no-aplican=${counts.obsolete} ` +
-      `pendientes=${counts.pending} para-humano=${counts.needsHuman} sin-veredicto=${counts.unjudged} ` +
-      `hallazgos=${counts.findings} omitidos=${counts.omitted} sin-linea=${leftover.length}`,
+    `claude-review: ${state} · resolved=${counts.resolved} obsolete=${counts.obsolete} ` +
+      `pending=${counts.pending} needs-human=${counts.needsHuman} unjudged=${counts.unjudged} ` +
+      `findings=${counts.findings} omitted=${counts.omitted} summary-only=${leftover.length}`,
   );
 }
 
@@ -480,7 +480,7 @@ async function judgeThreads(ctx, sha, threads, verdicts) {
       // Never resolved here: the human who agrees resolves it.
       await reply(ctx, first, replyBody('dismissed', note));
       tally.needsHuman += 1;
-      needsHuman.push({ ...base, note, reason: 'Claude coincide en descartarlo' });
+      needsHuman.push({ ...base, note, reason: 'Claude agrees to dismiss it' });
     } else {
       const change = await fileChangedSince(ctx, cache, first.originalCommit?.oid ?? null, sha, thread.path);
       if (change !== 'changed') {
@@ -490,7 +490,7 @@ async function judgeThreads(ctx, sha, threads, verdicts) {
         needsHuman.push({
           ...base,
           note,
-          reason: unknown ? 'no se pudo comprobar que el archivo cambiara' : 'el archivo no cambió desde el comentario',
+          reason: unknown ? 'could not verify that the file changed' : 'the file did not change since the comment',
         });
         continue;
       }
@@ -499,9 +499,9 @@ async function judgeThreads(ctx, sha, threads, verdicts) {
         await resolveThread(ctx, thread.id);
         tally[verdict.status === 'fixed' ? 'resolved' : 'obsolete'] += 1;
       } catch (err) {
-        logFailure(ctx, `no se pudo resolver el hilo ${thread.id}`, err);
+        logFailure(ctx, `could not resolve thread ${thread.id}`, err);
         tally.needsHuman += 1;
-        needsHuman.push({ ...base, note, reason: 'no se pudo resolver el hilo automáticamente' });
+        needsHuman.push({ ...base, note, reason: 'could not resolve the thread automatically' });
       }
     }
   }
@@ -532,7 +532,7 @@ async function fileChangedSince(ctx, cache, oid, sha, path) {
       }
       cache.set(oid, { names, truncated });
     } catch (err) {
-      logFailure(ctx, 'no se pudo comparar el commit de un hilo', err);
+      logFailure(ctx, 'could not compare the commit of a thread', err);
       cache.set(oid, null);
     }
   }
@@ -564,7 +564,7 @@ async function publishFindings(ctx, sha, baseRefOid, findings) {
       }
     }
   } catch (err) {
-    logFailure(ctx, 'no se pudieron leer los archivos del PR; los hallazgos van solo al resumen', err);
+    logFailure(ctx, 'could not read the files of the PR; the findings go only to the summary', err);
   }
 
   /** @type {Finding[]} */
@@ -602,7 +602,7 @@ async function publishInline(ctx, sha, items, leftover) {
     await send(ctx, 'POST', `${pullPath}/reviews`, {
       commit_id: sha,
       event: 'COMMENT',
-      body: `🤖 Review de Claude: ${items.length} ${plural(items.length, 'hallazgo', 'hallazgos')}`,
+      body: `🤖 Claude review: ${items.length} ${plural(items.length, 'finding', 'findings')}`,
       comments: items.map(({ finding, line }) => ({
         path: finding.path,
         line,
@@ -613,7 +613,7 @@ async function publishInline(ctx, sha, items, leftover) {
     return;
   } catch (err) {
     if (!isStatus(err, 422)) {
-      logFailure(ctx, 'no se pudieron publicar los hallazgos en línea', err);
+      logFailure(ctx, 'could not post the findings inline', err);
       leftover.push(...items.map((item) => item.finding));
       return;
     }
@@ -630,7 +630,7 @@ async function publishInline(ctx, sha, items, leftover) {
       });
     } catch (err) {
       if (!isStatus(err, 422)) {
-        logFailure(ctx, 'no se pudo publicar un hallazgo en línea', err);
+        logFailure(ctx, 'could not post a finding inline', err);
         leftover.push(finding);
         continue;
       }
@@ -654,7 +654,7 @@ async function publishFileLevel(ctx, sha, finding, leftover) {
       body: findingBody(finding),
     });
   } catch (err) {
-    logFailure(ctx, `no se pudo publicar el hallazgo de ${finding.path} a nivel de archivo`, err);
+    logFailure(ctx, `could not post the finding for ${finding.path} at file level`, err);
     leftover.push(finding);
   }
 }
@@ -667,9 +667,9 @@ async function publishFileLevel(ctx, sha, finding, leftover) {
  * @returns {Promise<{ files: Array<Record<string, any>>, truncated: boolean }>}
  */
 async function compareFiles(ctx, from, to) {
-  if (!SHA_RE.test(from) || !SHA_RE.test(to)) throw new Error('la comparación necesita los SHA completos');
+  if (!SHA_RE.test(from) || !SHA_RE.test(to)) throw new Error('The comparison needs the full SHAs');
   const json = await send(ctx, 'GET', `${repoPath(ctx)}/compare/${from}...${to}`);
-  if (!Array.isArray(json?.files)) throw new Error('GitHub no devolvió la lista de archivos de la comparación');
+  if (!Array.isArray(json?.files)) throw new Error('GitHub did not return the file list of the comparison');
   return { files: json.files.filter(isRecord), truncated: json.files.length >= COMPARE_FILE_LIMIT };
 }
 
@@ -680,7 +680,7 @@ async function compareFiles(ctx, from, to) {
 async function resolveThread(ctx, threadId) {
   const data = await graphql(ctx, RESOLVE_MUTATION, { threadId });
   if (data?.resolveReviewThread?.thread?.isResolved !== true) {
-    throw new Error('GitHub no confirmó que el hilo quedara resuelto');
+    throw new Error('GitHub did not confirm that the thread was resolved');
   }
 }
 
@@ -693,10 +693,10 @@ async function resolveThread(ctx, threadId) {
 async function reply(ctx, comment, body) {
   try {
     const id = comment.databaseId;
-    if (!Number.isSafeInteger(id) || id < 1) throw new Error('id de comentario inválido');
+    if (!Number.isSafeInteger(id) || id < 1) throw new Error('Invalid comment id');
     await send(ctx, 'POST', `${repoPath(ctx)}/pulls/${ctx.number}/comments/${id}/replies`, { body });
   } catch (err) {
-    logFailure(ctx, 'no se pudo responder a un hilo', err);
+    logFailure(ctx, 'could not reply to a thread', err);
   }
 }
 
@@ -713,7 +713,7 @@ async function postSummary(ctx, input) {
     });
     return isSafeUrl(comment?.html_url) ? comment.html_url : null;
   } catch (err) {
-    logFailure(ctx, 'no se pudo publicar el resumen; el estado apunta al run', err);
+    logFailure(ctx, 'could not post the summary; the status points at the run', err);
     return null;
   }
 }
@@ -742,11 +742,11 @@ async function postStatus(ctx, sha, state, description, targetUrl) {
  */
 async function failReview(ctx, sha, reason) {
   const runUrl = runUrlOf(ctx);
-  await postStatus(ctx, sha, 'error', 'La review falló: vuelve a poner la etiqueta claude-review', runUrl);
+  await postStatus(ctx, sha, 'error', 'The Claude review failed: add the claude-review label again', runUrl);
   const lines = [
-    `⚠️ La review de Claude no terminó (${reason}). Vuelve a poner la etiqueta \`claude-review\` para reintentarla.`,
+    `⚠️ The Claude review did not finish (${reason}). Add the \`claude-review\` label again to retry.`,
   ];
-  if (runUrl !== null) lines.push('', `Detalle del run: ${runUrl}`);
+  if (runUrl !== null) lines.push('', `Run details: ${runUrl}`);
   await send(ctx, 'POST', `${repoPath(ctx)}/issues/${ctx.number}/comments`, { body: lines.join('\n') });
   process.exitCode = 1;
 }
@@ -759,7 +759,7 @@ async function removeLabel(ctx) {
   try {
     await send(ctx, 'DELETE', `${repoPath(ctx)}/issues/${ctx.number}/labels/${encodeURIComponent(LABEL)}`);
   } catch (err) {
-    if (!isStatus(err, 404)) logFailure(ctx, 'no se pudo quitar la etiqueta', err);
+    if (!isStatus(err, 404)) logFailure(ctx, 'could not remove the label', err);
   }
 }
 
@@ -782,7 +782,7 @@ function readVerdict(env) {
  */
 function readReviewedSha(env) {
   const sha = requiredEnv(env, 'REVIEWED_SHA');
-  if (!SHA_RE.test(sha)) throw new Error('REVIEWED_SHA debe ser el SHA completo (40 caracteres) del commit revisado');
+  if (!SHA_RE.test(sha)) throw new Error('REVIEWED_SHA must be the full SHA (40 characters) of the reviewed commit');
   return sha;
 }
 
