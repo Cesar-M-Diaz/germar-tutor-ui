@@ -23,7 +23,8 @@ import { generateText } from 'ai';
 import { getModel } from '../../src/lib/providers';
 import { ALL, POST } from '../../src/pages/api/sessions/[date]/[topic]/translate';
 import { userDirKey } from '../../src/lib/config';
-import { resetDb } from '../../src/lib/database';
+import { getDb, resetDb } from '../../src/lib/database';
+import { AI_LIMITS, consumeAiQuota, resetAiQuotaMemory, type AiBucket } from '../../src/lib/rateLimit';
 
 const DATE = '2026-06-12';
 const TOPIC = 'llm-hardware';
@@ -77,6 +78,7 @@ beforeEach(() => {
   process.env.FEED_OUTPUT_DIR = feedDir;
   process.env.DATA_DIR = dataDir;
   resetDb();
+  resetAiQuotaMemory();
   mockedGenerateText.mockReset();
   mockedGetModel.mockReset();
   mockedGetModel.mockImplementation(() => ({ modelId: 'test-model' }));
@@ -340,5 +342,64 @@ describe('POST /api/sessions/[date]/[topic]/translate multi-user isolation', () 
     mockedGenerateText.mockResolvedValueOnce(ENGLISH_RESPONSE);
     const owner = await POST(ctx(request({ targetLanguage: 'en' }), undefined, { user: OWNER }));
     expect(owner.status).toBe(200);
+  });
+});
+
+describe('POST /api/sessions/[date]/[topic]/translate AI usage limits', () => {
+  function fillMinute(bucket: AiBucket): void {
+    for (let i = 0; i < AI_LIMITS[bucket].perMinute; i += 1) consumeAiQuota(getDb(), 'default', bucket);
+  }
+
+  function countedCalls(): number {
+    return (getDb().prepare('SELECT COALESCE(SUM(count), 0) AS n FROM ai_usage').get() as { n: number }).n;
+  }
+
+  it('answers a saved translation without consuming quota, even when the minute window is full', async () => {
+    writeSession(feedDir, { es: true });
+    fillMinute('translate');
+
+    const res = await POST(ctx(request({ targetLanguage: 'es' })));
+
+    expect(res.status).toBe(200);
+    expect(await res.json()).toMatchObject({ language: 'es', cached: true });
+    expect(mockedGenerateText).not.toHaveBeenCalled();
+    expect(countedCalls()).toBe(AI_LIMITS.translate.perMinute);
+  });
+
+  it('answers 429 with Retry-After once the minute window is full, before calling the model', async () => {
+    writeSession();
+    fillMinute('translate');
+
+    const res = await POST(ctx(request({ targetLanguage: 'en' })));
+
+    expect(res.status).toBe(429);
+    expect(Number(res.headers.get('Retry-After'))).toBeGreaterThanOrEqual(1);
+    expect(mockedGenerateText).not.toHaveBeenCalled();
+    expect(fs.existsSync(path.join(feedDir, `${DATE}-${TOPIC}-en.md`))).toBe(false);
+  });
+
+  it('answers 429 with the daily message once the daily cap is used up', async () => {
+    writeSession();
+    const today = new Date().toISOString().slice(0, 10);
+    getDb()
+      .prepare('INSERT INTO ai_usage (user_id, bucket, day, count) VALUES (?, ?, ?, ?)')
+      .run('default', 'translate', today, AI_LIMITS.translate.perDay);
+
+    const res = await POST(ctx(request({ targetLanguage: 'en' })));
+
+    expect(res.status).toBe(429);
+    expect(await res.json()).toEqual({ error: expect.stringContaining('límite diario') });
+  });
+
+  it('answers invalid input with 400 and spends no quota; a model translation counts one unit', async () => {
+    writeSession();
+    const invalid = await POST(ctx(request({ targetLanguage: 'fr' })));
+    expect(invalid.status).toBe(400);
+    expect(countedCalls()).toBe(0);
+
+    mockedGenerateText.mockResolvedValueOnce(ENGLISH_RESPONSE);
+    const valid = await POST(ctx(request({ targetLanguage: 'en' })));
+    expect(valid.status).toBe(200);
+    expect(countedCalls()).toBe(1);
   });
 });

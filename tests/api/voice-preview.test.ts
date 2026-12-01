@@ -6,6 +6,8 @@ import os from 'node:os';
 import path from 'node:path';
 import { PassThrough, Writable } from 'node:stream';
 import { getProviderApiKey } from '../../src/lib/providers';
+import { getDb, resetDb } from '../../src/lib/database';
+import { AI_LIMITS, consumeAiQuota, resetAiQuotaMemory, type AiBucket } from '../../src/lib/rateLimit';
 import { ALL, GET, POST } from '../../src/pages/api/generation/voice-preview';
 
 vi.mock('node:child_process', () => ({ spawn: vi.fn() }));
@@ -72,6 +74,8 @@ function post(body: unknown, contentType = 'application/json'): Promise<Response
 beforeEach(() => {
   dataDir = fs.mkdtempSync(path.join(os.tmpdir(), 'voice-preview-test-'));
   process.env.DATA_DIR = dataDir;
+  resetDb();
+  resetAiQuotaMemory();
   cacheFile = path.join(dataDir, 'voice-previews', 'google-gemini-3.8-flash-lite-tts-Kore.mp3');
   ffmpegMissing = false;
   fetchMock.mockReset();
@@ -84,6 +88,7 @@ beforeEach(() => {
 
 afterEach(() => {
   vi.unstubAllGlobals();
+  resetDb();
   delete process.env.DATA_DIR;
   fs.rmSync(dataDir, { recursive: true, force: true });
 });
@@ -257,5 +262,72 @@ describe('GET /api/generation/voice-preview (for <audio src>, iOS Safari and CSP
     const res2 = await get(`provider=google&model=${encodeURIComponent(MODEL)}&voice=${VOICE}`);
     expect(res2.status).toBe(200);
     expect(fetchMock).toHaveBeenCalledTimes(1);
+  });
+});
+
+describe('voice preview AI usage limits', () => {
+  async function getPreview(query: string): Promise<Response> {
+    const url = new URL(`http://localhost/api/generation/voice-preview?${query}`);
+    return await GET({ url, request: new Request(url) } as any);
+  }
+
+  function fillMinute(bucket: AiBucket): void {
+    for (let i = 0; i < AI_LIMITS[bucket].perMinute; i += 1) consumeAiQuota(getDb(), 'default', bucket);
+  }
+
+  function countedCalls(): number {
+    return (getDb().prepare('SELECT COALESCE(SUM(count), 0) AS n FROM ai_usage').get() as { n: number }).n;
+  }
+
+  it('counts only synthesized previews: the cache hit that follows the first one spends nothing', async () => {
+    fetchMock.mockResolvedValueOnce(pcmResponse());
+    expect((await post({ model: MODEL, voice: VOICE })).status).toBe(200);
+    expect(countedCalls()).toBe(1);
+
+    expect((await post({ model: MODEL, voice: VOICE })).status).toBe(200);
+    expect(countedCalls()).toBe(1);
+    expect(fetchMock).toHaveBeenCalledTimes(1);
+  });
+
+  it('a cache miss answers 429 with Retry-After once the minute window is full, before any synthesis', async () => {
+    fillMinute('voice-preview');
+    const res = await post({ model: MODEL, voice: VOICE });
+
+    expect(res.status).toBe(429);
+    expect(Number(res.headers.get('Retry-After'))).toBeGreaterThanOrEqual(1);
+    expect(fetchMock).not.toHaveBeenCalled();
+    expect(fs.existsSync(cacheFile)).toBe(false);
+  });
+
+  it('a cached preview is served even when the bucket is exhausted, and spends nothing', async () => {
+    fs.mkdirSync(path.dirname(cacheFile), { recursive: true });
+    fs.writeFileSync(cacheFile, FAKE_MP3);
+    fillMinute('voice-preview');
+
+    const res = await getPreview(`model=${encodeURIComponent(MODEL)}&voice=${VOICE}`);
+
+    expect(res.status).toBe(200);
+    expect(Buffer.from(await res.arrayBuffer()).equals(FAKE_MP3)).toBe(true);
+    expect(countedCalls()).toBe(AI_LIMITS['voice-preview'].perMinute);
+    expect(fetchMock).not.toHaveBeenCalled();
+  });
+
+  it('answers 429 with the daily message once the daily cap is used up', async () => {
+    const today = new Date().toISOString().slice(0, 10);
+    getDb()
+      .prepare('INSERT INTO ai_usage (user_id, bucket, day, count) VALUES (?, ?, ?, ?)')
+      .run('default', 'voice-preview', today, AI_LIMITS['voice-preview'].perDay);
+
+    const res = await post({ model: MODEL, voice: VOICE });
+
+    expect(res.status).toBe(429);
+    expect(await res.json()).toEqual({ error: expect.stringContaining('límite diario') });
+    expect(fetchMock).not.toHaveBeenCalled();
+  });
+
+  it('answers invalid input with 400 and spends no quota', async () => {
+    expect((await post({ model: MODEL, voice: 'Nadie' })).status).toBe(400);
+    expect((await getPreview(`model=${encodeURIComponent(MODEL)}&voice=Nadie`)).status).toBe(400);
+    expect(countedCalls()).toBe(0);
   });
 });

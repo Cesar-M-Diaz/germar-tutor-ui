@@ -1,4 +1,6 @@
 import { describe, it, expect, beforeEach, afterEach, vi } from 'vitest';
+import fs from 'node:fs';
+import os from 'node:os';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 
@@ -29,6 +31,8 @@ import { buildSystemPrompt, MAX_TEXT_CHARS } from '../../src/lib/chat';
 import { MAX_ASSISTANT_TEXT_CHARS, MAX_TOTAL_CHAT_CHARS, MAX_USER_TEXT_CHARS } from '../../src/lib/chatMessages';
 import { getModel, getProviderConfig } from '../../src/lib/providers';
 import { POST, ALL } from '../../src/pages/api/chat';
+import { getDb, resetDb } from '../../src/lib/database';
+import { AI_LIMITS, consumeAiQuota, resetAiQuotaMemory, type AiBucket } from '../../src/lib/rateLimit';
 
 const mockedStreamText = streamText as unknown as ReturnType<typeof vi.fn>;
 const mockedGetModel = getModel as unknown as ReturnType<typeof vi.fn>;
@@ -54,6 +58,21 @@ function baseBody() {
   };
 }
 
+
+// The quota lives in the DB: each test gets its own DATA_DIR, never the owner's real database.
+let dataDir: string;
+beforeEach(() => {
+  dataDir = fs.mkdtempSync(path.join(os.tmpdir(), 'chat-test-'));
+  process.env.DATA_DIR = dataDir;
+  resetDb();
+  resetAiQuotaMemory();
+});
+
+afterEach(() => {
+  resetDb();
+  delete process.env.DATA_DIR;
+  fs.rmSync(dataDir, { recursive: true, force: true });
+});
 
 describe('POST /api/chat reasoningEffort', () => {
   beforeEach(() => {
@@ -531,6 +550,64 @@ describe('POST /api/chat message sanitization', () => {
     expect(res.status).toBe(200);
     expect(mockedStreamText.mock.calls[0][0].maxOutputTokens).toBe(8192);
     expect(mockedStreamText.mock.calls[0][0].maxRetries).toBe(1);
+  });
+});
+
+describe('POST /api/chat AI usage limits', () => {
+  beforeEach(() => {
+    process.env.FEED_OUTPUT_DIR = FIXTURE_DIR;
+    mockedStreamText.mockReset();
+    mockedStreamText.mockReturnValue({
+      toUIMessageStreamResponse: vi.fn(() => new Response('ok')),
+    });
+    vi.mocked(getProviderConfig).mockReturnValue(DEFAULT_PROVIDER_CONFIG);
+  });
+
+  afterEach(() => {
+    delete process.env.FEED_OUTPUT_DIR;
+  });
+
+  function fillMinute(bucket: AiBucket): void {
+    for (let i = 0; i < AI_LIMITS[bucket].perMinute; i += 1) consumeAiQuota(getDb(), 'default', bucket);
+  }
+
+  function countedCalls(): number {
+    return (getDb().prepare('SELECT COALESCE(SUM(count), 0) AS n FROM ai_usage').get() as { n: number }).n;
+  }
+
+  it('answers 429 with Retry-After once the minute window is full, and the refused call spends nothing', async () => {
+    fillMinute('chat');
+    const res = await POST(req(baseBody()));
+
+    expect(res.status).toBe(429);
+    expect(Number(res.headers.get('Retry-After'))).toBeGreaterThanOrEqual(1);
+    expect(mockedStreamText).not.toHaveBeenCalled();
+    expect(countedCalls()).toBe(AI_LIMITS.chat.perMinute);
+  });
+
+  it('answers 429 once the daily cap is used up, with Retry-After up to the next UTC midnight', async () => {
+    const today = new Date().toISOString().slice(0, 10);
+    getDb()
+      .prepare('INSERT INTO ai_usage (user_id, bucket, day, count) VALUES (?, ?, ?, ?)')
+      .run('default', 'chat', today, AI_LIMITS.chat.perDay);
+
+    const res = await POST(req(baseBody()));
+
+    expect(res.status).toBe(429);
+    expect(Number(res.headers.get('Retry-After'))).toBeGreaterThan(0);
+    expect(Number(res.headers.get('Retry-After'))).toBeLessThanOrEqual(86_400);
+    expect(await res.json()).toEqual({ error: expect.stringContaining('límite diario') });
+    expect(mockedStreamText).not.toHaveBeenCalled();
+  });
+
+  it('answers invalid input with 400 and spends no quota; a valid reply counts one unit', async () => {
+    const invalid = await POST(req({ ...baseBody(), providerId: undefined }));
+    expect(invalid.status).toBe(400);
+    expect(countedCalls()).toBe(0);
+
+    const valid = await POST(req(baseBody()));
+    expect(valid.status).toBe(200);
+    expect(countedCalls()).toBe(1);
   });
 });
 

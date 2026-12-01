@@ -83,6 +83,28 @@ describe('GET /api/providers', () => {
   });
 });
 
+describe('GET /api/providers/:providerId/models and the AI quota', () => {
+  // Listing models spends no tokens and fetchProviderModels caches the list for 5 minutes per
+  // provider and user, so the route is not rate-limited: a 429 there would empty the model selector.
+  it('never counts a listing against the AI quota', async () => {
+    process.env.KIMI_API_KEY = 'test-key';
+    vi.spyOn(globalThis, 'fetch').mockResolvedValue(
+      new Response(JSON.stringify({ data: [{ id: 'moonshot-v1-8k' }] }), {
+        status: 200,
+        headers: { 'Content-Type': 'application/json' },
+      }),
+    );
+    const { getDb } = await import('../../src/lib/database');
+    const { GET } = await import('../../src/pages/api/providers/[providerId]/models');
+    const listing = { request: new Request('http://localhost/api/providers/kimi/models'), params: { providerId: 'kimi' } } as any;
+
+    expect((await GET(listing)).status).toBe(200);
+    expect((await GET(listing)).status).toBe(200);
+    const counted = getDb().prepare('SELECT COALESCE(SUM(count), 0) AS n FROM ai_usage').get() as { n: number };
+    expect(counted.n).toBe(0);
+  });
+});
+
 describe('GET /api/providers/:providerId/models', () => {
   it('returns models from the provider', async () => {
     process.env.KIMI_API_KEY = 'test-key';

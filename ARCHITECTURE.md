@@ -376,7 +376,7 @@ flowchart LR
     REQU --> FEEDU{"getUserOutputDir(userId)"}
     FEEDU -->|"default"| ROOT["FEED_OUTPUT_DIR root"]
     FEEDU -->|"other user"| SUB["FEED_OUTPUT_DIR/.users/hash<br/>sha256 of the userId, 24 hex"]
-    REQU --> DBT["Tables with user_id<br/>vocabulary, practice_log, provider_credentials,<br/>app_settings, generation_topics, generation_runs"]
+    REQU --> DBT["Tables with user_id<br/>vocabulary, practice_log, provider_credentials,<br/>app_settings, generation_topics, generation_runs, ai_usage"]
     REQU --> KEYS{"getProviderApiKey(providerId, userId)"}
     KEYS -->|"default"| ENVK["DB, then environment variable"]
     KEYS -->|"other user"| DBK["the user's DB only"]
@@ -549,7 +549,7 @@ The DB has only three `status` values (`running`, `success` and `error`, with a 
 
 ## 7. Data
 
-### Database schema (`user_version` 5)
+### Database schema (`user_version` 6)
 
 ```mermaid
 erDiagram
@@ -626,10 +626,16 @@ erDiagram
         INTEGER started_at "epoch ms"
         INTEGER finished_at "nullable"
     }
+    ai_usage {
+        TEXT user_id PK
+        TEXT bucket PK "chat, comprehension, translate, voice-preview or provider-check"
+        TEXT day PK "YYYY-MM-DD, UTC"
+        INTEGER count "calls counted that day"
+    }
     generation_topics |o..o{ generation_runs : "topic_id, no FK"
 ```
 
-Seven tables in `DATA_DIR/vocab.db`, with no declared `FOREIGN KEY`. The only relationship is logical: `generation_runs.topic_id` points to `generation_topics.id`, and `deleteTopic` sets it to NULL before deleting the topic. There is no users table: `user_id` (`'default'` or the email) is the isolation key of six tables, and `auth_sessions` does not have it. `vocabulary.session_date` and `session_topic` point to feed files, not rows, so deleting a session from `/admin` leaves those references dangling. A partial unique index prevents two scheduled runs of the same topic on the same day.
+Eight tables in `DATA_DIR/vocab.db`, with no declared `FOREIGN KEY`. The only relationship is logical: `generation_runs.topic_id` points to `generation_topics.id`, and `deleteTopic` sets it to NULL before deleting the topic. There is no users table: `user_id` (`'default'` or the email) is the isolation key of seven tables, and `auth_sessions` does not have it. `vocabulary.session_date` and `session_topic` point to feed files, not rows, so deleting a session from `/admin` leaves those references dangling. A partial unique index prevents two scheduled runs of the same topic on the same day. `ai_usage` counts the AI calls per user, bucket and UTC day for the per-user limit (`src/lib/rateLimit.ts`); its rows older than seven days are deleted, at most once an hour.
 
 ### Migrations
 
@@ -650,12 +656,15 @@ flowchart TD
     J -->|"no"| K{"less than 5?"}
     J1 --> K
     K -->|"yes"| K1["v5 migrateToV5, in a transaction<br/>user_id in all user tables, earlier data as default"]
-    K -->|"no"| L
-    K1 --> L["PRAGMA user_version = 5"]
+    K -->|"no"| N{"less than 6?"}
+    K1 --> N
+    N -->|"yes"| N1["v6 ai_usage, CREATE TABLE IF NOT EXISTS"]
+    N -->|"no"| L["PRAGMA user_version = 6"]
+    N1 --> L
     L --> M["Indexes, including the user_id ones<br/>and the partial unique index for scheduled runs"]
 ```
 
-The version lives in the SQLite file header (`PRAGMA user_version`). Tables are created first in their final shape, and then the missing blocks are applied according to the version. There is no v4 block: v4 only created the app's tables, and today `APP_TABLES_SQL` does that on every open. Indexes come last because the `user_id` ones need the column that v5 adds. `migrateToV5` checks each step with `hasColumn`, so re-running it after an interruption does not alter data.
+The version lives in the SQLite file header (`PRAGMA user_version`). Tables are created first in their final shape, and then the missing blocks are applied according to the version. There is no v4 block: v4 only created the app's tables, and today `APP_TABLES_SQL` does that on every open. Indexes come last because the `user_id` ones need the column that v5 adds. `migrateToV5` checks each step with `hasColumn`, so re-running it after an interruption does not alter data. v6 only creates `ai_usage` with `CREATE TABLE IF NOT EXISTS`, as v3 did for `practice_log`, so it is additive and running it again changes nothing.
 
 ### The feed on disk
 
@@ -708,6 +717,7 @@ The feed is a flat directory with no index: a session is the pair `date-topic`, 
 | `app_settings` | `lib/generator/settings.ts` (key `generation`), `lib/preferences.ts` (key `preferences`) | the same | `api/generation/settings.ts`, `api/preferences.ts`, the queue and the scheduler, pages that use the language |
 | `generation_topics` | `lib/generator/topics.ts` | `lib/generator/topics.ts` | `api/generation/topics/*`, scheduler, queue |
 | `generation_runs` | `lib/generator/runs.ts`; `topics.ts` sets `topic_id` to NULL on delete | `lib/generator/runs.ts` | `api/generation/runs.ts`, `api/generation/topics/[id]/run.ts`, queue, scheduler |
+| `ai_usage` | `lib/rateLimit.ts` `consumeAiQuota`, a check and an increment in one transaction; rows older than seven days are purged | `lib/rateLimit.ts` | `api/chat.ts`, `api/comprehension/*`, `api/sessions/[date]/[topic]/translate.ts`, `api/generation/voice-preview.ts`, `api/settings/providers/[providerId]/test.ts` |
 
 ## 8. Data flows
 
@@ -844,6 +854,8 @@ flowchart LR
     D3[("provider_credentials")]
     P4(["4 · getModel<br/>user's or owner's key"])
     P5(["5 · streamText"])
+    P4b(["4b · consumeAiQuota<br/>chat: 20 per minute, 400 per day"])
+    D2[("ai_usage<br/>counts per user and UTC day")]
     AI["AI provider"]
     P6(["6 · Save answer as ai_note<br/>optional"])
     D1[("vocabulary")]
@@ -856,7 +868,10 @@ flowchart LR
     F1 -->|"German text and reference"| P3
     P3 -->|"system prompt"| P5
     D3 -->|"key decrypted in memory"| P4
-    P4 -->|"model"| P5
+    P4 -->|"model"| P4b
+    P4b -->|"counted"| D2
+    P4b -->|"within the limit"| P5
+    P4b -->|"over the limit: 429 with Retry-After"| U
     P2 -->|"messages"| P5
     P5 -->|"system prompt and history → external"| AI
     AI -->|"streamed tokens"| P5
@@ -866,7 +881,7 @@ flowchart LR
     P6 -->|"ai_note"| D1
 ```
 
-`/api/chat` writes nothing: it reads the session text from the feed, rebuilds the system prompt on every turn and returns the response as a stream. The history lives only in the browser's memory; each turn resends it fitted to the caps (200 messages, 8,000 characters per user message, 200,000 in total), so the cost stops growing once they are reached. `sanitizeChatMessages` only lets user and assistant text through, removes the inline `<think>` reasoning, cuts or drops the older turns that exceed the caps instead of rejecting them, and rejects attachments, system messages and a new user message over 8,000 characters; the response has a maximum of 8,192 tokens. The key is decrypted on the server and never goes back to the browser.
+`/api/chat` writes no content: it reads the session text from the feed, rebuilds the system prompt on every turn and returns the response as a stream. Once the request is valid and the model is configured, it counts the call against the user's `chat` limit (20 per minute, 400 per UTC day): a refused call answers 429 with `Retry-After` and reaches no provider. The history lives only in the browser's memory; each turn resends it fitted to the caps (200 messages, 8,000 characters per user message, 200,000 in total), so the cost stops growing once they are reached. `sanitizeChatMessages` only lets user and assistant text through, removes the inline `<think>` reasoning, cuts or drops the older turns that exceed the caps instead of rejecting them, and rejects attachments, system messages and a new user message over 8,000 characters; the response has a maximum of 8,192 tokens. The key is decrypted on the server and never goes back to the browser.
 
 ### Listening comprehension and shadowing
 
@@ -882,6 +897,8 @@ flowchart LR
     D3[("provider_credentials")]
     AI["AI provider"]
     M[("Questions and results<br/>browser memory")]
+    Q1(["consumeAiQuota, both routes<br/>comprehension: 20 per minute, 300 per day"])
+    D4[("ai_usage<br/>counts per user and UTC day")]
 
     U -->|"opens an audio part"| P1
     F2 -->|"text and cues: offset, duration, text"| P1
@@ -891,16 +908,19 @@ flowchart LR
     U -->|"mode, model, base language"| P3
     F2 -->|"part's German text"| P3
     D3 -->|"key"| P3
-    P3 -->|"prompt with the German text → external"| AI
+    P3 -->|"valid request"| Q1
     U -->|"written answer, max 2,000 characters"| P4
     F2 -->|"German text as reference"| P4
     D3 -->|"key"| P4
-    P4 -->|"question, answer and German text → external"| AI
+    P4 -->|"valid request"| Q1
+    Q1 -->|"allowed: prompts with the German text → external"| AI
+    Q1 -->|"counted"| D4
+    Q1 -->|"over the limit: 429 with Retry-After"| U
     AI -->|"questions or evaluation JSON"| M
     M -->|"exercise and correction"| U
 ```
 
-Shadowing runs only in the browser: it reads the `.cues.json` and syncs sentences using `offset` and `duration`; only the per-sentence pause persists. Comprehension does not write to the DB or the feed: the server reads the part's text (the browser does not send it), sends it to the AI together with the question or answer, and returns the validated JSON, which is lost on reload.
+Shadowing runs only in the browser: it reads the `.cues.json` and syncs sentences using `offset` and `duration`; only the per-sentence pause persists. Comprehension stores no content in the DB or the feed: the server reads the part's text (the browser does not send it), sends it to the AI together with the question or answer, and returns the validated JSON, which is lost on reload. Each call is counted in `ai_usage` against the `comprehension` limit (20 per minute, 300 per UTC day), after validation and before the model call; both routes share it. The output is capped at 4,096 tokens for the questions and 2,048 for the evaluation, with one retry each.
 
 ### On-demand translation of a session
 
@@ -917,13 +937,18 @@ flowchart LR
     P5(["5 · translateGermanToReference<br/>validated JSON, max 2 attempts"])
     AI["AI provider"]
     P6(["6 · Atomic write<br/>.tmp-translate- and rename"])
+    P35(["3b · consumeAiQuota<br/>translate: 3 per minute, 30 per day"])
+    D4[("ai_usage<br/>counts per user and UTC day")]
 
     U -->|"es or en, model"| P1
     P1 --> P2
     F2 -->|"saved translation"| P2
     P2 -->|"HTML"| U
     P2 -->|"does not exist"| P3
-    P3 -->|"quota OK, or 429"| P5
+    P3 -->|"disk quota OK"| P35
+    P35 -->|"counted"| D4
+    P35 -->|"over the limit: 429"| U
+    P35 -->|"allowed"| P5
     F1 -->|"German text"| P4
     P4 -->|"text without grammar"| P5
     D3 -->|"key"| P5
@@ -934,7 +959,7 @@ flowchart LR
     P6 -->|"HTML"| U
 ```
 
-The browser only sends the language and the model: the server reads the user's `-de.md` from the feed. The translation stays in the feed forever as a cache, and from then on it is also the reference the tutor chat sends to the model. There is no table or usage record.
+The browser only sends the language and the model: the server reads the user's `-de.md` from the feed. The translation stays in the feed forever as a cache, and from then on it is also the reference the tutor chat sends to the model. The only record is the daily count in `ai_usage`: the translate limit (3 per minute, 30 per UTC day) is taken right before the model call, so a saved translation costs nothing and a refused call does not count.
 
 ### API keys
 
@@ -945,6 +970,7 @@ flowchart LR
   P2(["2 · setProviderKey<br/>AES-256-GCM encryption"])
   ENV[("Environment variables<br/>SECRETS_KEY and the owner's keys")]
   D1[("provider_credentials<br/>api_key_enc, key_hint")]
+  Q1[("ai_usage<br/>counts per user and UTC day")]
   P3(["3 · resolveProviderKey<br/>DB and, owner only, environment"])
   P4(["4 · GET /api/settings/providers<br/>status without secrets"])
   P5(["5 · POST .../test<br/>test connection"])
@@ -963,6 +989,8 @@ flowchart LR
   P6 -->|"key in header, never in the URL → external"| EXT
   U -->|"test, without sending the key"| P5
   P5 -->|"requests the effective key"| P3
+  P5 -->|"counted: 10 per minute, 100 per day"| Q1
+  P5 -->|"429 with Retry-After when over the limit"| U
   P5 -->|"minimal request → external"| EXT
   P5 -->|"category: auth, rate_limit, network or unknown"| U
   U -->|"list"| P4
@@ -970,7 +998,7 @@ flowchart LR
   P4 -->|"hasKey, source, keyHint"| U
 ```
 
-The key travels in plain text only once, in the PUT. It is encrypted with AES-256-GCM (key derived from `SECRETS_KEY`) and stored with a `key_hint` of 4 characters in plain text. Each use decrypts it in memory, with no cache. *Probar conexión* (test connection) costs a little: on some providers it makes a real completion request, and on Tavily a search, using the key of whoever presses it.
+The key travels in plain text only once, in the PUT. It is encrypted with AES-256-GCM (key derived from `SECRETS_KEY`) and stored with a `key_hint` of 4 characters in plain text. Each use decrypts it in memory, with no cache. *Probar conexión* (test connection) costs a little: on some providers it makes a real completion request, and on Tavily a search, using the key of whoever presses it. Each test counts against the `provider-check` limit (10 per minute, 100 per UTC day); a refused one answers 429 before any request leaves the server. Listing a provider's models is free and cached for 5 minutes, so it is not limited.
 
 ### Preferences and generation settings
 
@@ -1108,7 +1136,7 @@ flowchart LR
   D1[("auth_sessions<br/>sha256, email, name, picture, expires_at")]
   P4(["4 · Middleware<br/>validates and renews"])
   P5(["5 · resolveUserIdForEmail<br/>owner = default, rest = email"])
-  D2[("Six tables with user_id")]
+  D2[("Seven tables with user_id")]
   F1[("Feed: root or .users/sha256-24")]
   P6(["6 · Logout"])
 
@@ -1136,13 +1164,13 @@ flowchart LR
   P6 -->|"deletes the cookie"| U
 ```
 
-The personal data the app stores is the email, name and photo from the identity provider, in `auth_sessions`, and the email in lowercase as `user_id` in six tables. The email is not sent to AI, search engines or logs. There is no account deletion: removing an email from `ALLOWED_EMAILS` cuts off its access but does not delete its vocabulary, keys or feed, and `generation_runs` is never purged.
+The personal data the app stores is the email, name and photo from the identity provider, in `auth_sessions`, and the email in lowercase as `user_id` in seven tables. The email is not sent to AI, search engines or logs. There is no account deletion: removing an email from `ALLOWED_EMAILS` cuts off its access but does not delete its vocabulary, keys or feed, and `generation_runs` is never purged.
 
 ### Which data goes where
 
 | Data | Where it is stored | Who it is sent to |
 |---|---|---|
-| Email, name and photo | `auth_sessions` (30 days); the email is `user_id` in six tables | Only to the user's browser; the browser requests the photo from the CDN |
+| Email, name and photo | `auth_sessions` (30 days); the email is `user_id` in seven tables | Only to the user's browser; the browser requests the photo from the CDN |
 | Session token | `germar_session` cookie (HttpOnly); its sha256 in `auth_sessions` | Only to the user's browser |
 | API keys | `provider_credentials.api_key_enc` (AES-256-GCM) | To that key's provider, in a header; never to the browser |
 | Key hint (last 4) | `provider_credentials.key_hint`, in plain text | To the browser, on the Ajustes (settings) page |
@@ -1152,6 +1180,7 @@ The personal data the app stores is the email, name and photo from the identity 
 | Topic name and instructions | `generation_topics`, `generation_runs.topic_name` | To the LLM, to Google grounding and to the Fly logs |
 | Search queries | `generation_runs.log` and `-research.md` | To Tavily, SearXNG, Bing News and Google News |
 | Vocabulary and reviews | `vocabulary`, `practice_log` | To no one; except `ai_note`, which already came from the AI |
+| Daily AI call counts | `ai_usage`, one row per user, bucket and UTC day, purged after seven days | To no one |
 | Language and settings | `germar_lang` cookie, `app_settings` | The generation settings, to the chosen provider (model and voice) |
 | Errors | `generation_runs.error` (redacted) and `log` (not redacted) | To the user's UI and, with the full object, to the Fly logs |
 

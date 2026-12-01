@@ -8,6 +8,7 @@ import { POST as testProvider, ALL as testAll } from '../../src/pages/api/settin
 import { getDb, resetDb } from '../../src/lib/database';
 import { getProviderKey } from '../../src/lib/providerCredentials';
 import { clearModelCache, fetchProviderModels, loadProvidersConfig } from '../../src/lib/providers';
+import { AI_LIMITS, consumeAiQuota, resetAiQuotaMemory } from '../../src/lib/rateLimit';
 
 const BASE = 'http://localhost/api/settings/providers';
 const UUID_RE = /^[0-9a-f]{8}-[0-9a-f]{4}-4[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/i;
@@ -28,6 +29,7 @@ beforeEach(() => {
   for (const env of PROVIDER_KEY_ENVS) delete process.env[env];
   delete process.env.TAVILY_API_KEY;
   clearModelCache();
+  resetAiQuotaMemory();
   vi.spyOn(console, 'warn').mockImplementation(() => {});
   vi.spyOn(console, 'error').mockImplementation(() => {});
 });
@@ -352,6 +354,62 @@ describe('DELETE /api/settings/providers/:providerId', () => {
 
     expect(unknown.status).toBe(404);
     expect(notConfigurable.status).toBe(400);
+  });
+});
+
+describe('POST /api/settings/providers/:providerId/test AI usage limits', () => {
+  function fillMinute(): void {
+    for (let i = 0; i < AI_LIMITS['provider-check'].perMinute; i += 1) {
+      consumeAiQuota(getDb(), 'default', 'provider-check');
+    }
+  }
+
+  function countedCalls(): number {
+    return (getDb().prepare('SELECT COALESCE(SUM(count), 0) AS n FROM ai_usage').get() as { n: number }).n;
+  }
+
+  it('a test without a saved token answers 400 and spends no quota', async () => {
+    const res = await testProvider(ctx(jsonRequest('POST', {}), 'opencode-go'));
+
+    expect(res.status).toBe(400);
+    expect(countedCalls()).toBe(0);
+  });
+
+  it('answers 429 with Retry-After once the minute window is full, before the provider is contacted', async () => {
+    await putKey('opencode-go', KEY);
+    const calls = mockProvider({ models: modelsOk(['model-a']) });
+    fillMinute();
+
+    const res = await testProvider(ctx(jsonRequest('POST', {}), 'opencode-go'));
+
+    expect(res.status).toBe(429);
+    expect(Number(res.headers.get('Retry-After'))).toBeGreaterThanOrEqual(1);
+    expect(calls).toHaveLength(0);
+  });
+
+  it('a provider test that reaches the provider counts one unit', async () => {
+    await putKey('opencode-go', KEY);
+    mockProvider({ models: modelsOk(['model-a']) });
+
+    const res = await testProvider(ctx(jsonRequest('POST', {}), 'opencode-go'));
+
+    expect(res.status).toBe(200);
+    expect(countedCalls()).toBe(1);
+  });
+
+  it('answers 429 with the daily message once the daily cap is used up', async () => {
+    await putKey('opencode-go', KEY);
+    const calls = mockProvider({ models: modelsOk(['model-a']) });
+    const today = new Date().toISOString().slice(0, 10);
+    getDb()
+      .prepare('INSERT INTO ai_usage (user_id, bucket, day, count) VALUES (?, ?, ?, ?)')
+      .run('default', 'provider-check', today, AI_LIMITS['provider-check'].perDay);
+
+    const res = await testProvider(ctx(jsonRequest('POST', {}), 'opencode-go'));
+
+    expect(res.status).toBe(429);
+    expect(await res.json()).toEqual({ error: expect.stringContaining('límite diario') });
+    expect(calls).toHaveLength(0);
   });
 });
 

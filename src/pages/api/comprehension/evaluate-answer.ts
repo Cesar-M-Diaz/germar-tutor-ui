@@ -15,11 +15,15 @@ import {
   llmAbortSignal,
   methodNotAllowed,
 } from '../../../lib/api';
+import { aiLimitResponse, consumeAiQuota } from '../../../lib/rateLimit';
 import type { EvaluateResponse } from '../../../types/comprehension';
 
 /** Body limits: the route must not act as an LLM proxy for arbitrary texts. */
 const MAX_QUESTION_CHARS = 500;
 const MAX_ANSWER_CHARS = 2000;
+/** Output and retry caps for the model call (AGENTS.md security rule 8). */
+const MAX_OUTPUT_TOKENS = 2048;
+const MAX_RETRIES = 1;
 
 /** The feedback (and the language of the expected answer) follows the learner's base language. */
 function systemPrompt(baseLanguage: BaseLanguage): string {
@@ -90,6 +94,9 @@ export const POST: APIRoute = async ({ request, locals, cookies }) => {
     return jsonError(400, 'Proveedor no disponible o no configurado.');
   }
 
+  const quota = consumeAiQuota(getDb(), userId, 'comprehension');
+  if (!quota.ok) return aiLimitResponse(quota);
+
   try {
     const result = await generateText({
       model,
@@ -97,6 +104,8 @@ export const POST: APIRoute = async ({ request, locals, cookies }) => {
       prompt: `PREGUNTA: ${question}
 RESPUESTA DEL USUARIO: ${userAnswer}
 TEXTO EN ALEMÁN (fuente de verdad): ${germanText}`,
+      maxOutputTokens: MAX_OUTPUT_TOKENS,
+      maxRetries: MAX_RETRIES,
       abortSignal: llmAbortSignal(request),
     });
 

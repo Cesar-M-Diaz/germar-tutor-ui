@@ -33,9 +33,11 @@ describe('openDatabase', () => {
     db.close();
   });
 
-  it('sets PRAGMA user_version to 5 after opening', () => {
+  it('sets PRAGMA user_version to 6 after opening and creates ai_usage', () => {
     const db = openDatabase(':memory:');
-    expect(db.pragma('user_version', { simple: true })).toBe(5);
+    expect(db.pragma('user_version', { simple: true })).toBe(6);
+    const columns = db.prepare('PRAGMA table_info(ai_usage)').all() as { name: string }[];
+    expect(columns.map((c) => c.name)).toEqual(['user_id', 'bucket', 'day', 'count']);
     db.close();
   });
 
@@ -86,7 +88,7 @@ describe('openDatabase', () => {
     expect(columnNames).toEqual(
       expect.arrayContaining(['user_id', 'ease_factor', 'interval_days', 'repetitions', 'due_at', 'last_reviewed', 'cloze_sentence']),
     );
-    expect(migrated.pragma('user_version', { simple: true })).toBe(5);
+    expect(migrated.pragma('user_version', { simple: true })).toBe(6);
 
     // The legacy row survives with default SRS values.
     const row = migrated.prepare('SELECT * FROM vocabulary WHERE id = ?').get('legacy-1') as {

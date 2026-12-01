@@ -51,6 +51,9 @@ const MIN_ARTICLE_CHARS = 200;
 const MAX_RESULTS = 8;
 const MAX_REDIRECTS = 5;
 const MAX_STEPS = 8;
+/** Output and retry caps for the research call (AGENTS.md security rule 8). */
+const RESEARCH_MAX_OUTPUT_TOKENS = 8192;
+const RESEARCH_MAX_RETRIES = 2;
 const RECENT_DAYS = 4;
 const DAY_MS = 86_400_000;
 
@@ -1099,6 +1102,8 @@ export async function researchTopic(input: {
     stopWhen: stepCountIs(MAX_STEPS),
     system: RESEARCH_SYSTEM,
     prompt: researchPrompt(topic, sessionDate),
+    maxOutputTokens: RESEARCH_MAX_OUTPUT_TOKENS,
+    maxRetries: RESEARCH_MAX_RETRIES,
     abortSignal: signal,
   });
   if (signal?.aborted) throw new Error('Generación cancelada');
