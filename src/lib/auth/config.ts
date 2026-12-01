@@ -1,33 +1,33 @@
 /**
- * Configuración de autenticación. Todo se lee del entorno en cada llamada (no al
- * importar el módulo), así los tests pueden fijar process.env.
+ * Authentication configuration. Everything is read from the environment on each call (not at
+ * import time), so tests can set process.env.
  *
- * Modos, por orden de prioridad (ver getAuthMode):
- * - 'auth0': AUTH0_DOMAIN, AUTH0_CLIENT_ID y AUTH0_CLIENT_SECRET. Con
- *   ALLOW_PUBLIC_SIGNUP=1 entra cualquier cuenta verificada; si no, solo
- *   ALLOWED_EMAILS y OWNER_EMAIL.
- * - 'google': GOOGLE_CLIENT_ID y GOOGLE_CLIENT_SECRET. Solo entran las cuentas de
- *   ALLOWED_EMAILS (o cualquier verificada si ALLOW_PUBLIC_SIGNUP=1).
- * - 'basic': APP_PASSWORD (HTTP Basic, ver checkAuth en src/middleware.ts).
- * - 'none': sin acceso configurado (desarrollo local).
+ * Modes, in priority order (see getAuthMode):
+ * - 'auth0': AUTH0_DOMAIN, AUTH0_CLIENT_ID and AUTH0_CLIENT_SECRET. With
+ *   ALLOW_PUBLIC_SIGNUP=1 any verified account gets in; otherwise only
+ *   ALLOWED_EMAILS and OWNER_EMAIL.
+ * - 'google': GOOGLE_CLIENT_ID and GOOGLE_CLIENT_SECRET. Only accounts in
+ *   ALLOWED_EMAILS get in (or any verified account if ALLOW_PUBLIC_SIGNUP=1).
+ * - 'basic': APP_PASSWORD (HTTP Basic, see checkAuth in src/middleware.ts).
+ * - 'none': no access configured (local development).
  */
 import { getOwnerEmail } from './user';
 
 export type AuthMode = 'auth0' | 'google' | 'basic' | 'none';
 
-/** Forma de process.env: cualquier variable puede faltar. */
+/** Shape of process.env: any variable may be missing. */
 export type Env = Record<string, string | undefined>;
 
 export interface GoogleSettings {
   clientId: string;
   clientSecret: string;
-  /** Correos permitidos, en minúsculas y sin espacios. */
+  /** Allowed emails, in lowercase and without spaces. */
   allowedEmails: string[];
   allowPublicSignup?: boolean;
 }
 
 export interface Auth0Settings {
-  /** Dominio del tenant sin esquema ni barras (p. ej. "mi-tenant.eu.auth0.com"). */
+  /** Tenant domain without scheme or slashes (e.g. "my-tenant.eu.auth0.com"). */
   domain: string;
   clientId: string;
   clientSecret: string;
@@ -36,14 +36,14 @@ export interface Auth0Settings {
   ownerEmail: string | null;
 }
 
-/** Ruta del callback OAuth de Google. Debe coincidir con la URI registrada en Google Cloud. */
+/** Path of the Google OAuth callback. It must match the URI registered in Google Cloud. */
 export const CALLBACK_PATH = '/auth/google/callback';
-/** Ruta del callback OAuth de Auth0. Debe coincidir con Allowed Callback URLs en Auth0. */
+/** Path of the Auth0 OAuth callback. It must match Allowed Callback URLs in Auth0. */
 export const AUTH0_CALLBACK_PATH = '/auth/auth0/callback';
 
 const reported = new Set<string>();
 
-/** Registra un problema de configuración una sola vez por proceso. */
+/** Logs a configuration problem once per process. */
 function reportOnce(key: string, message: string): void {
   if (reported.has(key)) return;
   reported.add(key);
@@ -54,7 +54,7 @@ function clean(value: string | undefined): string {
   return (value ?? '').trim();
 }
 
-/** ALLOWED_EMAILS: lista separada por comas → correos en minúsculas, sin vacíos. */
+/** ALLOWED_EMAILS: comma-separated list → lowercase emails, without empty entries. */
 export function parseAllowedEmails(raw: string | undefined): string[] {
   return (raw ?? '')
     .split(',')
@@ -62,7 +62,7 @@ export function parseAllowedEmails(raw: string | undefined): string[] {
     .filter((email) => email.length > 0);
 }
 
-/** ALLOW_PUBLIC_SIGNUP=1|true permite registro abierto con correo verificado. */
+/** ALLOW_PUBLIC_SIGNUP=1|true allows open signup with a verified email. */
 export function isPublicSignupAllowed(env: Env = process.env): boolean {
   const raw = clean(env.ALLOW_PUBLIC_SIGNUP).toLowerCase();
   return raw === '1' || raw === 'true';
@@ -74,11 +74,11 @@ function normalizeAuth0Domain(raw: string): string {
     .replace(/\/+.*$/, '')
     .trim()
     .toLowerCase();
-  // Solo hostnames válidos (sin espacios, barras ni credenciales).
+  // Valid hostnames only (no spaces, slashes or credentials).
   return /^[a-z0-9.-]+$/.test(stripped) && stripped.includes('.') ? stripped : '';
 }
 
-/** Ajustes de Auth0, o null si falta domain, clientId o clientSecret. */
+/** Auth0 settings, or null if domain, clientId or clientSecret is missing. */
 export function getAuth0Settings(env: Env = process.env): Auth0Settings | null {
   const domain = normalizeAuth0Domain(clean(env.AUTH0_DOMAIN));
   const clientId = clean(env.AUTH0_CLIENT_ID);
@@ -94,7 +94,7 @@ export function getAuth0Settings(env: Env = process.env): Auth0Settings | null {
   };
 }
 
-/** Ajustes de Google, o null si falta el id o el secreto del cliente. */
+/** Google settings, or null if the client id or secret is missing. */
 export function getGoogleSettings(env: Env = process.env): GoogleSettings | null {
   const clientId = clean(env.GOOGLE_CLIENT_ID);
   const clientSecret = clean(env.GOOGLE_CLIENT_SECRET);
@@ -108,7 +108,7 @@ export function getGoogleSettings(env: Env = process.env): GoogleSettings | null
 }
 
 /**
- * Modo de acceso activo: auth0 → google → basic → none.
+ * Active access mode: auth0 → google → basic → none.
  */
 export function getAuthMode(env: Env = process.env): AuthMode {
   const auth0 = getAuth0Settings(env);
@@ -116,7 +116,7 @@ export function getAuthMode(env: Env = process.env): AuthMode {
     if (!auth0.allowPublicSignup && auth0.allowedEmails.length === 0 && !auth0.ownerEmail) {
       reportOnce(
         'empty-auth0-access',
-        '[auth] Auth0 activo sin ALLOW_PUBLIC_SIGNUP=1 ni ALLOWED_EMAILS/OWNER_EMAIL: nadie puede entrar.',
+        '[auth] Auth0 is enabled without ALLOW_PUBLIC_SIGNUP=1 or ALLOWED_EMAILS/OWNER_EMAIL: nobody can sign in.',
       );
     }
     return 'auth0';
@@ -124,7 +124,7 @@ export function getAuthMode(env: Env = process.env): AuthMode {
   if (clean(env.AUTH0_DOMAIN) || clean(env.AUTH0_CLIENT_ID) || clean(env.AUTH0_CLIENT_SECRET)) {
     reportOnce(
       'partial-auth0',
-      '[auth] AUTH0_DOMAIN, AUTH0_CLIENT_ID y AUTH0_CLIENT_SECRET deben definirse juntas: Auth0 está desactivado.',
+      '[auth] AUTH0_DOMAIN, AUTH0_CLIENT_ID and AUTH0_CLIENT_SECRET must be set together: Auth0 is disabled.',
     );
   }
 
@@ -133,7 +133,7 @@ export function getAuthMode(env: Env = process.env): AuthMode {
     if (!google.allowPublicSignup && google.allowedEmails.length === 0) {
       reportOnce(
         'empty-allowlist',
-        '[auth] ALLOWED_EMAILS está vacía: con el inicio de sesión con Google activo, nadie puede entrar.',
+        '[auth] ALLOWED_EMAILS is empty: with Google sign-in enabled, nobody can sign in.',
       );
     }
     return 'google';
@@ -141,15 +141,15 @@ export function getAuthMode(env: Env = process.env): AuthMode {
   if (clean(env.GOOGLE_CLIENT_ID) || clean(env.GOOGLE_CLIENT_SECRET)) {
     reportOnce(
       'partial-google',
-      '[auth] GOOGLE_CLIENT_ID y GOOGLE_CLIENT_SECRET deben definirse juntas: el inicio de sesión con Google está desactivado.',
+      '[auth] GOOGLE_CLIENT_ID and GOOGLE_CLIENT_SECRET must be set together: Google sign-in is disabled.',
     );
   }
   return env.APP_PASSWORD ? 'basic' : 'none';
 }
 
 /**
- * APP_URL sin barras finales, o undefined si no está definida. Si no es una URL
- * http(s) absoluta se ignora y se avisa una vez.
+ * APP_URL without trailing slashes, or undefined if it is not set. If it is not an
+ * absolute http(s) URL it is ignored and a warning is logged once.
  */
 export function getAppUrl(env: Env = process.env): string | undefined {
   const raw = clean(env.APP_URL);
@@ -161,16 +161,16 @@ export function getAppUrl(env: Env = process.env): string | undefined {
     valid = false;
   }
   if (!valid) {
-    reportOnce('invalid-app-url', '[auth] APP_URL no es una URL absoluta http(s) válida: se ignora.');
+    reportOnce('invalid-app-url', '[auth] APP_URL is not a valid absolute http(s) URL: it is ignored.');
     return undefined;
   }
   return raw.replace(/\/+$/, '');
 }
 
 /**
- * URI de redirección para Google: APP_URL + /auth/google/callback. Sin APP_URL se usa
- * el origen de la petición (desarrollo). En producción se avisa, porque casi nunca
- * coincidirá con la registrada en Google.
+ * Redirect URI for Google: APP_URL + /auth/google/callback. Without APP_URL the
+ * request origin is used (development). In production a warning is logged, because it will almost never
+ * match the one registered in Google.
  */
 export function getRedirectUri(
   request: Request,
@@ -182,20 +182,20 @@ export function getRedirectUri(
   if (env.NODE_ENV === 'production') {
     reportOnce(
       'missing-app-url',
-      '[auth] APP_URL no está definida en producción: la URI de redirección usa el origen de la petición y no coincidirá con la registrada en el proveedor OAuth.',
+      '[auth] APP_URL is not set in production: the redirect URI uses the request origin and will not match the one registered with the OAuth provider.',
     );
   }
   return `${new URL(request.url).origin}${callbackPath}`;
 }
 
-/** Secure en las cookies de auth: si APP_URL es https o el build es de producción. */
+/** Secure on the auth cookies: when APP_URL is https or the build is a production build. */
 export function isSecureCookies(appUrl: string | undefined, env: Env = process.env): boolean {
   return /^https:\/\//i.test(appUrl ?? '') || env.NODE_ENV === 'production';
 }
 
 /**
- * Atributos comunes de las cookies de auth. Para borrar una cookie se usan solo
- * estos (sin maxAge ni expires).
+ * Common attributes of the auth cookies. To clear a cookie, only these are used
+ * (no maxAge or expires).
  */
 export function authCookieAttributes(appUrl: string | undefined, env: Env = process.env) {
   return {

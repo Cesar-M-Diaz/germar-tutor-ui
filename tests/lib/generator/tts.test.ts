@@ -50,20 +50,20 @@ function pcmOf(samples: number[]): Buffer {
   return buffer;
 }
 
-/** PCM de una frase suelta: 0,07 s por carácter. */
+/** PCM of a single sentence: 0.07 s per character. */
 function sentencePcm(sentence: string): Buffer {
   return pcmOf(toneSamples(sentence.length * 0.07));
 }
 
 interface Speech {
   pcm: Buffer;
-  /** Inicio real de cada frase (s). */
+  /** Actual start of each sentence (s). */
   onsets: number[];
-  /** Fin real de la voz (s). */
+  /** Actual end of the voice (s). */
   speechEnd: number;
 }
 
-/** Audio de la parte completa: frases con las pausas dadas (s) entre ellas. */
+/** Audio of the whole part: sentences with the given pauses (s) between them. */
 function speech(sentences: string[], pauses: number[]): Speech {
   const samples: number[] = [];
   appendAll(samples, silenceSamples(0.3));
@@ -99,7 +99,7 @@ let dir = '';
 let audioPath = '';
 let cuesPath = '';
 
-/** ffmpeg falso: recoge el PCM de stdin y devuelve un MP3 de prueba por stdout. */
+/** Fake ffmpeg: collects the PCM from stdin and returns a test MP3 on stdout. */
 function fakeFfmpeg(command: string, args: string[]) {
   const child = new EventEmitter() as EventEmitter & {
     stdin: Writable;
@@ -178,8 +178,8 @@ async function errorOf(promise: Promise<unknown>): Promise<Error> {
   return err as Error;
 }
 
-describe('synthesizePart: camino normal', () => {
-  it('una sola petición por parte, el PCM tal cual a ffmpeg y cues alineados', async () => {
+describe('synthesizePart: normal path', () => {
+  it('one request per part, the PCM as-is to ffmpeg and aligned cues', async () => {
     const whole = speech(SENTENCES, [0.6, 0.6, 0.6]);
     fetchMock.mockResolvedValueOnce(pcmResponse(whole.pcm));
     const logs: string[] = [];
@@ -218,11 +218,11 @@ describe('synthesizePart: camino normal', () => {
     expect(Math.abs(last.offset + last.duration - (whole.speechEnd + MP3_DELAY_SECONDS))).toBeLessThan(0.03);
   });
 
-  it('compensa el retardo fijo del MP3 (1105 muestras a 24 kHz ≈ 46 ms) en los cues', () => {
+  it('compensates the fixed MP3 delay (1105 samples at 24 kHz ≈ 46 ms) in the cues', () => {
     expect(MP3_DELAY_SECONDS).toBeCloseTo(0.046, 3);
   });
 
-  it('reintenta la parte entera una vez si la primera síntesis no cuadra', async () => {
+  it('retries the whole part once if the first synthesis does not match', async () => {
     const merged = speech(SENTENCES, [0, 0, 0]);
     const good = speech(SENTENCES, [0.6, 0.6, 0.6]);
     fetchMock.mockResolvedValueOnce(pcmResponse(merged.pcm)).mockResolvedValueOnce(pcmResponse(good.pcm));
@@ -240,7 +240,7 @@ describe('synthesizePart: camino normal', () => {
     });
   });
 
-  it('si el reintento tampoco cuadra, sintetiza frase a frase con 350 ms de silencio y cues exactos', async () => {
+  it('if the retry does not match either, it synthesizes sentence by sentence with 350 ms of silence and exact cues', async () => {
     const merged = speech(SENTENCES, [0, 0, 0]);
     fetchMock
       .mockResolvedValueOnce(pcmResponse(merged.pcm))
@@ -282,8 +282,8 @@ describe('synthesizePart: camino normal', () => {
   });
 });
 
-describe('synthesizePart: errores y reintentos de red', () => {
-  it('401: mensaje de API key en español, sin reintento y sin eco de la respuesta', async () => {
+describe('synthesizePart: network errors and retries', () => {
+  it('401: API key message in Spanish, no retry and no echo of the response', async () => {
     fetchMock.mockResolvedValue(errorResponse(401, `clave inválida ${KEY}`));
 
     const err = await errorOf(run());
@@ -294,21 +294,21 @@ describe('synthesizePart: errores y reintentos de red', () => {
     expect(err.message).not.toContain('clave inválida');
   });
 
-  it('400: error de petición sin reintento', async () => {
+  it('400: request error without retry', async () => {
     fetchMock.mockResolvedValue(errorResponse(400, 'bad request'));
     const err = await errorOf(run());
     expect(err.message).toBe('OpenRouter rechazó la petición de audio (HTTP 400).');
     expect(fetchMock).toHaveBeenCalledTimes(1);
   });
 
-  it('5xx se reintenta dos veces y después informa', async () => {
+  it('5xx is retried twice and then reported', async () => {
     fetchMock.mockImplementation(async () => errorResponse(500));
     const err = await errorOf(run());
     expect(err.message).toBe('OpenRouter no responde (HTTP 500).');
     expect(fetchMock).toHaveBeenCalledTimes(3);
   });
 
-  it('un 429 seguido de éxito se resuelve con el reintento', async () => {
+  it('a 429 followed by success is resolved by the retry', async () => {
     const good = speech(SENTENCES, [0.6, 0.6, 0.6]);
     fetchMock.mockResolvedValueOnce(errorResponse(429)).mockResolvedValueOnce(pcmResponse(good.pcm));
 
@@ -318,14 +318,14 @@ describe('synthesizePart: errores y reintentos de red', () => {
     expect(encodes[0].stdin.equals(good.pcm)).toBe(true);
   });
 
-  it('fallo de red: se reintenta y luego informa de la conexión', async () => {
+  it('network failure: retried and then reported as a connection error', async () => {
     fetchMock.mockRejectedValue(new TypeError('fetch failed'));
     const err = await errorOf(run());
     expect(err.message).toBe('No se pudo conectar con OpenRouter.');
     expect(fetchMock).toHaveBeenCalledTimes(3);
   });
 
-  it('una petición que supera el tiempo máximo se reintenta y luego informa', async () => {
+  it('a request that exceeds the maximum time is retried and then reported', async () => {
     fetchMock.mockImplementation(
       (_url, init) =>
         new Promise<Response>((_resolve, reject) => {
@@ -340,21 +340,21 @@ describe('synthesizePart: errores y reintentos de red', () => {
     expect(fetchMock).toHaveBeenCalledTimes(2);
   });
 
-  it('un Content-Type que no es audio/pcm falla sin reintento', async () => {
+  it('a Content-Type that is not audio/pcm fails without retry', async () => {
     fetchMock.mockResolvedValueOnce(pcmResponse(speech(SENTENCES, [0.6, 0.6, 0.6]).pcm, 'audio/mpeg'));
     const err = await errorOf(run());
     expect(err.message).toMatch(/formato de audio inesperado/);
     expect(fetchMock).toHaveBeenCalledTimes(1);
   });
 
-  it('un PCM de longitud impar o vacío falla sin reintento', async () => {
+  it('a PCM of odd length or empty fails without retry', async () => {
     fetchMock.mockResolvedValueOnce(new Response(new Uint8Array(3), { headers: { 'Content-Type': 'audio/pcm' } }));
     const err = await errorOf(run());
     expect(err.message).toMatch(/audio vacío, incompleto o demasiado grande/);
     expect(fetchMock).toHaveBeenCalledTimes(1);
   });
 
-  it('un audio declarado por encima de 32 MB se rechaza sin descargarlo', async () => {
+  it('audio declared above 32 MB is rejected without downloading it', async () => {
     fetchMock.mockResolvedValueOnce(
       new Response(new Uint8Array(4), {
         headers: { 'Content-Type': 'audio/pcm', 'Content-Length': String(33 * 1024 * 1024) },
@@ -365,7 +365,7 @@ describe('synthesizePart: errores y reintentos de red', () => {
     expect(fetchMock).toHaveBeenCalledTimes(1);
   });
 
-  it('sin key de OpenRouter falla antes de cualquier petición', async () => {
+  it('without an OpenRouter key it fails before any request', async () => {
     vi.mocked(getProviderApiKey).mockReturnValueOnce(null);
     const err = await errorOf(run());
     expect(err.message).toBe('Falta la API key de OpenRouter (configúrala en /settings)');
@@ -373,7 +373,7 @@ describe('synthesizePart: errores y reintentos de red', () => {
     expect(fetchMock).not.toHaveBeenCalled();
   });
 
-  it('sin ffmpeg falla con un mensaje claro y no deja archivos', async () => {
+  it('without ffmpeg it fails with a clear message and leaves no files', async () => {
     ffmpegMissing = true;
     fetchMock.mockResolvedValueOnce(pcmResponse(speech(SENTENCES, [0.6, 0.6, 0.6]).pcm));
     const err = await errorOf(run());
@@ -382,7 +382,7 @@ describe('synthesizePart: errores y reintentos de red', () => {
     expect(fs.existsSync(cuesPath)).toBe(false);
   });
 
-  it('una cancelación antes de empezar no hace ninguna petición', async () => {
+  it('a cancellation before starting makes no request', async () => {
     const controller = new AbortController();
     controller.abort();
     const err = await errorOf(run({ signal: controller.signal }));
@@ -390,7 +390,7 @@ describe('synthesizePart: errores y reintentos de red', () => {
     expect(fetchMock).not.toHaveBeenCalled();
   });
 
-  it('una cancelación durante la espera del reintento no vuelve a llamar a OpenRouter', async () => {
+  it('a cancellation while waiting for the retry does not call OpenRouter again', async () => {
     fetchMock.mockImplementation(async () => errorResponse(503));
     const controller = new AbortController();
     setTimeout(() => controller.abort(), 20);
@@ -401,7 +401,7 @@ describe('synthesizePart: errores y reintentos de red', () => {
     expect(fetchMock).toHaveBeenCalledTimes(1);
   });
 
-  it('un texto vacío se rechaza sin tocar la red', async () => {
+  it('an empty text is rejected without touching the network', async () => {
     const err = await errorOf(run({ text: '  \n ' }));
     expect(err.message).toMatch(/vacío/);
     expect(fetchMock).not.toHaveBeenCalled();
@@ -409,7 +409,7 @@ describe('synthesizePart: errores y reintentos de red', () => {
 });
 
 describe('synthesizePreview', () => {
-  it('una petición sin alineación y el MP3 de ffmpeg', async () => {
+  it('a request without alignment and the MP3 from ffmpeg', async () => {
     fetchMock.mockResolvedValueOnce(pcmResponse(sentencePcm('Hallo! So klingt diese Stimme.')));
 
     const mp3 = await synthesizePreview({ model: MODEL, voice: VOICE, text: 'Hallo! So klingt diese Stimme.' });
@@ -459,8 +459,8 @@ function googleAudioResponse(bytes: Buffer, mimeType = 'audio/L16;codec=pcm;rate
   );
 }
 
-describe('synthesizePart y synthesizePreview con Google AI directo', () => {
-  it('envía x-goog-api-key (nunca en la URL), quita el prefijo google/ y decodifica PCM L16', async () => {
+describe('synthesizePart and synthesizePreview with direct Google AI', () => {
+  it('sends x-goog-api-key (never in the URL), strips the google/ prefix and decodes L16 PCM', async () => {
     const whole = speech(SENTENCES, [0.6, 0.6, 0.6]);
     fetchMock.mockResolvedValueOnce(googleAudioResponse(whole.pcm));
 
@@ -487,7 +487,7 @@ describe('synthesizePart y synthesizePreview con Google AI directo', () => {
     expect(readSidecar().cues.map((c) => c.text)).toEqual(SENTENCES);
   });
 
-  it('extrae el PCM cuando Google devuelve contenedor audio/wav (24 kHz mono s16le)', async () => {
+  it('extracts the PCM when Google returns an audio/wav container (24 kHz mono s16le)', async () => {
     const whole = speech(SENTENCES, [0.6, 0.6, 0.6]);
     fetchMock.mockResolvedValueOnce(googleAudioResponse(wavOf(whole.pcm), 'audio/wav'));
 
@@ -496,7 +496,7 @@ describe('synthesizePart y synthesizePreview con Google AI directo', () => {
     expect(encodes[0].stdin.equals(whole.pcm)).toBe(true);
   });
 
-  it('rechaza un WAV con frecuencia distinta de 24 kHz sin reintento', async () => {
+  it('rejects a WAV with a sample rate other than 24 kHz without retry', async () => {
     const whole = speech(SENTENCES, [0.6, 0.6, 0.6]);
     fetchMock.mockResolvedValueOnce(googleAudioResponse(wavOf(whole.pcm, 16_000), 'audio/wav'));
 
@@ -505,7 +505,7 @@ describe('synthesizePart y synthesizePreview con Google AI directo', () => {
     expect(fetchMock).toHaveBeenCalledTimes(1);
   });
 
-  it('clasifica HTTP 400 API_KEY_INVALID de Google como error de API key sin reintento ni eco', async () => {
+  it('classifies Google HTTP 400 API_KEY_INVALID as an API key error without retry or echo', async () => {
     fetchMock.mockResolvedValueOnce(errorResponse(400, `{"error":{"message":"API_KEY_INVALID ${KEY}"}}`));
 
     const err = await errorOf(run({ provider: 'google' }));
@@ -514,7 +514,7 @@ describe('synthesizePart y synthesizePreview con Google AI directo', () => {
     expect(fetchMock).toHaveBeenCalledTimes(1);
   });
 
-  it('sin key de Google AI falla antes de tocar la red', async () => {
+  it('without a Google AI key it fails before touching the network', async () => {
     vi.mocked(getProviderApiKey).mockReturnValueOnce(null);
 
     const err = await errorOf(run({ provider: 'google' }));
@@ -522,7 +522,7 @@ describe('synthesizePart y synthesizePreview con Google AI directo', () => {
     expect(fetchMock).not.toHaveBeenCalled();
   });
 
-  it('synthesizePreview con provider=google genera el MP3 directo', async () => {
+  it('synthesizePreview with provider=google generates the MP3 directly', async () => {
     const pcm = sentencePcm('Hallo! So klingt diese Stimme.');
     fetchMock.mockResolvedValueOnce(googleAudioResponse(pcm));
 
@@ -537,7 +537,7 @@ describe('synthesizePart y synthesizePreview con Google AI directo', () => {
     expect(String(fetchMock.mock.calls[0][0])).toContain('generativelanguage.googleapis.com');
   });
 
-  it('con Google AI y pausas breves (0.14 s) usa la mejor síntesis completa sin disparar N peticiones frase a frase', async () => {
+  it('with Google AI and short pauses (0.14 s) it uses the best complete synthesis without firing N sentence-by-sentence requests', async () => {
     const first = speech(SENTENCES, [0.14, 0.5, 0.5]);
     const second = speech(SENTENCES, [0.16, 0.5, 0.5]);
     fetchMock
@@ -547,14 +547,14 @@ describe('synthesizePart y synthesizePreview con Google AI directo', () => {
 
     await run({ provider: 'google', log: (line) => logs.push(line) });
 
-    // Solo las 2 llamadas completas: nunca dispara las 4 llamadas frase a frase.
+    // Only the 2 complete calls: it never fires the 4 sentence-by-sentence calls.
     expect(fetchMock).toHaveBeenCalledTimes(2);
     expect(encodes[0].stdin.equals(second.pcm)).toBe(true);
     expect(logs[0]).toMatch(/pausa breve \(0\.16 s/);
     expect(readSidecar().cues.map((c) => c.text)).toEqual(SENTENCES);
   });
 
-  it('si el reintento de Google AI devuelve 429, aprovecha la primera síntesis completa utilizable', async () => {
+  it('if the Google AI retry returns 429, it uses the first usable complete synthesis', async () => {
     const first = speech(SENTENCES, [0.15, 0.5, 0.5]);
     fetchMock
       .mockResolvedValueOnce(googleAudioResponse(first.pcm))
@@ -568,7 +568,7 @@ describe('synthesizePart y synthesizePreview con Google AI directo', () => {
     expect(readSidecar().cues.map((c) => c.text)).toEqual(SENTENCES);
   });
 
-  it('si el respaldo frase a frase recibe 429, conserva la síntesis completa en lugar de abortar la generación', async () => {
+  it('if the sentence-by-sentence fallback gets 429, it keeps the complete synthesis instead of aborting generation', async () => {
     const merged = speech(SENTENCES, [0, 0, 0]);
     fetchMock
       .mockResolvedValueOnce(googleAudioResponse(merged.pcm))

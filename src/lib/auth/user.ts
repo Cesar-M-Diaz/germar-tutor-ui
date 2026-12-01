@@ -1,14 +1,14 @@
 /**
- * Identidad de usuario y aislamiento multi-usuario.
+ * User identity and multi-user isolation.
  *
- * El propietario (`OWNER_EMAIL`, o el primer correo de `ALLOWED_EMAILS` cuando no se
- * indica) usa `userId = 'default'`: conserva el feed raíz (`/data/feed`) y todos los
- * datos migrados de la instalación monousuario, además del respaldo de variables de
- * entorno del servidor.
+ * The owner (`OWNER_EMAIL`, or the first email in `ALLOWED_EMAILS` when it is not
+ * set) uses `userId = 'default'`: it keeps the root feed (`/data/feed`) and all the
+ * data migrated from the single-user install, plus the fallback to the
+ * server's environment variables.
  *
- * Cualquier otro usuario recibe su correo normalizado como `userId`: tiene su propio
- * vocabulario, racha, temas, runs, feed aislado en disco y sus propias API keys (sin
- * acceso jamás a las variables de entorno ni a los créditos del propietario).
+ * Any other user gets their normalized email as `userId`: it has its own
+ * vocabulary, streak, topics, runs, an isolated feed on disk and its own API keys (without
+ * ever having access to the server's environment variables or the owner's credits).
  */
 import type { Env } from './config';
 
@@ -20,7 +20,7 @@ export interface RequestUserContext {
   email: string | null;
 }
 
-/** Correo del propietario (OWNER_EMAIL, o primer correo de ALLOWED_EMAILS), en minúsculas. */
+/** Owner's email (OWNER_EMAIL, or the first email in ALLOWED_EMAILS), in lowercase. */
 export function getOwnerEmail(env: Env = process.env): string | null {
   const explicit = (env.OWNER_EMAIL ?? '').trim().toLowerCase();
   if (explicit) return explicit;
@@ -31,7 +31,7 @@ export function getOwnerEmail(env: Env = process.env): string | null {
   return firstAllowed ?? null;
 }
 
-/** Identificador interno estable de almacenamiento para un correo autenticado. */
+/** Stable internal storage identifier for an authenticated email. */
 export function resolveUserIdForEmail(email: string, env: Env = process.env): string {
   const normalized = email.trim().toLowerCase();
   const owner = getOwnerEmail(env);
@@ -44,8 +44,8 @@ export function isOwnerUser(userId: string): boolean {
 }
 
 /**
- * Contexto de usuario efectivo de una petición Astro/API. En desarrollo, tests o modo
- * `basic` (sin `locals.user`) cae al propietario (`default`), preservando compatibilidad.
+ * Effective user context for an Astro/API request. In development, tests, or
+ * `basic` mode (no `locals.user`) falls back to the owner (`default`), preserving compatibility.
  */
 export function requestUser(locals?: App.Locals | null): RequestUserContext {
   const user = locals?.user;

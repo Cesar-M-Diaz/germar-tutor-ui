@@ -32,17 +32,17 @@ const CONFIG_PATH = process.env.PROVIDERS_CONFIG_PATH
   ? path.resolve(process.env.PROVIDERS_CONFIG_PATH)
   : path.resolve(process.cwd(), 'providers.config.json');
 
-/** Config degradada cuando el archivo falta o está corrupto: sin providers. */
+/** Degraded config used when the file is missing or corrupt: no providers. */
 const EMPTY_CONFIG: ProvidersConfigFile = { providers: [], defaultProvider: '' };
 
 /**
- * Proveedores de IA cuya API key se gestiona desde Ajustes. Añadir un id aquí lo habilita
- * en la UI y en la API de ajustes. Los servicios del catálogo (búsqueda web…) son siempre
- * configurables y no pasan por esta lista.
+ * AI providers whose API key is managed from Settings. Adding an id here enables it
+ * in the UI and in the settings API. Catalog services (web search…) are always
+ * configurable and do not go through this list.
  */
 export const CONFIGURABLE_PROVIDERS: readonly string[] = ['opencode-go', 'openrouter', 'google'];
 
-/** Para qué se usa cada proveedor, mostrado en su tarjeta de Ajustes. */
+/** What each provider is used for, shown on its Settings card. */
 const PROVIDER_DESCRIPTIONS: Readonly<Partial<Record<string, string>>> = {
   openrouter: 'Se usa para la voz (Gemini TTS) y, opcionalmente, como modelo de texto.',
   google: 'API directa de Google AI Studio: modelos Gemini, voz (Gemini TTS) y búsqueda web (Google Search).',
@@ -52,7 +52,7 @@ let _config: ProvidersConfigFile | null = null;
 const _modelCache = new Map<string, { data: ModelInfo[]; expires: number }>();
 const CACHE_TTL_MS = 5 * 60 * 1000;
 
-/** Versión de package.json, para que el User-Agent identifique el tráfico de la app. */
+/** package.json version, so that the User-Agent identifies the app's traffic. */
 function readAppVersion(): string {
   try {
     const pkg = JSON.parse(fs.readFileSync(path.resolve(process.cwd(), 'package.json'), 'utf-8')) as {
@@ -83,7 +83,7 @@ export function getProviderConfig(providerId: string): ProviderConfig | null {
   return config.providers.find((p) => p.id === providerId) ?? null;
 }
 
-/** Respuesta no-OK de un proveedor. `body` sirve solo para clasificar el fallo: nunca va en el mensaje. */
+/** Non-OK response from a provider. `body` is only used to classify the failure: it never goes into the message. */
 export class ProviderRequestError extends Error {
   readonly status: number;
   readonly body: string;
@@ -102,33 +102,33 @@ interface ResolvedKey {
 }
 
 function errorMessageOf(err: unknown): string {
-  return err instanceof Error ? err.message : 'error desconocido';
+  return err instanceof Error ? err.message : 'unknown error';
 }
 
 /**
- * Key efectiva de un proveedor para un usuario: la guardada desde la UI (cifrada en BD)
- * gana sobre la variable de entorno `apiKeyEnv`. Las variables de entorno del servidor
- * SOLO se usan como respaldo para el propietario (`default`), nunca para otros usuarios.
+ * Effective key of a provider for a user: the one saved from the UI (encrypted in the DB)
+ * takes precedence over the `apiKeyEnv` environment variable. Server environment variables
+ * are used ONLY as a fallback for the owner (`default`), never for other users.
  */
 function resolveProviderKey(config: ProviderConfig, userId: string = DEFAULT_USER_ID): ResolvedKey | null {
   try {
     const stored = getProviderKey(getDb(), config.id, userId);
     if (stored) return { apiKey: stored, source: 'db' };
   } catch (err) {
-    console.error(`[providers] no se pudo leer la key guardada de ${config.id}: ${errorMessageOf(err)}`);
+    console.error(`[providers] could not read the saved key for ${config.id}: ${errorMessageOf(err)}`);
   }
   if (!isOwnerUser(userId)) return null;
   const fromEnv = process.env[config.apiKeyEnv];
   return fromEnv ? { apiKey: fromEnv, source: 'env' } : null;
 }
 
-/** Key efectiva del proveedor para el usuario (BD; entorno solo para el propietario), o null. */
+/** Effective key of the provider for the user (DB; environment only for the owner), or null. */
 export function getProviderApiKey(providerId: string, userId: string = DEFAULT_USER_ID): string | null {
   const config = getProviderConfig(providerId);
   return config ? (resolveProviderKey(config, userId)?.apiKey ?? null) : null;
 }
 
-/** Proveedores con key disponible para el usuario. Nunca expone keys ni URLs. */
+/** Providers with a key available to the user. Never exposes keys or URLs. */
 export function getAvailableProviders(userId: string = DEFAULT_USER_ID): AvailableProvider[] {
   const available: AvailableProvider[] = [];
   for (const provider of loadProvidersConfig().providers) {
@@ -138,7 +138,7 @@ export function getAvailableProviders(userId: string = DEFAULT_USER_ID): Availab
   return available;
 }
 
-/** Lo que describe una entrada del catálogo de Ajustes, sea proveedor de IA o servicio. */
+/** What describes an entry in the Settings catalog, whether an AI provider or a service. */
 interface SettingsTarget {
   id: string;
   name: string;
@@ -203,8 +203,8 @@ function serviceEntry(
 }
 
 /**
- * Catálogo de Ajustes del usuario: los proveedores de IA del config seguidos de los servicios,
- * con el estado de cada key del usuario (sin secretos).
+ * User's Settings catalog: the AI providers from the config, followed by the services,
+ * with the status of each of the user's keys (no secrets).
  */
 export function listProviderSettings(userId: string = DEFAULT_USER_ID): ProviderSettingsEntry[] {
   const credentials = new Map(listProviderCredentials(getDb(), userId).map((c) => [c.provider_id, c]));
@@ -214,7 +214,7 @@ export function listProviderSettings(userId: string = DEFAULT_USER_ID): Provider
   ];
 }
 
-/** Estado de una entrada del catálogo (proveedor o servicio) para el usuario, o null si el id no existe. */
+/** Status of a catalog entry (provider or service) for the user, or null if the id does not exist. */
 export function getProviderSettingsEntry(
   providerId: string,
   userId: string = DEFAULT_USER_ID,
@@ -230,7 +230,7 @@ function modelCacheKey(providerId: string, userId: string): string {
   return `${userId}:${providerId}`;
 }
 
-/** Invalida la lista de modelos cacheada de un proveedor (o de todos si no se indica). */
+/** Invalidates a provider's cached model list (or all of them if no id is given). */
 export function clearModelCache(providerId?: string, userId?: string): void {
   if (providerId === undefined) {
     _modelCache.clear();
@@ -280,9 +280,9 @@ export function buildReasoningProviderOptions(
 }
 
 /**
- * Cabeceras de cada petición: identifican la app y, si el proveedor lo exige, el ID
- * de sesión. Sin `sessionId` (llamadas sueltas) se usa un ID nuevo, porque el
- * proveedor rechaza las peticiones sin la cabecera.
+ * Request headers: they identify the app and, if the provider requires it, the session
+ * ID. Without a `sessionId` (one-off calls) a new ID is used, because the
+ * provider rejects requests without the header.
  */
 function buildRequestHeaders(config: ProviderConfig, sessionId?: string): Record<string, string> {
   const headers: Record<string, string> = { 'User-Agent': USER_AGENT };
@@ -293,9 +293,9 @@ function buildRequestHeaders(config: ProviderConfig, sessionId?: string): Record
 }
 
 /**
- * fetch de las peticiones de chat. El SDK fija su propio `user-agent` en cada llamada,
- * lo que sustituye la cabecera `User-Agent` de la config; por eso el token de la app se
- * antepone aquí, en la última capa.
+ * fetch of the chat requests. The SDK sets its own `user-agent` on each call,
+ * which replaces the `User-Agent` header from the config; that is why the app token is
+ * prepended here, in the last layer.
  */
 const identifiedFetch = (input: string | URL | Request, init?: RequestInit): Promise<Response> => {
   const headers = new Headers(init?.headers);
@@ -327,7 +327,7 @@ export function getModel(
   return provider(modelId);
 }
 
-/** Id de una entrada de la lista de modelos, o null si no es un id de texto. */
+/** Id of a model-list entry, or null if it is not a text id. */
 function modelIdOf(item: unknown): string | null {
   if (typeof item !== 'object' || item === null) return null;
   const id = (item as { id?: unknown }).id;
@@ -357,7 +357,7 @@ export async function fetchProviderModels(
   const url = `${providerConfig.baseURL.replace(/\/$/, '')}/models`;
   const response = await fetch(url, {
     headers: { ...buildRequestHeaders(providerConfig), Authorization: `Bearer ${apiKey}` },
-    // Fail-fast: un provider local/inalcanzable no debe colgar la petición.
+    // Fail fast: an unreachable or local provider must not hang the request.
     signal: AbortSignal.timeout(5000),
   });
 
@@ -370,8 +370,8 @@ export async function fetchProviderModels(
     );
   }
 
-  // Formato `{ data: [{ id, ... }] }`. OpenRouter añade campos (name, pricing…) que no se usan:
-  // solo se toma el id, y se descartan las entradas sin id de texto.
+  // Format `{ data: [{ id, ... }] }`. OpenRouter adds fields (name, pricing…) that are not used:
+  // only the id is taken, and entries without a text id are discarded.
   const data = (await response.json()) as { data?: unknown };
   const items: unknown[] = Array.isArray(data.data) ? data.data : [];
   const models: ModelInfo[] = items.flatMap((item) => {
@@ -402,14 +402,14 @@ function bodyOf(err: unknown): string {
 function isNetworkError(err: unknown): boolean {
   if (!(err instanceof Error)) return false;
   if (err.name === 'TimeoutError' || err.name === 'AbortError') return true;
-  // fetch() rechaza con TypeError('fetch failed'); el SDK lo envuelve como "Cannot connect to API".
+  // fetch() rejects with TypeError('fetch failed'); the SDK wraps it as "Cannot connect to API".
   return (err.name === 'TypeError' && /fetch failed/i.test(err.message)) || /Cannot connect to API/.test(err.message);
 }
 
 /**
- * Traduce un fallo de proveedor a una categoría segura para la UI. Mira el status y
- * el cuerpo del error (p. ej. OpenCode `api_key_expired`), pero nunca devuelve ni
- * registra su contenido.
+ * Maps a provider failure to a UI-safe category. It looks at the status and
+ * the error body (e.g. OpenCode `api_key_expired`), but it never returns or
+ * logs its content.
  */
 export function classifyProviderError(err: unknown): ProviderErrorCategory {
   const status = statusOf(err);
@@ -423,8 +423,8 @@ const TAVILY_SEARCH_URL = 'https://api.tavily.com/search';
 const TAVILY_TIMEOUT_MS = 15_000;
 
 /**
- * Categoría de un status de Tavily. 432 (límite del plan agotado) y 433 (límite de pago por
- * uso) se tratan como 429.
+ * Category of a Tavily status. 432 (plan limit exhausted) and 433 (pay-as-you-go limit
+ * reached) are treated as 429.
  */
 function tavilyStatusCategory(status: number): ProviderErrorCategory {
   if (status === 401 || status === 403) return 'auth';
@@ -435,9 +435,9 @@ function tavilyStatusCategory(status: number): ProviderErrorCategory {
 const OPENROUTER_KEY_URL = 'https://openrouter.ai/api/v1/key';
 
 /**
- * Prueba de la key de OpenRouter sin coste: GET /api/v1/key (autenticado) en vez de una
- * completion contra un modelo cualquiera, que puede no estar disponible para la cuenta y
- * daría un falso "unknown". 401/403 → auth; 402 (sin créditos) → rate_limit.
+ * Tests the OpenRouter key at no cost: GET /api/v1/key (authenticated) instead of a
+ * completion against an arbitrary model, which may not be available to the account and
+ * would give a false "unknown". 401/403 → auth; 402 (no credits) → rate_limit.
  */
 export async function probeOpenRouterKey(apiKey: string): Promise<ProviderTestResult> {
   try {
@@ -456,8 +456,8 @@ export async function probeOpenRouterKey(apiKey: string): Promise<ProviderTestRe
 }
 
 /**
- * Prueba de Tavily: una búsqueda mínima (consume un crédito). Solo sale la categoría del
- * fallo; el cuerpo de la respuesta nunca se devuelve ni se registra.
+ * Tavily test: a minimal search (costs one credit). Only the failure category is
+ * returned; the response body is never returned or logged.
  */
 async function probeTavily(apiKey: string): Promise<ProviderTestResult> {
   try {
@@ -471,7 +471,7 @@ async function probeTavily(apiKey: string): Promise<ProviderTestResult> {
       body: JSON.stringify({ query: 'Bundestag', max_results: 1, search_depth: 'basic' }),
       signal: AbortSignal.timeout(TAVILY_TIMEOUT_MS),
     });
-    // El cuerpo no interesa: se descarta para liberar la conexión.
+    // The body is not needed: it is discarded to free the connection.
     void response.body?.cancel().catch(() => undefined);
     if (response.ok) return { ok: true };
     return { ok: false, error: tavilyStatusCategory(response.status) };
@@ -480,12 +480,12 @@ async function probeTavily(apiKey: string): Promise<ProviderTestResult> {
   }
 }
 
-/** Prueba de conexión de cada servicio del catálogo, por id. */
+/** Connection test for each catalog service, by id. */
 const SERVICE_PROBES: Readonly<Partial<Record<string, (apiKey: string) => Promise<ProviderTestResult>>>> = {
   tavily: probeTavily,
 };
 
-/** Prueba un servicio con su key efectiva. Un servicio sin prueba responde `unknown`. */
+/** Tests a service with its effective key. A service without a test responds `unknown`. */
 export async function probeService(serviceId: string, apiKey: string): Promise<ProviderTestResult> {
   const probe = SERVICE_PROBES[serviceId];
   if (!probe) return { ok: false, error: 'unknown' };

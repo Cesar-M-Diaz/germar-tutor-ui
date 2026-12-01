@@ -1,7 +1,7 @@
 name: Claude review
 
 # Claude Code review of PRs, with a re-review after each round of fixes (AGENTS.md → Pull
-# requests). Diagram in ARCHITECTURE.md → "Review de PRs con Claude".
+# requests). Diagram in ARCHITECTURE.md → "Claude PR review".
 #
 #   pending  On every push, sets the "Claude review" status of the commit to pending.
 #   verify   When the PR is opened (or marked ready) and the `claude-review` label is added. Claude

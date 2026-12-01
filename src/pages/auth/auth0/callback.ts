@@ -28,7 +28,7 @@ function redirectTo(location: string): Response {
   return new Response(null, { status: 302, headers: { Location: location } });
 }
 
-/** GET /auth/auth0/callback — vuelve de Auth0: valida state, canjea código PKCE y abre sesión. */
+/** GET /auth/auth0/callback — returns from Auth0: validates state, exchanges the PKCE code and opens a session. */
 export const GET: APIRoute = async ({ request, cookies }) => {
   const appUrl = getAppUrl(process.env);
   const url = new URL(request.url);
@@ -55,7 +55,7 @@ export const GET: APIRoute = async ({ request, cookies }) => {
     );
   } catch (error) {
     const reason: AuthErrorCode = error instanceof Auth0AuthError ? error.code : 'exchange';
-    console.warn(`[auth] inicio de sesión Auth0 rechazado: ${reason}`);
+    console.warn(`[auth] Auth0 sign-in rejected: ${reason}`);
     return fail(reason);
   }
 

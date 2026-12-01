@@ -72,7 +72,7 @@ export function StudySession({
       const blockText = getBlockText(sel.range);
       const cloze = blockText ? buildCloze(blockText, sel.text) : null;
 
-      // Cierra el popover ya: así un segundo toque no guarda la misma palabra dos veces.
+      // Close the popover right away, so a second tap cannot save the same word twice.
       dismissSelection();
 
       try {

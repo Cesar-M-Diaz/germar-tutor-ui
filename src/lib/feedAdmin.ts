@@ -136,7 +136,7 @@ const SUFFIX_PATTERNS: { kind: FileKind; regex: RegExp }[] = [
   { kind: 'audio', regex: /^(.*?)-part(\d+)\.ogg$/ },
   { kind: 'legacy', regex: /^(.*?)-a(\d+)\.ogg$/ },
   { kind: 'es', regex: /^(.*?)-es\.md$/ },
-  // `-en.md` es un texto de referencia válido (idioma base inglés), no un resto.
+  // `-en.md` is a valid reference text (English base language), not a leftover.
   { kind: 'en', regex: /^(.*?)-en\.md$/ },
   { kind: 'de', regex: /^(.*?)-de\.md$/ },
   { kind: 'research', regex: /^(.*?)-research\.md$/ },
@@ -186,9 +186,9 @@ function sumSizes(outputDir: string, names: string[]): number {
 }
 
 function issuesFor(group: SessionGroup): IssueCode[] {
-  // El texto de referencia puede estar en español (`-es.md`) o en inglés (`-en.md`):
-  // una sesión es completa con alemán + al menos uno de los dos (compatibilidad total
-  // con las sesiones antiguas, que solo tienen `-es.md`).
+  // The reference text can be in Spanish (`-es.md`) or in English (`-en.md`):
+  // a session is complete with German + at least one of the two (full compatibility
+  // with older sessions, which only have `-es.md`).
   const hasReference = group.text.some((f) => f.kind === 'es' || f.kind === 'en');
   const hasDe = group.text.some((f) => f.kind === 'de');
   const issues: IssueCode[] = [];
@@ -221,7 +221,7 @@ function sessionFiles(group: SessionGroup): string[] {
 export function analyzeFeed(outputDir: string): FeedReport {
   let names: string[];
   try {
-    // Subdirectorios (p. ej. `.users/` de feeds de otros usuarios) no son archivos del feed.
+    // Subdirectories (e.g. `.users/`, holding other users' feeds) are not feed files.
     names = fs
       .readdirSync(outputDir, { withFileTypes: true })
       .filter((entry) => !entry.isDirectory())

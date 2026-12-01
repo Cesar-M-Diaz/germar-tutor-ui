@@ -235,7 +235,7 @@ describe('POST /api/vocabulary/:id (review)', () => {
   });
 });
 
-describe('405 método no soportado (contrato JSON + Allow)', () => {
+describe('405 unsupported method (JSON contract + Allow)', () => {
   it('returns 405 with Allow header for PUT on /api/vocabulary', async () => {
     const response = await listAll({
       request: new Request('http://localhost/api/vocabulary', { method: 'PUT' }),
@@ -264,7 +264,7 @@ describe('405 método no soportado (contrato JSON + Allow)', () => {
   });
 });
 
-describe('POST /api/vocabulary con tipos inválidos', () => {
+describe('POST /api/vocabulary with invalid types', () => {
   it('returns 400 JSON (no 500 HTML) when word is not a string', async () => {
     const response = await POST({
       request: new Request('http://localhost/api/vocabulary', {
@@ -436,7 +436,7 @@ describe('PATCH /api/vocabulary/:id', () => {
     const created = await createWord();
 
     expect((await patchWord(created.id, {})).status).toBe(400);
-    // Un typo en el nombre del campo no debe pasar en silencio.
+    // A typo in a field name must not pass silently.
     expect((await patchWord(created.id, { tranlation: 'casa' })).status).toBe(400);
   });
 
@@ -578,7 +578,7 @@ describe('POST /api/vocabulary validation of optional fields', () => {
   });
 });
 
-/** Inserta `count` palabras de `userId` directamente en la BD, sin pasar por la API. */
+/** Inserts `count` words for `userId` directly into the DB, bypassing the API. */
 function seedWords(userId: string, count: number) {
   const db = getDb();
   const insert = db.prepare(
@@ -592,7 +592,7 @@ function seedWords(userId: string, count: number) {
   })();
 }
 
-describe('POST /api/vocabulary: formato de sesión y tope por usuario', () => {
+describe('POST /api/vocabulary: session format and per-user cap', () => {
   it('returns 400 when session_date is not YYYY-MM-DD', async () => {
     for (const session_date of ['2026-6-12', '12-06-2026', '2026/06/12', '2026-06-12 ', '../2026-06-12']) {
       const response = await postWord({ ...BASE_WORD, session_date });
@@ -619,7 +619,7 @@ describe('POST /api/vocabulary: formato de sesión y tope por usuario', () => {
   it('answers 409 once the user has MAX_WORDS_PER_USER words, and stores nothing more', async () => {
     seedWords('default', vocabLib.MAX_WORDS_PER_USER - 1);
 
-    // La última palabra que cabe entra; la siguiente ya supera el tope.
+    // The last word that fits is accepted; the next one exceeds the cap.
     expect((await postWord(BASE_WORD)).status).toBe(201);
 
     const blocked = await postWord({ ...BASE_WORD, word: 'Hund' });

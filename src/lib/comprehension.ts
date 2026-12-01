@@ -3,7 +3,7 @@ import type {
   GenerateResponse,
 } from '../types/comprehension';
 
-// --- Cliente de la API de comprensión (solo I/O, sin lógica) ---
+// --- Client for the comprehension API (I/O only, no logic) ---
 
 export async function generateQuestions(body: {
   date: string;
@@ -25,7 +25,7 @@ export async function generateQuestions(body: {
   return (await res.json()) as GenerateResponse;
 }
 
-/** El texto alemán lo carga el servidor desde el feed (date/topic/part), nunca el cliente. */
+/** The server loads the German text from the feed (date/topic/part), never the client. */
 export async function evaluateAnswer(body: {
   question: string;
   userAnswer: string;

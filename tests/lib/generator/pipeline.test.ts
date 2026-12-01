@@ -67,7 +67,7 @@ const research = {
   queries: ['LLM hardware'],
 };
 
-/** Markdown inglés válido (2 secciones) para el idioma base 'en'. */
+/** Valid English Markdown (2 sections) for the base language 'en'. */
 function englishMd(): string {
   const sentence = 'The company presented concrete figures about the model in Berlin and Madrid.';
   const section = (n: number) =>
@@ -75,7 +75,7 @@ function englishMd(): string {
   return `# Local hardware and models\n## A week of progress\n\n${section(1)}\n\n${section(2)}\n`;
 }
 
-/** Markdown español válido (2 secciones, más de 500 palabras). */
+/** Valid Spanish Markdown (2 sections, more than 500 words). */
 function spanishMd(): string {
   const sentence = 'La compañía presentó cifras concretas sobre el modelo en Berlín y en Madrid durante la semana.';
   const section = (n: number) =>
@@ -83,7 +83,7 @@ function spanishMd(): string {
   return `# Hardware y modelos locales\n## Una semana de avances\n\n${section(1)}\n\n${section(2)}\n`;
 }
 
-/** Oraciones alemanas: suficientes para producir más de 11 partes de audio. */
+/** German sentences: enough to produce more than 11 audio parts. */
 const GERMAN_SENTENCES = Array.from(
   { length: 450 },
   (_, i) => `Satz ${i + 1}: Die Regierung meldet am Montag neue Zahlen aus Berlin für das Jahr 2026.`,
@@ -107,7 +107,7 @@ const germanMd = [
   ...grammar.map((item, i) => `${i + 1}. "${item.example}"\n   → ${item.explanation}\n`),
 ].join('\n');
 
-/** Escribe los archivos que escribe synthesizePart para una parte. */
+/** Writes the files that synthesizePart writes for one part. */
 function fakeSynthesis({ audioPath, cuesPath, text }: { audioPath: string; cuesPath: string; text: string }): void {
   fs.writeFileSync(audioPath, Buffer.from('ID3-fake-mp3'));
   fs.writeFileSync(
@@ -158,7 +158,7 @@ afterEach(() => {
 });
 
 describe('runGeneration', () => {
-  it('escribe la sesión completa con los nombres del contrato, sin temporales, y avisa de cada paso', async () => {
+  it('writes the full session with the contract names, no temporary files, and reports each step', async () => {
     const { input, steps, logs } = makeInput();
     const result = await runGeneration(input);
 
@@ -190,7 +190,7 @@ describe('runGeneration', () => {
     });
   });
 
-  it('scanSessions encuentra la sesión con las partes en orden numérico y loadAudioCues lee la alineación', async () => {
+  it('scanSessions finds the session with its parts in numeric order and loadAudioCues reads the alignment', async () => {
     const { input } = makeInput();
     const result = await runGeneration(input);
     const partCount = result.files.filter((file) => /-part\d+\.ogg$/.test(file)).length;
@@ -216,7 +216,7 @@ describe('runGeneration', () => {
     expect(cues!.cues[0].offset).toBeCloseTo(0.1);
   });
 
-  it('.last-session.json tiene las mismas claves que el de hermes y datos coherentes', async () => {
+  it('.last-session.json has the same keys as the hermes one and consistent data', async () => {
     const { input } = makeInput();
     const result = await runGeneration(input);
     const last = JSON.parse(fs.readFileSync(path.join(feedDir, '.last-session.json'), 'utf-8'));
@@ -249,7 +249,7 @@ describe('runGeneration', () => {
     expect(last.output_dir).toBe(path.resolve(feedDir));
   });
 
-  it('las partes de audio concatenadas reproducen el texto alemán sin la sección de gramática', async () => {
+  it('the concatenated audio parts reproduce the German text without the grammar section', async () => {
     const { input } = makeInput();
     await runGeneration(input);
     const texts = vi.mocked(synthesizePart).mock.calls.map((call) => call[0].text);
@@ -258,7 +258,7 @@ describe('runGeneration', () => {
     expect(texts.every((text) => text.length > 0)).toBe(true);
   });
 
-  it('el research log incluye consultas y fuentes', async () => {
+  it('the research log includes queries and sources', async () => {
     const { input } = makeInput();
     await runGeneration(input);
     const log = fs.readFileSync(path.join(feedDir, `${BASE}-research.md`), 'utf-8');
@@ -266,7 +266,7 @@ describe('runGeneration', () => {
     expect(log).toContain('https://www.example.com/a');
   });
 
-  it('si el slug ya existe usa -2 y no toca la sesión anterior', async () => {
+  it('if the slug already exists it uses -2 and does not touch the previous session', async () => {
     fs.writeFileSync(path.join(feedDir, `${BASE}-de.md`), '# Otra sesión\n');
     const { input } = makeInput();
     const result = await runGeneration(input);
@@ -279,7 +279,7 @@ describe('runGeneration', () => {
     expect(last.text_files.es).toBe(`${SESSION_DATE}-llm-hardware-2-es.md`);
   });
 
-  it('un audio huérfano de una ejecución anterior también fuerza el sufijo -2', async () => {
+  it('an orphan audio from a previous run also forces the -2 suffix', async () => {
     fs.writeFileSync(path.join(feedDir, `${BASE}-part3.ogg`), 'viejo');
     const { input } = makeInput();
     const result = await runGeneration(input);
@@ -287,7 +287,7 @@ describe('runGeneration', () => {
     expect(fs.readFileSync(path.join(feedDir, `${BASE}-part3.ogg`), 'utf-8')).toBe('viejo');
   });
 
-  it('un fallo en el audio no deja sesión parcial ni temporales', async () => {
+  it('a failure in the audio leaves no partial session or temporary files', async () => {
     let call = 0;
     vi.mocked(synthesizePart).mockImplementation(async (options) => {
       call += 1;
@@ -304,7 +304,7 @@ describe('runGeneration', () => {
     expect(logs.some((line) => line.startsWith('Generación fallida (audio)'))).toBe(true);
   });
 
-  it('un fallo previo al audio conserva el .last-session.json existente', async () => {
+  it('a failure before the audio keeps the existing .last-session.json', async () => {
     fs.writeFileSync(path.join(feedDir, '.last-session.json'), '{"old":true}');
     vi.mocked(synthesizePart).mockRejectedValue(new Error('sin red'));
     const { input } = makeInput();
@@ -314,7 +314,7 @@ describe('runGeneration', () => {
     expect(fs.readFileSync(path.join(feedDir, '.last-session.json'), 'utf-8')).toBe('{"old":true}');
   });
 
-  it('si falla un renombrado al confirmar, deshace lo ya movido y restaura .last-session.json', async () => {
+  it('if a rename fails when confirming, it undoes what was already moved and restores .last-session.json', async () => {
     fs.writeFileSync(path.join(feedDir, '.last-session.json'), '{"old":true}');
     const realRename = fs.renameSync;
     const spy = vi.spyOn(fs, 'renameSync').mockImplementation((from, to) => {
@@ -331,14 +331,14 @@ describe('runGeneration', () => {
     }
   });
 
-  it('un fallo en la traducción informa del paso y no deja temporales', async () => {
+  it('a translation failure reports the step and leaves no temporary files', async () => {
     vi.mocked(translateToGerman).mockRejectedValue(new Error('no devolvió un texto válido'));
     const { input } = makeInput();
     await expect(runGeneration(input)).rejects.toThrow('Generación fallida (traducción): no devolvió un texto válido');
     expect(feedNames()).toEqual([]);
   });
 
-  it('una cancelación antes de empezar no hace nada en el feed', async () => {
+  it('a cancellation before starting does nothing to the feed', async () => {
     const controller = new AbortController();
     controller.abort();
     const { input } = makeInput({ signal: controller.signal });
@@ -347,7 +347,7 @@ describe('runGeneration', () => {
     expect(feedNames()).toEqual([]);
   });
 
-  it('una cancelación durante la investigación no llega a redactar', async () => {
+  it('a cancellation during research does not reach the writing step', async () => {
     const controller = new AbortController();
     vi.mocked(researchTopic).mockImplementation(async () => {
       controller.abort();
@@ -359,18 +359,18 @@ describe('runGeneration', () => {
     expect(feedNames()).toEqual([]);
   });
 
-  it('rechaza un slug que no cumple el charset antes de tocar el feed', async () => {
+  it('rejects a slug that does not match the charset before touching the feed', async () => {
     const { input } = makeInput({ topic: { ...topic, slug: '../escape' } });
     await expect(runGeneration(input)).rejects.toThrow(/Slug no válido/);
     expect(researchTopic).not.toHaveBeenCalled();
   });
 
-  it('rechaza una fecha de sesión mal formada', async () => {
+  it('rejects a malformed session date', async () => {
     const { input } = makeInput({ sessionDate: '27/11/2026' });
     await expect(runGeneration(input)).rejects.toThrow(/Fecha de sesión no válida/);
   });
 
-  it('pasa el modelo y la voz de los ajustes a cada parte, con el log de la parte', async () => {
+  it('passes the model and voice from the settings to each part, with the part log', async () => {
     const settings = { ...DEFAULT_GENERATION_SETTINGS, ttsModel: 'google/gemini-3.8-flash-tts' as const, ttsVoice: 'Puck' };
     const { input } = makeInput({ settings });
     await runGeneration(input);
@@ -384,7 +384,7 @@ describe('runGeneration', () => {
     }
   });
 
-  it('sin key de OpenRouter falla antes de investigar, redactar o sintetizar', async () => {
+  it('without an OpenRouter key it fails before researching, writing or synthesizing', async () => {
     vi.mocked(getProviderApiKey).mockReturnValueOnce(null);
     const { input, logs } = makeInput();
 
@@ -399,7 +399,7 @@ describe('runGeneration', () => {
     expect(logs).toEqual(['Falta la API key de OpenRouter (configúrala en /settings)']);
   });
 
-  it('con ttsProvider y researchProvider en google usa Google AI directo y valida la key de google antes de empezar', async () => {
+  it('with ttsProvider and researchProvider set to google it uses Google AI directly and validates the Google key before starting', async () => {
     const settings = {
       ...DEFAULT_GENERATION_SETTINGS,
       providerId: 'google',
@@ -423,7 +423,7 @@ describe('runGeneration', () => {
     expect(logs).toContain(`Audio: parte 1/${calls.length} (Gemini directo, ${settings.ttsVoice})`);
   });
 
-  it('con ttsProvider=google y sin key de Google AI falla antes de investigar', async () => {
+  it('with ttsProvider=google and no Google AI key it fails before researching', async () => {
     vi.mocked(getProviderApiKey).mockReturnValueOnce(null);
     const settings = { ...DEFAULT_GENERATION_SETTINGS, ttsProvider: 'google' as const };
     const { input } = makeInput({ settings });
@@ -486,8 +486,8 @@ describe('buildLastSession', () => {
   });
 });
 
-describe('runGeneration con idioma base inglés', () => {
-  it('escribe <base>-en.md (sin español) y declara title_en/text_files.en', async () => {
+describe('runGeneration with English base language', () => {
+  it('writes <base>-en.md (no Spanish) and declares title_en/text_files.en', async () => {
     const { input } = makeInput({ baseLanguage: 'en' });
     const result = await runGeneration(input);
 
@@ -515,7 +515,7 @@ describe('runGeneration con idioma base inglés', () => {
     expect(feedNames().some((name) => name.startsWith('.tmp-'))).toBe(false);
   });
 
-  it("sin baseLanguage sigue escribiendo la sesión en español (compatibilidad)", async () => {
+  it("without baseLanguage it still writes the session in Spanish (backwards compatibility)", async () => {
     const { input } = makeInput();
     const result = await runGeneration(input);
 

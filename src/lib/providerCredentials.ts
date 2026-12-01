@@ -4,14 +4,14 @@ import { decryptSecret, encryptSecret } from './secrets';
 import { getProviderConfig } from './providers';
 import type { KeySource, ProviderCredentialSummary } from '../types/provider';
 
-/** Pista visible de una key: "…" + últimos 4 caracteres. Es lo único que se muestra en la UI. */
+/** Visible hint of a key: "…" + last 4 characters. It is the only part shown in the UI. */
 export function keyHintOf(apiKey: string): string {
   return `…${apiKey.slice(-4)}`;
 }
 
 /**
- * Servicios no LLM cuya key se gestiona desde Ajustes. Guardan su key en la misma tabla
- * cifrada `provider_credentials` que los proveedores; `envVar` es la variable de respaldo.
+ * Non-LLM services whose key is managed from Settings. They store their key in the same
+ * encrypted `provider_credentials` table as the providers; `envVar` is the fallback variable.
  */
 export interface ServiceDefinition {
   id: string;
@@ -33,7 +33,7 @@ export function getServiceDefinition(serviceId: string): ServiceDefinition | nul
   return SERVICE_CATALOG.find((service) => service.id === serviceId) ?? null;
 }
 
-/** Id válido para guardar una key: un proveedor de providers.config.json o un servicio del catálogo. */
+/** Valid id for saving a key: a provider from providers.config.json or a service from the catalog. */
 function isKnownCredentialId(id: string): boolean {
   return getProviderConfig(id) !== null || getServiceDefinition(id) !== null;
 }
@@ -45,10 +45,10 @@ function assertKnownCredentialId(id: string): void {
 }
 
 function errorMessageOf(err: unknown): string {
-  return err instanceof Error ? err.message : 'error desconocido';
+  return err instanceof Error ? err.message : 'unknown error';
 }
 
-/** Guarda (o reemplaza) la key de un proveedor o servicio para el usuario, cifrada en reposo. */
+/** Saves (or replaces) a provider's or service's key for the user, encrypted at rest. */
 export function setProviderKey(
   db: DatabaseType,
   providerId: string,
@@ -70,7 +70,7 @@ export function setProviderKey(
   ).run(userId, providerId, encryptSecret(apiKey), keyHintOf(apiKey), now, now);
 }
 
-/** Key guardada del usuario para un proveedor o servicio, descifrada; null si no hay o el id no existe. */
+/** The user's saved key for a provider or service, decrypted; null if there is none or the id does not exist. */
 export function getProviderKey(
   db: DatabaseType,
   providerId: string,
@@ -83,7 +83,7 @@ export function getProviderKey(
   return row ? decryptSecret(row.api_key_enc) : null;
 }
 
-/** Borra la key guardada del usuario. Devuelve true si había una. */
+/** Deletes the user's saved key. Returns true if there was one. */
 export function deleteProviderKey(
   db: DatabaseType,
   providerId: string,
@@ -96,7 +96,7 @@ export function deleteProviderKey(
   return result.changes > 0;
 }
 
-/** Metadatos de las keys guardadas del usuario (proveedores y servicios). Nunca incluye el secreto. */
+/** Metadata of the user's saved keys (providers and services). Never includes the secret. */
 export function listProviderCredentials(
   db: DatabaseType,
   userId: string = DEFAULT_USER_ID,
@@ -109,9 +109,9 @@ export function listProviderCredentials(
 }
 
 /**
- * Key efectiva de un servicio y de dónde sale: la guardada por el usuario (BD) gana sobre
- * la variable de entorno. Las variables de entorno del servidor SOLO aplican al propietario
- * (`default`), para que otros usuarios nunca gasten los créditos del servidor.
+ * Effective key of a service and where it comes from: the key saved by the user (DB) takes precedence over
+ * the environment variable. Server environment variables apply ONLY to the owner
+ * (`default`), so other users never spend the server's credits.
  */
 export function resolveServiceKey(
   db: DatabaseType,
@@ -124,14 +124,14 @@ export function resolveServiceKey(
     const stored = getProviderKey(db, service.id, userId);
     if (stored) return { apiKey: stored, source: 'db' };
   } catch (err) {
-    console.error(`[credentials] no se pudo leer la key guardada de ${service.id}: ${errorMessageOf(err)}`);
+    console.error(`[credentials] could not read the saved key for ${service.id}: ${errorMessageOf(err)}`);
   }
   if (!isOwnerUser(userId)) return null;
   const fromEnv = process.env[service.envVar]?.trim();
   return fromEnv ? { apiKey: fromEnv, source: 'env' } : null;
 }
 
-/** Key efectiva de un servicio (BD del usuario; entorno solo para el propietario), o null. */
+/** Effective key of a service (the user's DB; environment only for the owner), or null. */
 export function getServiceKey(
   db: DatabaseType,
   serviceId: string,

@@ -1,12 +1,12 @@
 /**
- * Preferencias del usuario: idioma base de la interfaz y del texto de referencia.
+ * User preferences: base language of the UI and of the reference text.
  *
- * - GET  → { baseLanguage } resuelto de app_settings (con sesión) o de la cookie germar_lang.
- * - PUT  → valida { baseLanguage: 'es' | 'en' }, lo guarda si hay usuario y SIEMPRE deja la
- *          cookie germar_lang, para que /login (sin sesión) recuerde la elección.
+ * - GET  → { baseLanguage } resolved from app_settings (with a session) or from the germar_lang cookie.
+ * - PUT  → validates { baseLanguage: 'es' | 'en' }, saves it if there is a user, and ALWAYS sets the
+ *          germar_lang cookie, so that /login (no session) remembers the choice.
  *
- * La ruta es pública en el middleware (se usa desde /login). Sin sesión no se toca la base
- * de datos ni se devuelve ningún dato de usuario: solo la cookie o el valor por defecto.
+ * The route is public in the middleware (it is used from /login). Without a session the database
+ * is not touched and no user data is returned: only the cookie or the default value.
  */
 import type { APIRoute } from 'astro';
 import { isRecord, jsonError, methodNotAllowed } from '../../lib/api';
@@ -31,9 +31,9 @@ function json(body: unknown, status = 200): Response {
 }
 
 /**
- * ¿Se puede persistir en la BD? Con sesión (google/auth0) siempre. En instalaciones
- * locales de un solo usuario (basic/none) también, con el propietario implícito.
- * En 'google' sin sesión NO: solo se escribe la cookie.
+ * Can it be persisted in the DB? With a session (google/auth0) always. In single-user local installs
+ * (basic/none) too, with the implicit owner.
+ * In 'google' without a session NO: only the cookie is written.
  */
 function canPersist(locals: App.Locals | undefined): boolean {
   if (locals?.user) return true;
@@ -72,12 +72,12 @@ export const PUT: APIRoute = async ({ request, locals, cookies }) => {
       saved = saveUserPreferences(getDb(), userId, { baseLanguage }).baseLanguage;
     } catch (err) {
       if (err instanceof PreferenceValidationError) return jsonError(400, err.message);
-      console.error('[preferences] no se pudieron guardar las preferencias:', err);
+      console.error('[preferences] could not save the preferences:', err);
       return jsonError(500, 'Failed to save preferences');
     }
   }
 
-  // Siempre la cookie: /login no tiene sesión y debe conservar la elección.
+  // Always the cookie: /login has no session and must keep the choice.
   cookies.set(LANG_COOKIE, saved, languageCookieAttributes());
   return json({ baseLanguage: saved });
 };

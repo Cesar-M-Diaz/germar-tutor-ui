@@ -29,7 +29,7 @@ vi.mock('ai', async (importOriginal) => {
   const actual = await importOriginal<typeof import('ai')>();
   return { ...actual, generateText: vi.fn() };
 });
-// Las pruebas no abren la base de datos: las claves de Tavily y Google se controlan por mock.
+// The tests do not open the database: the Tavily and Google keys are controlled by a mock.
 vi.mock('../../../src/lib/database', () => ({ getDb: vi.fn(() => ({})) }));
 vi.mock('../../../src/lib/providerCredentials', () => ({ getProviderKey: vi.fn(() => null) }));
 vi.mock('../../../src/lib/providers', () => ({ getProviderApiKey: vi.fn(() => null) }));
@@ -100,7 +100,7 @@ function articleHtml(title = 'Titular de prueba'): string {
 beforeEach(() => {
   vi.mocked(lookup).mockReset();
   vi.mocked(lookup).mockResolvedValue([{ address: '93.184.216.34', family: 4 }] as never);
-  // Sin buscadores opcionales salvo que cada prueba los configure.
+  // No optional search backends unless each test configures them.
   vi.stubEnv('TAVILY_API_KEY', '');
   vi.stubEnv('SEARXNG_URL', '');
   vi.mocked(getProviderKey).mockReset();
@@ -114,7 +114,7 @@ afterEach(() => {
 });
 
 describe('parseBingNewsRss', () => {
-  it('extrae la URL real del parámetro url del enlace apiclick y el medio de News:Source', () => {
+  it('extracts the real URL from the url parameter of the apiclick link and the News:Source outlet', () => {
     const results = parseBingNewsRss(BING_XML);
     expect(results).toHaveLength(1);
     expect(results[0]).toEqual({
@@ -128,7 +128,7 @@ describe('parseBingNewsRss', () => {
 });
 
 describe('parseGoogleNewsRss', () => {
-  it('quita el sufijo " - Medio" del título y usa el elemento source como medio', () => {
+  it('strips the " - Medio" suffix from the title and uses the source element as the outlet', () => {
     const results = parseGoogleNewsRss(GOOGLE_XML);
     expect(results.map((r) => [r.title, r.outlet, r.url])).toEqual([
       ['Inkling 2 Mini llega a los portátiles', 'Example Medio', 'https://news.google.com/rss/articles/CBMiABC?oc=5'],
@@ -151,7 +151,7 @@ describe('resolveBingLink', () => {
 });
 
 describe('filterRecent', () => {
-  it('conserva la ventana de 4 días hasta 2 días después de la fecha de sesión, y las noticias sin fecha', () => {
+  it('keeps the 4-day window up to 2 days after the session date, and news without a date', () => {
     const make = (publishedAt: string | null): NewsResult => ({
       title: publishedAt ?? 'sin fecha',
       outlet: 'M',
@@ -161,13 +161,13 @@ describe('filterRecent', () => {
     });
     const kept = filterRecent(
       [
-        make('2026-11-26T08:00:00.000Z'), // dentro
-        make('2026-11-20T00:00:00.000Z'), // demasiado antigua
-        make('2026-11-22T12:00:00.000Z'), // fuera de 4 días
-        make('2026-11-23T12:00:00.000Z'), // justo dentro
-        make(null), // sin fecha: se conserva
-        make('2026-11-28T10:00:00.000Z'), // futuro cercano
-        make('2026-11-30T00:00:00.000Z'), // demasiado futura
+        make('2026-11-26T08:00:00.000Z'), // inside
+        make('2026-11-20T00:00:00.000Z'), // too old
+        make('2026-11-22T12:00:00.000Z'), // outside the 4-day window
+        make('2026-11-23T12:00:00.000Z'), // just inside
+        make(null), // no date: kept
+        make('2026-11-28T10:00:00.000Z'), // near future
+        make('2026-11-30T00:00:00.000Z'), // too far in the future
       ],
       '2026-11-27',
     ).map((r) => r.publishedAt);
@@ -209,7 +209,7 @@ describe('isPrivateAddress and assertSafeUrl (SSRF guard)', () => {
     await expect(assertSafeUrl(raw, async () => ['93.184.216.34'])).rejects.toThrow();
   });
 
-  it('rechaza un host que resuelve a una dirección privada o si alguna de sus direcciones lo es', async () => {
+  it('rejects a host that resolves to a private address, or if any of its addresses is private', async () => {
     await expect(assertSafeUrl('https://intranet.example/', async () => ['10.1.2.3'])).rejects.toThrow(/privado/);
     await expect(
       assertSafeUrl('https://mixed.example/', async () => ['93.184.216.34', '192.168.0.9']),
@@ -226,7 +226,7 @@ describe('isPrivateAddress and assertSafeUrl (SSRF guard)', () => {
     await expect(assertSafeUrl(raw, async () => ['93.184.216.34'])).resolves.toBeInstanceOf(URL);
   });
 
-  it('usa dns.lookup por defecto para hosts con nombre', async () => {
+  it('uses dns.lookup by default for named hosts', async () => {
     await expect(assertSafeUrl('https://www.example.com/')).resolves.toBeInstanceOf(URL);
     expect(lookup).toHaveBeenCalledWith('www.example.com', expect.objectContaining({ all: true }));
   });
@@ -248,7 +248,7 @@ describe('isPrivateAddress and assertSafeUrl (SSRF guard)', () => {
 });
 
 describe('extractReadableText and decodeEntities', () => {
-  it('prefiere <article>, descarta script, style, nav y footer, y decodifica entidades', () => {
+  it('prefers <article>, discards script, style, nav and footer, and decodes entities', () => {
     const text = extractReadableText(articleHtml());
     expect(text).toContain('El nuevo modelo de lenguaje funciona en portátiles');
     expect(text).toContain('Segundo párrafo con espacios & una cita "clave".');
@@ -258,8 +258,8 @@ describe('extractReadableText and decodeEntities', () => {
     expect(text).not.toMatch(/ {2}/);
   });
 
-  it('sin <article> usa el clúster más denso de párrafos (separado por mucho marcado)', () => {
-    // Más de 1500 caracteres de marcado sin párrafos separan los dos clústeres.
+  it('without <article> it uses the densest cluster of paragraphs (separated by a lot of markup)', () => {
+    // More than 1500 characters of markup without paragraphs separate the two clusters.
     const filler = `<div class="ads">${'<span>publicidad</span>'.repeat(120)}</div>`;
     const html = `<html><body>
       <p>Anuncio breve que no forma parte del texto principal de la noticia.</p>
@@ -275,7 +275,7 @@ describe('extractReadableText and decodeEntities', () => {
     expect(text).not.toContain('Anuncio breve');
   });
 
-  it('trunca a 6000 caracteres en un límite de palabra', () => {
+  it('truncates to 6000 characters at a word boundary', () => {
     const html = `<article><p>${'palabra '.repeat(2000)}</p></article>`;
     const text = extractReadableText(html);
     expect(text.length).toBeLessThanOrEqual(MAX_ARTICLE_CHARS);
@@ -283,7 +283,7 @@ describe('extractReadableText and decodeEntities', () => {
     expect(text.endsWith('palabra')).toBe(true);
   });
 
-  it('decodifica entidades con nombre y numéricas, una sola vez', () => {
+  it('decodes named and numeric entities, only once', () => {
     expect(decodeEntities('&amp;amp; &lt;b&gt; &#252; &#x00DF; &unknown; &#99999999;')).toBe(
       '&amp; <b> ü ß &unknown; &#99999999;',
     );
@@ -291,7 +291,7 @@ describe('extractReadableText and decodeEntities', () => {
 });
 
 describe('fetchArticle', () => {
-  it('descarga el HTML sin seguir redirecciones solo, valida cada salto y devuelve título y texto', async () => {
+  it('downloads the HTML without following redirects on its own, validates each hop and returns title and text', async () => {
     const fetchMock = vi
       .fn()
       .mockResolvedValueOnce(redirect('https://cdn.example.com/articulo'))
@@ -307,17 +307,17 @@ describe('fetchArticle', () => {
     expect(fetchMock.mock.calls[0][1].headers['User-Agent']).toBe('germar-tutor/1.0 (+personal news reader)');
   });
 
-  it('rechaza una redirección hacia una dirección interna', async () => {
+  it('rejects a redirect to an internal address', async () => {
     vi.stubGlobal('fetch', vi.fn().mockResolvedValueOnce(redirect('http://169.254.169.254/latest/meta-data')));
     await expect(fetchArticle('https://www.example.com/a')).rejects.toThrow(/privado/);
   });
 
-  it('rechaza tipos de contenido que no son texto', async () => {
+  it('rejects content types that are not text', async () => {
     vi.stubGlobal('fetch', vi.fn().mockResolvedValueOnce(htmlResponse('%PDF-1.7', 'application/pdf')));
     await expect(fetchArticle('https://www.example.com/a.pdf')).rejects.toThrow(/Tipo de contenido/);
   });
 
-  it('corta el cuerpo a MAX_ARTICLE_BYTES (1 MB) sin leer el resto', async () => {
+  it('cuts the body at MAX_ARTICLE_BYTES (1 MB) without reading the rest', async () => {
     let pulled = 0;
     const chunk = new Uint8Array(64 * 1024).fill(0x61); // 'a'
     const body = new ReadableStream<Uint8Array>({
@@ -336,14 +336,14 @@ describe('fetchArticle', () => {
     expect(article.text.length).toBeLessThanOrEqual(MAX_ARTICLE_CHARS);
   });
 
-  it('informa del estado HTTP de error', async () => {
+  it('reports the HTTP error status', async () => {
     vi.stubGlobal('fetch', vi.fn().mockResolvedValueOnce(new Response('no', { status: 404 })));
     await expect(fetchArticle('https://www.example.com/missing')).rejects.toThrow('HTTP 404');
   });
 });
 
 describe('searchNews', () => {
-  it('usa Bing News y no consulta Google si Bing trae resultados recientes', async () => {
+  it('uses Bing News and does not query Google if Bing returns recent results', async () => {
     const fetchMock = vi.fn().mockResolvedValueOnce(feedResponse(BING_XML));
     vi.stubGlobal('fetch', fetchMock);
     const logs: string[] = [];
@@ -358,7 +358,7 @@ describe('searchNews', () => {
     expect(url).toContain('https://www.bing.com/news/search?q=LLM%20hardware&format=rss&setlang=es');
   });
 
-  it('cae a Google News si Bing responde con error', async () => {
+  it('falls back to Google News if Bing answers with an error', async () => {
     const fetchMock = vi
       .fn()
       .mockResolvedValueOnce(new Response('down', { status: 503 }))
@@ -374,7 +374,7 @@ describe('searchNews', () => {
     expect(url).toContain('https://news.google.com/rss/search?q=KI%20Modelle+when:3d&hl=de&gl=DE&ceid=DE:de');
   });
 
-  it('cae a Google News si Bing no devuelve nada reciente', async () => {
+  it('falls back to Google News if Bing returns nothing recent', async () => {
     const fetchMock = vi
       .fn()
       .mockResolvedValueOnce(feedResponse(EMPTY_XML))
@@ -412,7 +412,7 @@ describe('researchTopic', () => {
 
   const toolOptions = { toolCallId: 'call', messages: [] };
 
-  it('ejecuta las herramientas que pide el modelo y registra solo las fuentes leídas', async () => {
+  it('runs the tools the model asks for and logs only the sources that were read', async () => {
     stubWebWithOneArticle();
     vi.mocked(generateText).mockImplementationOnce(async (options: any) => {
       await options.tools.searchNews.execute({ query: 'LLM hardware', language: 'es' }, toolOptions);
@@ -448,7 +448,7 @@ describe('researchTopic', () => {
     expect(call.prompt).toContain('Enfoque en hardware de consumo.');
   });
 
-  it('lanza un error en español si ninguna fuente pudo leerse', async () => {
+  it('throws an error in Spanish if no source could be read', async () => {
     stubWebWithOneArticle();
     vi.mocked(generateText).mockResolvedValueOnce({ text: 'Sin datos.' } as never);
     await expect(
@@ -456,7 +456,7 @@ describe('researchTopic', () => {
     ).rejects.toThrow('No se encontraron noticias recientes para el tema');
   });
 
-  it('usa el texto de los artículos como notas si el modelo no escribió notas', async () => {
+  it('uses the article text as notes if the model wrote no notes', async () => {
     stubWebWithOneArticle();
     vi.mocked(generateText).mockImplementationOnce(async (options: any) => {
       await options.tools.readArticle.execute({ url: 'https://www.example.com/noticia?id=1' }, toolOptions);
@@ -466,7 +466,7 @@ describe('researchTopic', () => {
     expect(result.notes).toContain('El nuevo modelo de lenguaje');
   });
 
-  it('aborta si la señal se cancela durante la investigación', async () => {
+  it('aborts if the signal is cancelled during research', async () => {
     stubWebWithOneArticle();
     const controller = new AbortController();
     vi.mocked(generateText).mockImplementationOnce(async (options: any) => {
@@ -481,7 +481,7 @@ describe('researchTopic', () => {
 });
 
 describe('renderResearchLog', () => {
-  it('lista consultas, fuentes (título, medio, fecha, URL) y notas', () => {
+  it('lists queries, sources (title, outlet, date, URL) and notes', () => {
     const log = renderResearchLog({
       sessionDate: '2026-11-27',
       topicName: 'LLM Hardware',
@@ -520,7 +520,7 @@ describe('RSS entity decoding (regression)', () => {
 });
 
 // ---------------------------------------------------------------------------
-// Tavily (búsqueda y Extract), SearXNG y registro de buscadores
+// Tavily (search and Extract), SearXNG and the search backend registry
 // ---------------------------------------------------------------------------
 
 const TAVILY_KEY = 'tvly-test-123';
@@ -552,7 +552,7 @@ function jsonResponse(body: unknown, status = 200): Response {
 }
 
 describe('Tavily Search', () => {
-  it('envía la petición documentada y mapea los resultados al formato de noticias', async () => {
+  it('sends the documented request and maps the results to the news format', async () => {
     const fetchMock = vi.fn().mockResolvedValueOnce(
       jsonResponse({
         results: [
@@ -610,7 +610,7 @@ describe('Tavily Search', () => {
     });
   });
 
-  it('un 401 desactiva Tavily para toda la investigación, avisa una sola vez y cae a SearXNG', async () => {
+  it('a 401 disables Tavily for the whole research, warns only once and falls back to SearXNG', async () => {
     vi.mocked(getProviderKey).mockReturnValue(TAVILY_KEY);
     vi.stubEnv('SEARXNG_URL', 'http://localhost:8888');
     const fetchMock = vi.fn(async (input: string | URL) => {
@@ -646,7 +646,7 @@ describe('Tavily Search', () => {
     expect(result.backends).toEqual({ search: ['searxng'], read: ['fetch'] });
   });
 
-  it('un error transitorio (429) solo salta ese buscador: Tavily sigue activo para la siguiente búsqueda', async () => {
+  it('a transient error (429) only skips that backend: Tavily stays active for the next search', async () => {
     const fetchMock = vi
       .fn()
       .mockResolvedValueOnce(new Response('{"detail":"blocked"}', { status: 429 }))
@@ -676,7 +676,7 @@ describe('Tavily Search', () => {
     expect(logs).toContain('Tavily falló (Tavily HTTP 429); probando el siguiente buscador');
   });
 
-  it('la clave guardada en la base de datos tiene prioridad sobre TAVILY_API_KEY; si la consulta falla, se usa el entorno', async () => {
+  it('the key stored in the database takes priority over TAVILY_API_KEY; if the query fails, the environment is used', async () => {
     vi.stubEnv('TAVILY_API_KEY', 'tvly-desde-entorno');
     const fetchMock = vi.fn(async (input: string | URL, _init?: any) =>
       String(input).startsWith('https://api.tavily.com/') ? jsonResponse({ results: [] }) : feedResponse(EMPTY_XML),
@@ -696,8 +696,8 @@ describe('Tavily Search', () => {
   });
 });
 
-describe('Tavily Extract en readArticle', () => {
-  it('usa Tavily Extract primero: nuestro servidor no descarga la URL', async () => {
+describe('Tavily Extract in readArticle', () => {
+  it('uses Tavily Extract first: our server does not download the URL', async () => {
     vi.mocked(getProviderKey).mockReturnValue(TAVILY_KEY);
     const fetchMock = vi.fn(async (input: string | URL, _init?: any) => {
       if (String(input) === 'https://api.tavily.com/extract') {
@@ -739,7 +739,7 @@ describe('Tavily Extract en readArticle', () => {
     expect(logs.some((line) => line.startsWith('Leído: example.com') && line.endsWith('tavily-extract)'))).toBe(true);
   });
 
-  it('si Tavily Extract falla para una URL, descarga directa con la guardia SSRF', async () => {
+  it('if Tavily Extract fails for a URL, downloads it directly with the SSRF guard', async () => {
     vi.mocked(getProviderKey).mockReturnValue(TAVILY_KEY);
     const fetchMock = vi.fn(async (input: string | URL) => {
       const url = String(input);
@@ -770,7 +770,7 @@ describe('Tavily Extract en readArticle', () => {
     expect(logs.some((line) => line.startsWith('Tavily: key inválida'))).toBe(false);
   });
 
-  it('no envía a Tavily las URLs internas: la guardia SSRF responde antes', async () => {
+  it('does not send internal URLs to Tavily: the SSRF guard answers first', async () => {
     vi.mocked(getProviderKey).mockReturnValue(TAVILY_KEY);
     const fetchMock = vi.fn();
     vi.stubGlobal('fetch', fetchMock);
@@ -788,8 +788,8 @@ describe('Tavily Extract en readArticle', () => {
   });
 });
 
-describe('Claves y registro de buscadores', () => {
-  it('la clave de Tavily no aparece en logs, resultados de herramientas ni en el registro', async () => {
+describe('Keys and search backend registry', () => {
+  it('the Tavily key does not appear in logs, tool results or the registry', async () => {
     const secret = 'tvly-CLAVE-SECRETA-987654';
     vi.mocked(getProviderKey).mockReturnValue(secret);
     const fetchMock = vi.fn(async (input: string | URL) => {
@@ -829,7 +829,7 @@ describe('Claves y registro de buscadores', () => {
     expect(everything).not.toContain('CLAVE-SECRETA');
   });
 
-  it('el registro indica los buscadores que dieron resultados y la lectura usada', () => {
+  it('the registry shows the backends that returned results and the read used', () => {
     const log = renderResearchLog({
       sessionDate: '2026-11-27',
       topicName: 'LLM Hardware',
@@ -847,7 +847,7 @@ describe('Claves y registro de buscadores', () => {
 });
 
 describe('SearXNG', () => {
-  it('mapea los resultados, descarta URLs no http, deduplica con la copia fechada y no pide categorías', async () => {
+  it('maps the results, discards non-http URLs, deduplicates against the dated copy and does not request categories', async () => {
     const fetchMock = vi.fn().mockResolvedValueOnce(
       jsonResponse({
         query: 'LLM hardware',
@@ -913,7 +913,7 @@ describe('SearXNG', () => {
     expect(endpoint.searchParams.has('categories')).toBe(false);
   });
 
-  it('si SearXNG no responde (conexión rechazada), cae a Bing News por RSS', async () => {
+  it('if SearXNG does not answer (connection refused), it falls back to Bing News via RSS', async () => {
     const fetchMock = vi
       .fn()
       .mockRejectedValueOnce(new TypeError('fetch failed'))
@@ -933,7 +933,7 @@ describe('SearXNG', () => {
     expect(String(fetchMock.mock.calls[1][0])).toContain('https://www.bing.com/news/search');
   });
 
-  it('sin clave de Tavily, SearXNG va antes que Bing; Bing solo se consulta si SearXNG no aporta nada reciente', async () => {
+  it('without a Tavily key, SearXNG goes before Bing; Bing is only queried if SearXNG yields nothing recent', async () => {
     const fetchMock = vi
       .fn()
       .mockResolvedValueOnce(jsonResponse({ results: [] }))
@@ -953,7 +953,7 @@ describe('SearXNG', () => {
     ]);
   });
 
-  it('sin SEARXNG_URL el buscador se omite por completo', async () => {
+  it('without SEARXNG_URL the backend is skipped entirely', async () => {
     const fetchMock = vi.fn().mockResolvedValueOnce(feedResponse(BING_XML));
     vi.stubGlobal('fetch', fetchMock);
 
@@ -964,7 +964,7 @@ describe('SearXNG', () => {
     expect(String(fetchMock.mock.calls[0][0])).toContain('https://www.bing.com/news/search');
   });
 
-  it('una SEARXNG_URL que no es http(s) se ignora con un aviso', async () => {
+  it('a SEARXNG_URL that is not http(s) is ignored with a warning', async () => {
     vi.stubEnv('SEARXNG_URL', 'ftp://localhost:8888');
     const fetchMock = vi.fn().mockResolvedValueOnce(feedResponse(BING_XML));
     vi.stubGlobal('fetch', fetchMock);
@@ -981,7 +981,7 @@ describe('SearXNG', () => {
   });
 });
 
-describe('researchWithGoogle y researchTopic con Google Search Grounding + URL Context', () => {
+describe('researchWithGoogle and researchTopic with Google Search Grounding + URL Context', () => {
   const TOPIC: GenerationTopic = {
     id: 'topic-google',
     name: 'Política en Alemania',
@@ -1021,7 +1021,7 @@ describe('researchWithGoogle y researchTopic con Google Search Grounding + URL C
     });
   }
 
-  it('envía x-goog-api-key, activa google_search + url_context, ignora thoughts y extrae fuentes y consultas', async () => {
+  it('sends x-goog-api-key, enables google_search + url_context, ignores thoughts and extracts sources and queries', async () => {
     const fetchMock = vi.fn().mockResolvedValueOnce(googleGroundingResponse());
     vi.stubGlobal('fetch', fetchMock);
     const logs: string[] = [];
@@ -1053,7 +1053,7 @@ describe('researchWithGoogle y researchTopic con Google Search Grounding + URL C
     expect(result.backends).toEqual({ search: ['google-search'], read: ['google-url-context'] });
   });
 
-  it('falla si Google no devuelve fuentes verificables', async () => {
+  it('fails if Google returns no verifiable sources', async () => {
     vi.stubGlobal(
       'fetch',
       vi.fn().mockResolvedValueOnce(
@@ -1074,7 +1074,7 @@ describe('researchWithGoogle y researchTopic con Google Search Grounding + URL C
     ).rejects.toThrow(/no encontró fuentes recientes verificables/);
   });
 
-  it('en modo researchProvider="google" exige key de Google AI', async () => {
+  it('in researchProvider="google" mode it requires a Google AI key', async () => {
     vi.mocked(getProviderApiKey).mockReturnValueOnce(null);
 
     await expect(
@@ -1088,7 +1088,7 @@ describe('researchWithGoogle y researchTopic con Google Search Grounding + URL C
     ).rejects.toThrow(/Falta la API key de Google AI/);
   });
 
-  it('en modo researchProvider="auto" usa Google Search si hay key de Google y no hay Tavily', async () => {
+  it('in researchProvider="auto" mode it uses Google Search when there is a Google key and no Tavily key', async () => {
     vi.mocked(getProviderApiKey).mockReturnValueOnce('AIzaSy-auto-key');
     vi.mocked(getProviderKey).mockReturnValueOnce(null);
     const fetchMock = vi.fn().mockResolvedValueOnce(googleGroundingResponse());
@@ -1108,7 +1108,7 @@ describe('researchWithGoogle y researchTopic con Google Search Grounding + URL C
     expect(generateText).not.toHaveBeenCalled();
   });
 
-  it('en modo researchProvider="auto" cae al bucle estándar si Google Search falla', async () => {
+  it('in researchProvider="auto" mode it falls back to the standard loop if Google Search fails', async () => {
     vi.mocked(getProviderApiKey).mockReturnValueOnce('AIzaSy-auto-key');
     vi.mocked(getProviderKey).mockReturnValueOnce(null);
     vi.mocked(lookup).mockResolvedValue([{ address: '93.184.216.34', family: 4 }] as never);

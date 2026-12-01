@@ -1,6 +1,6 @@
 /**
- * Prompt de sistema del tutor. El idioma base decide en qué idioma explica y en qué
- * idioma está el texto de referencia (el alemán siempre es el que se estudia).
+ * Tutor system prompt. The base language decides which language it explains in and which
+ * language the reference text is in (German is always the language being studied).
  */
 import type { BaseLanguage } from './preferences';
 
@@ -8,15 +8,15 @@ interface SessionContext {
   contentDe: string | null;
   contentEs?: string | null;
   contentEn?: string | null;
-  /** Idioma base del usuario. Por defecto 'es' (comportamiento histórico). */
+  /** User's base language. Defaults to 'es' (historical behaviour). */
   baseLanguage?: BaseLanguage;
 }
 
-/** Límite por columna de texto embebido en el prompt del tutor. */
+/** Per-column limit for text embedded in the tutor prompt. */
 export const MAX_TEXT_CHARS = 6000;
 const TRUNCATION_MARKER = '\n[...texto truncado por longitud...]';
 
-/** Acota un texto al límite por columna; null/undefined → placeholder. */
+/** Caps a text at the per-column limit; null/undefined → placeholder. */
 export function truncateText(
   text: string | null | undefined,
   placeholder = '(texto no disponible)',
@@ -67,7 +67,7 @@ export function buildSystemPrompt(context: SessionContext): string {
 
   if (baseLanguage === 'en') {
     const germanText = truncateText(context.contentDe, '(text not available)');
-    // Las sesiones antiguas no tienen texto inglés: se usa el español como referencia.
+    // Older sessions have no English text: Spanish is used as the reference instead.
     const reference = truncateText(
       context.contentEn ?? context.contentEs,
       '(text not available)',

@@ -22,7 +22,7 @@ const lang = resolveRequestLanguage({
   isAuthenticated: Boolean(Astro.locals.user),
 });
 
-/** Los badges no crecen sin límite: 99+ mantiene la cabecera estable. */
+/** Badges do not grow without limit: 99+ keeps the header stable. */
 const badgeLabel = (count: number) => (count > 99 ? '99+' : String(count));
 ---
 

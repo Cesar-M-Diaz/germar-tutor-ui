@@ -20,7 +20,7 @@ const ORIGINAL_FETCH = globalThis.fetch;
 let dataDir: string;
 
 beforeEach(() => {
-  // La BD de proveedores vive en un directorio temporal: nunca tocar la BD real.
+  // The providers DB lives in a temporary directory: never touch the real DB.
   dataDir = fs.mkdtempSync(path.join(os.tmpdir(), 'settings-providers-'));
   process.env.DATA_DIR = dataDir;
   process.env.SECRETS_KEY = 'settings-providers-test-key';
@@ -40,7 +40,7 @@ afterEach(() => {
   vi.restoreAllMocks();
 });
 
-/** Contexto mínimo de APIRoute: los handlers solo usan request y params. */
+/** Minimal APIRoute context: the handlers only use request and params. */
 function ctx(request: Request, providerId?: string): any {
   return { request, params: { providerId } };
 }
@@ -81,7 +81,7 @@ interface Call {
   init: RequestInit;
 }
 
-/** Simula el proveedor: cada endpoint responde con su handler, y se registran las llamadas. */
+/** Simulates the provider: each endpoint answers with its handler, and the calls are recorded. */
 function mockProvider(handlers: { models?: () => Response; chat?: () => Response; key?: () => Response } = {}): Call[] {
   const calls: Call[] = [];
   vi.spyOn(globalThis, 'fetch').mockImplementation(async (input, init) => {
@@ -99,7 +99,7 @@ function modelCalls(calls: Call[]): Call[] {
   return calls.filter((c) => c.url.endsWith('/models'));
 }
 
-/** La key nunca debe aparecer en ninguna respuesta. */
+/** The key must never appear in any response. */
 function expectNoKey(text: string): void {
   expect(text).not.toContain(KEY);
 }
@@ -217,7 +217,7 @@ describe('PUT /api/settings/providers/:providerId', () => {
     await putKey('opencode-go', KEY);
     await fetchProviderModels('opencode-go');
 
-    // Tras guardar, la lista se vuelve a pedir y ya usa la key guardada (no la del entorno).
+    // After saving, the list is requested again and now uses the saved key (not the one from the environment).
     expect(modelCalls(calls)).toHaveLength(2);
     expect(new Headers(modelCalls(calls)[1].init.headers).get('authorization')).toBe(`Bearer ${KEY}`);
   });
@@ -299,7 +299,7 @@ describe('PUT /api/settings/providers/:providerId', () => {
     expect(JSON.parse(text).error).toBe('No se pudo guardar el token');
     expect(text).not.toContain('SECRETS_KEY');
     expectNoKey(text);
-    // El detalle sí queda en el log del servidor, pero sin la key.
+    // The detail does reach the server log, but without the key.
     const logged = vi.mocked(console.error).mock.calls.map((args) => args.map(String).join(' ')).join('\n');
     expect(logged).toContain('SECRETS_KEY');
     expect(logged).not.toContain(KEY);
@@ -508,7 +508,7 @@ const TAVILY_KEY = 'tvly-test-0123456789abcdefwxyz';
 const TAVILY_URL = 'https://api.tavily.com/search';
 const TAVILY_DESCRIPTION = 'Búsqueda web de noticias para la generación';
 
-/** Simula Tavily: registra cada llamada y responde con `respond`. */
+/** Simulates Tavily: records each call and answers with `respond`. */
 function mockTavily(respond: () => Response): Call[] {
   const calls: Call[] = [];
   vi.spyOn(globalThis, 'fetch').mockImplementation(async (input, init) => {

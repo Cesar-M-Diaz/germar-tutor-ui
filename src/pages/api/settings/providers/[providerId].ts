@@ -19,20 +19,20 @@ interface KeyLimits {
   max: number;
 }
 
-/** Tokens de proveedores de IA: entre 10 y 500 caracteres. */
+/** AI provider tokens: between 10 and 500 characters. */
 const PROVIDER_KEY_LIMITS: KeyLimits = { min: 10, max: 500 };
-/** Tokens de servicios (las keys de Tavily son cortas): entre 10 y 200 caracteres. */
+/** Service tokens (Tavily keys are short): between 10 and 200 characters. */
 const SERVICE_KEY_LIMITS: KeyLimits = { min: 10, max: 200 };
 
-/** Solo JSON: el cuerpo de PUT/POST nunca se interpreta como otro formato. */
+/** JSON only: the PUT/POST body is never interpreted as another format. */
 function isJsonRequest(request: Request): boolean {
   const mediaType = (request.headers.get('content-type') ?? '').split(';')[0].trim().toLowerCase();
   return mediaType === 'application/json';
 }
 
 /**
- * Resuelve el destino del path: un servicio del catálogo (siempre configurable) o un
- * proveedor de IA habilitado. Si no existe o no es configurable, devuelve la respuesta de error.
+ * Resolves the target of the path: a catalog service (always configurable) or an
+ * enabled AI provider. If it does not exist or is not configurable, it returns the error response.
  */
 function findConfigurable(
   providerId: string | undefined,
@@ -47,7 +47,7 @@ function findConfigurable(
   return { id: config.id, limits: PROVIDER_KEY_LIMITS };
 }
 
-/** Guarda la key (cifrada) del usuario y devuelve el estado del proveedor o servicio, nunca la key. */
+/** Saves the user's (encrypted) key and returns the status of the provider or service, never the key. */
 export const PUT: APIRoute = async ({ params, request, locals }) => {
   if (!isJsonRequest(request)) return jsonError(415, 'Content-Type debe ser application/json');
   const target = findConfigurable(params.providerId);
@@ -75,7 +75,7 @@ export const PUT: APIRoute = async ({ params, request, locals }) => {
   try {
     setProviderKey(getDb(), target.id, apiKey, userId);
   } catch (err) {
-    // El detalle (p. ej. SECRETS_KEY ausente) queda en el log del servidor, no en la respuesta.
+    // The detail (e.g. SECRETS_KEY missing) goes to the server log, not to the response.
     console.error('[settings] PUT provider key error:', err);
     return jsonError(500, 'No se pudo guardar el token');
   }
@@ -88,7 +88,7 @@ export const PUT: APIRoute = async ({ params, request, locals }) => {
   });
 };
 
-/** Borra la key guardada del usuario desde la UI. */
+/** Deletes the user's saved key from the UI. */
 export const DELETE: APIRoute = ({ params, locals }) => {
   const target = findConfigurable(params.providerId);
   if (target instanceof Response) return target;

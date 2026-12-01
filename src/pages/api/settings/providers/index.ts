@@ -3,7 +3,7 @@ import { requestUser } from '../../../../lib/auth/user';
 import { listProviderSettings } from '../../../../lib/providers';
 import { jsonError, methodNotAllowed } from '../../../../lib/api';
 
-/** Catálogo de Ajustes (proveedores de IA y servicios) con el estado de cada key del usuario. Nunca devuelve la key. */
+/** Settings catalog (AI providers and services) with the status of each of the user's keys. Never returns the key. */
 export const GET: APIRoute = ({ locals }) => {
   try {
     const { userId } = requestUser(locals);

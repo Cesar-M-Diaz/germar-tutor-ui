@@ -51,9 +51,9 @@ const isRouteActive = (pathname: string, href: string) =>
   href === '/' ? pathname === '/' : pathname === href || pathname.startsWith(`${href}/`);
 
 /**
- * Navegación inferior exclusiva de móvil (< lg): 4 rutas principales de estudio al
- * alcance del pulgar y un menú "Más" con Generación, Ajustes, Admin y Cuenta.
- * En escritorio (lg+) está oculta (`lg:hidden`) y manda la barra superior de Layout.astro.
+ * Bottom navigation, mobile only (< lg): 4 main study routes within thumb reach,
+ * plus a "Más" menu that holds Generación, Ajustes, Admin and Cuenta.
+ * On desktop (lg+) it is hidden (`lg:hidden`) and the top bar in Layout.astro takes over.
  */
 export function MobileNavBar({ lang, pathname, dueCount, user }: MobileNavBarProps) {
   const [moreOpen, setMoreOpen] = useState(false);

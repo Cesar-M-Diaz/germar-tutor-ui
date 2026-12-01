@@ -1,6 +1,6 @@
 /**
- * Inicio de sesión con Auth0: OAuth 2.0 / OIDC con PKCE S256 (arctic) y reglas de acceso.
- * Soporta registro abierto (`ALLOW_PUBLIC_SIGNUP=1`) o lista de correos (`ALLOWED_EMAILS`).
+ * Sign-in with Auth0: OAuth 2.0 / OIDC with PKCE S256 (arctic) and access rules.
+ * Supports open signup (`ALLOW_PUBLIC_SIGNUP=1`) or an email list (`ALLOWED_EMAILS`).
  */
 import { Auth0, decodeIdToken, generateCodeVerifier, generateState } from 'arctic';
 import type { APIContext } from 'astro';
@@ -37,7 +37,7 @@ export interface Auth0LoginConfig extends Auth0Settings {
   redirectUri: string;
 }
 
-/** Paso 1: URL de autorización de Auth0 con state y PKCE S256. */
+/** Step 1: Auth0 authorization URL with state and PKCE S256. */
 export function startAuth0Login(
   config: Pick<Auth0LoginConfig, 'domain' | 'clientId' | 'clientSecret' | 'redirectUri'>,
   options: { screenHint?: 'signup' | 'login' } = {},
@@ -55,8 +55,8 @@ function nonEmptyString(value: unknown): string | null {
 }
 
 /**
- * Valida los claims del ID token emitido por Auth0 (llega directo por TLS desde
- * `/oauth/token` autenticado con client_secret, OIDC Core §3.1.3.7).
+ * Validates the claims of the ID token issued by Auth0 (it arrives directly over TLS from
+ * `/oauth/token`, authenticated with client_secret, OIDC Core §3.1.3.7).
  */
 export function verifyAuth0IdTokenClaims(
   claims: Record<string, unknown>,
@@ -83,7 +83,7 @@ export function verifyAuth0IdTokenClaims(
   };
 }
 
-/** Decide si el correo tiene acceso según política de registro abierto / lista permitida / propietario. */
+/** Decides whether the email has access under the open-signup / allowlist / owner policy. */
 export function isAuth0EmailAllowed(
   email: string,
   config: Pick<Auth0Settings, 'allowPublicSignup' | 'allowedEmails' | 'ownerEmail'>,
@@ -94,7 +94,7 @@ export function isAuth0EmailAllowed(
   return isEmailAllowed(normalized, config.allowedEmails);
 }
 
-/** Paso 2: canjea el código con PKCE y devuelve la identidad verificada. */
+/** Step 2: exchanges the code with PKCE and returns the verified identity. */
 export async function completeAuth0Login(
   config: Auth0LoginConfig,
   input: { code: string; codeVerifier: string },
@@ -114,7 +114,7 @@ export async function completeAuth0Login(
   return { email: identity.email, name: identity.name, picture: identity.picture };
 }
 
-/** URL de cierre de sesión en Auth0 para limpiar también la sesión SSO del tenant. */
+/** Auth0 logout URL, which also clears the tenant's SSO session. */
 export function buildAuth0LogoutUrl(
   config: Pick<Auth0Settings, 'domain' | 'clientId'>,
   returnTo: string,

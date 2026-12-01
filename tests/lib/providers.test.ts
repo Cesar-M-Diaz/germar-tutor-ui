@@ -23,7 +23,7 @@ import {
 import { getDb, resetDb } from '../../src/lib/database';
 import { setProviderKey } from '../../src/lib/providerCredentials';
 
-// Envolvemos createOpenAICompatible con un espía que sigue usando la implementación real.
+// We wrap createOpenAICompatible in a spy that still uses the real implementation.
 vi.mock('@ai-sdk/openai-compatible', async (importOriginal) => {
   const actual = await importOriginal<typeof import('@ai-sdk/openai-compatible')>();
   return { ...actual, createOpenAICompatible: vi.fn(actual.createOpenAICompatible) };
@@ -36,7 +36,7 @@ const ORIGINAL_FETCH = globalThis.fetch;
 let dataDir: string;
 
 beforeEach(() => {
-  // La BD de proveedores vive en un directorio temporal: nunca tocar la BD real.
+  // The providers DB lives in a temporary directory: never touch the real DB.
   dataDir = fs.mkdtempSync(path.join(os.tmpdir(), 'providers-lib-'));
   process.env.DATA_DIR = dataDir;
   process.env.SECRETS_KEY = 'providers-lib-test-key';
@@ -49,7 +49,7 @@ beforeEach(() => {
 afterEach(() => {
   resetDb();
   fs.rmSync(dataDir, { recursive: true, force: true });
-  // Algunos tests sustituyen fetch a mano: restaurarlo evita que las llamadas se acumulen entre tests.
+  // Some tests replace fetch by hand: restoring it prevents calls from piling up across tests.
   globalThis.fetch = ORIGINAL_FETCH;
   vi.restoreAllMocks();
 });

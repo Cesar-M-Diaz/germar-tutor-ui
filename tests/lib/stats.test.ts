@@ -30,7 +30,7 @@ describe('recordActivity + getStats', () => {
 
     const stats = getStats(db, now);
     expect(stats.practicedToday).toBe(true);
-    expect(stats.totalWords).toBe(0); // sin insertar palabras reales
+    expect(stats.totalWords).toBe(0); // without inserting any real words
     expect(stats.totalReviews).toBe(1);
     const today = stats.last7Days.find((d) => d.day === localDay(now));
     expect(today?.words_added).toBe(2);
@@ -52,7 +52,7 @@ describe('recordActivity + getStats', () => {
   it('breaks the streak when a full day is skipped', () => {
     const twoDaysAgo = Date.now() - 2 * 24 * 60 * 60 * 1000;
     recordActivity(db, { kind: 'word', at: twoDaysAgo });
-    // Ni hoy ni ayer hay actividad -> racha 0.
+    // No activity today or yesterday -> streak 0.
     expect(getStats(db, Date.now()).streak).toBe(0);
   });
 
@@ -64,7 +64,7 @@ describe('recordActivity + getStats', () => {
     expect(getStats(db, now).streak).toBe(3);
   });
 
-  /** Días locales consecutivos hacia atrás desde hoy (calendar stepping, DST-safe). */
+  /** Consecutive local days backwards from today (calendar stepping, DST-safe). */
   function daysBack(now: Date, count: number): string[] {
     const days: string[] = [];
     const d = new Date(now.getFullYear(), now.getMonth(), now.getDate());
@@ -75,7 +75,7 @@ describe('recordActivity + getStats', () => {
     return days;
   }
 
-  /** Registra actividad en días locales concretos (a medianoche local). */
+  /** Records activity on specific local days (at local midnight). */
   function recordDays(days: string[]): void {
     for (const day of days) {
       recordActivity(db, { kind: 'review', at: new Date(day + 'T00:00:00').getTime() });
@@ -89,13 +89,13 @@ describe('recordActivity + getStats', () => {
 
   it('keeps a long streak from yesterday when today is empty (9 of 10 days)', () => {
     const days = daysBack(new Date(), 10);
-    recordDays(days.slice(1)); // excluye hoy: 9 días consecutivos terminando ayer
+    recordDays(days.slice(1)); // excludes today: 9 consecutive days ending yesterday
     expect(getStats(db, Date.now()).streak).toBe(9);
   });
 
   it('stops a long history streak at the first gap', () => {
     const days = daysBack(new Date(), 10);
-    recordDays([days[1], days[9]]); // ayer y hace 9 días, hueco en medio
+    recordDays([days[1], days[9]]); // yesterday and 9 days ago, with a gap in between
     expect(getStats(db, Date.now()).streak).toBe(1);
   });
 });

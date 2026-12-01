@@ -27,12 +27,12 @@ jobs:
     if: success() && github.ref == 'refs/heads/main'
     runs-on: ubuntu-latest
     timeout-minutes: 30
-    # El environment solo admite despliegues desde main. FLY_API_TOKEN debe vivir en él, no a
-    # nivel de repo, para que ningún workflow de otra rama pueda leerlo.
+    # The environment only allows deploys from main. FLY_API_TOKEN must live in it, not at the
+    # repo level, so that no workflow from another branch can read it.
     environment: production
     steps:
       - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
-      # Fijado a un commit, con versión explícita de flyctl: este paso recibe FLY_API_TOKEN.
+      # Pinned to a commit, with an explicit flyctl version: this step receives FLY_API_TOKEN.
       - uses: superfly/flyctl-actions/setup-flyctl@98172f70657cb3e15db199af139be99bd3e61200 # master, 2026-11-29
         with:
           version: 0.5.19

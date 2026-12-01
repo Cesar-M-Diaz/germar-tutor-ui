@@ -75,8 +75,8 @@ function hasColumn(db: DatabaseType, table: string, column: string): boolean {
 }
 
 /**
- * v5 — aislamiento multi-usuario por `user_id` (las filas existentes pasan a `'default'`).
- * Recrea las tablas que necesitan clave primaria/única compuesta con `user_id`.
+ * v5 — multi-user isolation by `user_id` (existing rows become `'default'`).
+ * Recreates the tables that need a primary/unique key composed with `user_id`.
  */
 function migrateToV5(db: DatabaseType): void {
   db.transaction(() => {
@@ -205,12 +205,12 @@ function runMigrations(db: DatabaseType): void {
 }
 
 /**
- * v4/v5 — tablas de la app en línea con aislamiento por `user_id`.
- * - auth_sessions: sesiones de login (Auth0 o Google). `id` es el sha256 (hex) del token.
- * - provider_credentials: API keys cifradas por `(user_id, provider_id)`.
- * - app_settings: ajustes por `(user_id, key)`.
- * - generation_topics: temas por usuario (`UNIQUE (user_id, slug)`).
- * - generation_runs: historial de generaciones por usuario.
+ * v4/v5 — app tables, with isolation by `user_id`.
+ * - auth_sessions: login sessions (Auth0 or Google). `id` is the token's sha256 (hex).
+ * - provider_credentials: encrypted API keys per `(user_id, provider_id)`.
+ * - app_settings: settings per `(user_id, key)`.
+ * - generation_topics: topics per user (`UNIQUE (user_id, slug)`).
+ * - generation_runs: generation history per user.
  */
 const APP_TABLES_SQL = `
 CREATE TABLE IF NOT EXISTS auth_sessions (

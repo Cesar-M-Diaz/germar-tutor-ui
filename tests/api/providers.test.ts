@@ -10,7 +10,7 @@ const ORIGINAL_FETCH = globalThis.fetch;
 let dataDir: string;
 
 beforeEach(() => {
-  // La BD de proveedores vive en un directorio temporal: nunca tocar la BD real.
+  // The providers DB lives in a temporary directory: never touch the real DB.
   dataDir = fs.mkdtempSync(path.join(os.tmpdir(), 'providers-api-'));
   process.env.DATA_DIR = dataDir;
   process.env.SECRETS_KEY = 'providers-api-test-key';
@@ -18,7 +18,7 @@ beforeEach(() => {
 });
 
 afterEach(async () => {
-  // Misma instancia de database.ts que usó la ruta en este test: se cierra antes de resetear módulos.
+  // Same database.ts instance the route used in this test: it is closed before modules are reset.
   const { resetDb } = await import('../../src/lib/database');
   resetDb();
   fs.rmSync(dataDir, { recursive: true, force: true });

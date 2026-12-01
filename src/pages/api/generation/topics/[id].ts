@@ -16,7 +16,7 @@ function fieldError(err: { message: string; field: string }): Response {
 
 type JsonBody = { ok: true; body: Record<string, unknown> } | { ok: false; response: Response };
 
-/** Cuerpo JSON: 415 sin Content-Type application/json, 400 si no es un objeto. */
+/** JSON body: 415 without Content-Type application/json, 400 if it is not an object. */
 async function readJsonObject(request: Request): Promise<JsonBody> {
   const mediaType = (request.headers.get('content-type') ?? '').split(';')[0].trim().toLowerCase();
   if (mediaType !== 'application/json') {
@@ -35,8 +35,8 @@ async function readJsonObject(request: Request): Promise<JsonBody> {
 }
 
 /**
- * PATCH /api/generation/topics/:id → topic. Solo se leen name, instructions, days y
- * enabled; el slug no cambia. 404 si el tema no existe.
+ * PATCH /api/generation/topics/:id → topic. Only name, instructions, days and
+ * enabled are read; the slug does not change. 404 if the topic does not exist.
  */
 export const PATCH: APIRoute = async ({ params, request, locals }) => {
   const { id } = params;
@@ -60,7 +60,7 @@ export const PATCH: APIRoute = async ({ params, request, locals }) => {
   }
 };
 
-/** DELETE /api/generation/topics/:id → 204. Sus runs conservan topic_name. */
+/** DELETE /api/generation/topics/:id → 204. Its runs keep topic_name. */
 export const DELETE: APIRoute = ({ params, locals }) => {
   const { id } = params;
   if (!id) return jsonError(400, 'Missing id');

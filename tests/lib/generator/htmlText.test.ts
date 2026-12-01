@@ -4,7 +4,7 @@ import { extractReadableText, extractTitle, MAX_ARTICLE_CHARS } from '../../../s
 const MB = 1024 * 1024;
 const LIMIT_MS = 1000;
 
-/** Repite `unit` hasta ocupar exactamente `size` caracteres. */
+/** Repeats `unit` until it fills exactly `size` characters. */
 function repeatTo(unit: string, size = MB): string {
   return unit.repeat(Math.ceil(size / unit.length)).slice(0, size);
 }
@@ -15,7 +15,7 @@ function timed<T>(fn: () => T): { value: T; ms: number } {
   return { value, ms: performance.now() - start };
 }
 
-/** Entradas que hacían cuadrático al extractor con regex anidados. */
+/** Inputs that made the extractor quadratic with nested regexes. */
 const ADVERSARIAL: Array<[label: string, html: string]> = [
   ['<!-- repetido', repeatTo('<!--')],
   ['<a repetido', repeatTo('<a')],
@@ -25,8 +25,8 @@ const ADVERSARIAL: Array<[label: string, html: string]> = [
   ['<article repetido', repeatTo('<article')],
 ];
 
-describe('extracción de texto en tiempo lineal', () => {
-  it.each(ADVERSARIAL)('%s: extractReadableText y extractTitle tardan menos de 1 s con 1 MB', (_label, html) => {
+describe('text extraction in linear time', () => {
+  it.each(ADVERSARIAL)('%s: extractReadableText and extractTitle take less than 1 s with 1 MB', (_label, html) => {
     const readable = timed(() => extractReadableText(html));
     const title = timed(() => extractTitle(html));
     expect(readable.ms).toBeLessThan(LIMIT_MS);
@@ -36,32 +36,32 @@ describe('extracción de texto en tiempo lineal', () => {
 });
 
 describe('extractReadableText', () => {
-  it('convierte etiquetas anidadas en texto con espacios correctos', () => {
+  it('turns nested tags into text with correct spacing', () => {
     expect(extractReadableText('<div><span>Hola <b>mundo <i>grande</i></b></span></div>')).toBe('Hola mundo grande');
   });
 
-  it('decodifica entidades una sola vez, sin tratar &lt; como etiqueta', () => {
+  it('decodes entities only once, without treating &lt; as a tag', () => {
     expect(extractReadableText('<div>Tom &amp; Jerry &lt;3 &#252;</div>')).toBe('Tom & Jerry <3 ü');
   });
 
-  it('un comentario en medio del texto no aporta nada', () => {
+  it('a comment in the middle of the text adds nothing', () => {
     expect(extractReadableText('<div>Uno <!-- oculto <p>x</p> --> dos</div>')).toBe('Uno dos');
   });
 
-  it('descarta el contenido de script y style', () => {
+  it('discards the content of script and style', () => {
     const html = '<div>Texto <script>alert("<p>no</p>")</script><style>p{}</style>visible</div>';
     expect(extractReadableText(html)).toBe('Texto visible');
   });
 
-  it('un <!-- sin cerrar oculta el resto del documento', () => {
+  it('an unclosed <!-- hides the rest of the document', () => {
     expect(extractReadableText('<div>Visible</div><!-- sin cerrar <div>oculto</div>')).toBe('Visible');
   });
 
-  it('convierte <br> y <li> en saltos de línea', () => {
+  it('turns <br> and <li> into line breaks', () => {
     expect(extractReadableText('<ul><li>Uno<br>dos</li><li>Tres</li></ul>')).toBe('Uno\ndos\nTres');
   });
 
-  it('prefiere <article> frente a los párrafos sueltos', () => {
+  it('prefers <article> over loose paragraphs', () => {
     const outside = '<p>Párrafo lateral con suficiente texto para formar un clúster propio, pero no es la noticia.</p>';
     const paragraph = '<p>Texto principal de la noticia, frase de relleno para superar el umbral.</p>';
     const text = extractReadableText(`${outside}<article>${paragraph.repeat(6)}</article>${outside}`);
@@ -71,16 +71,16 @@ describe('extractReadableText', () => {
 });
 
 describe('extractTitle', () => {
-  it('lee og:title con content antes o después de property', () => {
+  it('reads og:title with content before or after property', () => {
     expect(extractTitle('<meta property="og:title" content="Primero">')).toBe('Primero');
     expect(extractTitle('<meta content="Segundo" property="og:title">')).toBe('Segundo');
   });
 
-  it('usa <title> si no hay og:title', () => {
+  it('uses <title> when there is no og:title', () => {
     expect(extractTitle('<head><title>Hola &amp; adiós | Web</title></head>')).toBe('Hola & adiós | Web');
   });
 
-  it('conserva apóstrofos y ">" dentro de las comillas', () => {
+  it('keeps apostrophes and ">" inside quotes', () => {
     expect(extractTitle('<meta property="og:title" content="Europe\'s rates > 5%">')).toBe("Europe's rates > 5%");
   });
 });

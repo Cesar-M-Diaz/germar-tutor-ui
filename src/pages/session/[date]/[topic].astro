@@ -21,7 +21,7 @@ if (!session) {
   return Astro.redirect('/404');
 }
 
-// Idioma base de la interfaz: preferencias del usuario → cookie germar_lang → 'es'.
+// Base language of the UI: user preferences → germar_lang cookie → 'es'.
 const lang = resolveRequestLanguage({
   cookies: Astro.cookies,
   db: getDb(),

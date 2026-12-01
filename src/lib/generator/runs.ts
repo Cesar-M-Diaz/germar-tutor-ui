@@ -12,13 +12,13 @@ import { DEFAULT_USER_ID } from '../auth/user';
 const RUN_COLUMNS =
   'id, topic_id, topic_name, trigger, status, step, session_date, session_topic, error, log, started_at, finished_at';
 
-/** Tope del log de un run (caracteres); se conserva la cola. */
+/** Cap on a run's log (characters); the tail is kept. */
 export const RUN_LOG_MAX_CHARS = 20_000;
-/** Una línea de log no supera esta longitud (evita que una sola línea vacíe el log). */
+/** A log line never exceeds this length (prevents a single line from wiping the log). */
 const LOG_LINE_MAX_CHARS = 2000;
 export const INTERRUPTED_RUN_ERROR = 'Interrumpido (reinicio del servidor)';
 
-/** Ya existe un run programado de ese tema para esa fecha (índice único parcial). */
+/** A scheduled run of that topic already exists for that date (partial unique index). */
 export class AlreadyScheduledError extends Error {
   readonly topicId: string;
   readonly sessionDate: string;
@@ -45,9 +45,9 @@ export interface FinishRunInput {
 }
 
 export interface LogOptions {
-  /** Instante de la línea (por defecto, ahora). */
+  /** Instant of the line (defaults to now). */
   now?: Date;
-  /** Zona para la hora HH:MM:SS (por defecto, la del servidor). */
+  /** Time zone for the HH:MM:SS time (defaults to the server's). */
   timeZone?: string;
 }
 
@@ -58,8 +58,9 @@ function isScheduleConflict(err: unknown): boolean {
 }
 
 /**
- * Crea un run en estado 'running' con step NULL (la UI lo muestra como "En cola").
- * Un run 'schedule' duplicado para el mismo tema y fecha lanza AlreadyScheduledError.
+ * Creates a run in state 'running' with step NULL (the UI shows it as "En cola",
+ * i.e. "queued"). A duplicate 'schedule' run for the same topic and date throws
+ * AlreadyScheduledError.
  */
 export function createRun(db: DatabaseType, input: CreateRunInput): GenerationRun {
   const userId = input.userId ?? DEFAULT_USER_ID;
@@ -102,7 +103,7 @@ export function setRunStep(db: DatabaseType, id: string, step: GenerationStep): 
   db.prepare('UPDATE generation_runs SET step = ? WHERE id = ?').run(step, id);
 }
 
-/** Línea "HH:MM:SS texto\n". Los saltos de línea del texto se convierten en espacios. */
+/** Line "HH:MM:SS text\n". Line breaks in the text are turned into spaces. */
 export function formatLogLine(line: string, at: Date, timeZone?: string): string {
   const clock = new Intl.DateTimeFormat('en-GB', {
     timeZone,
@@ -116,7 +117,7 @@ export function formatLogLine(line: string, at: Date, timeZone?: string): string
   return `${clock} ${text}\n`;
 }
 
-/** Recorta el log a RUN_LOG_MAX_CHARS conservando la cola y sin dejar una línea a medias. */
+/** Trims the log to RUN_LOG_MAX_CHARS, keeping the tail and without leaving a line half-written. */
 export function capRunLog(log: string): string {
   if (log.length <= RUN_LOG_MAX_CHARS) return log;
   const start = log.length - RUN_LOG_MAX_CHARS;
@@ -136,8 +137,8 @@ export function appendRunLog(db: DatabaseType, id: string, line: string, options
 }
 
 /**
- * Cierra un run que sigue en 'running'. Un run ya cerrado no se modifica (devuelve
- * false). Un éxito marca step 'done'; un error conserva el último step alcanzado.
+ * Closes a run that is still 'running'. A run that is already closed is not modified
+ * (returns false). A success marks step 'done'; an error keeps the last step reached.
  */
 export function finishRun(db: DatabaseType, id: string, input: FinishRunInput): boolean {
   const result = db.prepare(`
@@ -158,7 +159,7 @@ export function finishRun(db: DatabaseType, id: string, input: FinishRunInput): 
   return result.changes > 0;
 }
 
-/** Runs más recientes primero del usuario (limit por defecto 20). */
+/** The user's most recent runs first (limit defaults to 20). */
 export function listRuns(
   db: DatabaseType,
   options: { limit?: number; userId?: string } = {},
@@ -172,7 +173,7 @@ export function listRuns(
     .all(userId, limit) as GenerationRun[];
 }
 
-/** Run en curso (en cola o ejecutándose), del tema indicado o de cualquiera del usuario. */
+/** Run in progress (queued or executing), for the given topic or for any of the user's topics. */
 export function getRunningRun(
   db: DatabaseType,
   topicId?: string,
@@ -192,8 +193,9 @@ export function getRunningRun(
 }
 
 /**
- * Marca como error los runs que seguían 'running' al arrancar el proceso (crash o
- * redeploy). Devuelve cuántos cambió. Sin esto, un tema quedaría bloqueado (409).
+ * Marks as errors the runs that were still 'running' when the process started
+ * (crash or redeploy). Returns how many it changed. Without this, a topic would
+ * stay blocked (409).
  */
 export function recoverInterruptedRuns(db: DatabaseType): number {
   const result = db
@@ -206,7 +208,7 @@ export function recoverInterruptedRuns(db: DatabaseType): number {
   return result.changes;
 }
 
-/** Temas del usuario con un run programado ('schedule') para esa fecha de sesión. */
+/** The user's topics with a scheduled ('schedule') run for that session date. */
 export function getScheduledTopicIds(
   db: DatabaseType,
   sessionDate: string,
@@ -218,8 +220,8 @@ export function getScheduledTopicIds(
       WHERE user_id = ? AND session_date = ? AND topic_id IS NOT NULL
         AND (
           trigger = 'schedule'
-          -- Una generación manual correcta (o en curso) ese día ya cubre el tema:
-          -- el scheduler no la duplica con una sesión "-2". Una manual fallida no cuenta.
+          -- A successful (or running) manual generation that day already covers the topic:
+          -- the scheduler does not duplicate it with a "-2" session. A failed manual one does not count.
           OR (trigger = 'manual' AND status IN ('success', 'running'))
         )
     `)

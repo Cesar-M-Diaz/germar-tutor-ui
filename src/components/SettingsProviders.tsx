@@ -7,9 +7,9 @@ import { t } from '../lib/i18n';
 const ENDPOINT = '/api/settings/providers';
 
 /**
- * Descripciones por proveedor (el catálogo del servidor las envía en español) y
- * microcopy que el diccionario compartido (src/lib/i18n.ts, otro carril) aún no
- * expone. Bilingüe para no dejar Ajustes a medias.
+ * Per-provider descriptions (the server catalog sends them in Spanish) and
+ * microcopy that the shared dictionary (src/lib/i18n.ts, another workstream) does
+ * not expose yet. Bilingual, so the Ajustes page is not left half-done.
  */
 const COPY: Record<
   BaseLanguage,
@@ -116,7 +116,7 @@ interface TestOutcome {
   text: string;
 }
 
-/** Mensaje de error del servidor (siempre JSON `{ error }`), con texto de respaldo. */
+/** Server error message (always JSON `{ error }`), with a fallback text. */
 async function errorMessage(res: Response, fallback: string): Promise<string> {
   try {
     const body = (await res.json()) as { error?: unknown };
@@ -132,7 +132,7 @@ function describeTest(
   copy: (typeof COPY)[BaseLanguage],
 ): TestOutcome {
   if (result.ok) {
-    // Los servicios no listan modelos: su prueba correcta no trae recuento.
+    // Services do not list models: a successful test does not come with a count.
     if (result.models === undefined) return { ok: true, text: t(lang, 'settings.testOk') };
     const models = result.models;
     return {
@@ -167,7 +167,7 @@ interface CardProps {
   provider: ProviderSettingsEntry;
   lang: BaseLanguage;
   onChanged: () => Promise<void>;
-  /** Línea de ayuda bajo la descripción (p. ej. el plan gratuito de un servicio). */
+  /** Help line under the description (e.g. a service's free plan). */
   hint?: string;
 }
 
@@ -205,7 +205,7 @@ function ConfigurableProviderCard({ provider, lang, onChanged, hint }: CardProps
         setSaveError(await errorMessage(res, t(lang, 'common.error')));
         return;
       }
-      // El token nunca vuelve a mostrarse: el campo se vacía tras guardar.
+      // The token is never shown again: the field is cleared after saving.
       setDraft('');
       setTestOutcome(null);
       await onChanged();

@@ -34,9 +34,9 @@ export function SelectionPopover({
   const ref = useRef<HTMLDivElement>(null);
   const [position, setPosition] = useState<{ top: number; left: number } | null>(null);
 
-  // selection.rect viene de getBoundingClientRect() (coordenadas de viewport) y el popover es
-  // position: fixed, así que todo se calcula en viewport (sin scrollX/scrollY). El tamaño real
-  // se mide tras el render; useLayoutEffect recoloca antes de pintar, sin parpadeo.
+  // selection.rect comes from getBoundingClientRect() (viewport coordinates) and the popover is
+  // position: fixed, so everything is computed in the viewport (no scrollX/scrollY). The real size
+  // is measured after render; useLayoutEffect repositions before paint, with no flicker.
   useLayoutEffect(() => {
     const el = ref.current;
     if (!el) return;
@@ -44,19 +44,19 @@ export function SelectionPopover({
     const height = el.offsetHeight;
     const rect = selection.rect;
 
-    // Encima de la selección; si no cabe, debajo.
+    // Above the selection; if it does not fit, below it.
     let top = rect.top - height - MARGIN;
     if (top < MARGIN) top = rect.bottom + MARGIN;
     top = Math.max(MARGIN, Math.min(top, window.innerHeight - height - MARGIN));
 
-    // Centrado sobre la selección, sin salirse del viewport.
+    // Centered over the selection, without leaving the viewport.
     const center = rect.left + rect.width / 2;
     const left = Math.max(MARGIN, Math.min(center - width / 2, window.innerWidth - width - MARGIN));
 
     setPosition({ top, left });
   }, [selection]);
 
-  // Un popover fijo con un rect antiguo se separa del texto al hacer scroll: se cierra.
+  // A fixed popover with a stale rect detaches from the text when scrolling, so it closes.
   useEffect(() => {
     const handleScroll = () => onDismiss();
     window.addEventListener('scroll', handleScroll, { passive: true });

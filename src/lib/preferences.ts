@@ -1,13 +1,13 @@
 /**
- * Preferencias del usuario (idioma base) y resolución del idioma de una petición.
+ * User preferences (base language) and resolution of a request's language.
  *
- * El idioma base ('es' | 'en') decide en qué idioma se muestra la interfaz, en qué
- * idioma se redacta el texto de referencia de las sesiones (el alemán siempre es el
- * idioma que se estudia) y en qué idioma responde el tutor.
+ * The base language ('es' | 'en') decides the language the UI is shown in, the language
+ * the sessions' reference text is written in (German is always the
+ * language being studied), and the language the tutor replies in.
  *
- * Se guarda por usuario en `app_settings` (clave 'preferences') y, para que /login
- * (sin sesión) también recuerde la elección, en la cookie `germar_lang`. Sin fila
- * ni cookie, el valor por defecto es 'es' (compatibilidad con toda la app existente).
+ * It is stored per user in `app_settings` (key 'preferences') and, so that /login
+ * (no session) also remembers the choice, in the `germar_lang` cookie. Without a row
+ * or cookie, the default is 'es' (compatibility with the whole existing app).
  */
 import type { Database as DatabaseType } from 'better-sqlite3';
 import { isRecord } from './api';
@@ -17,9 +17,9 @@ import { DEFAULT_USER_ID } from './auth/user';
 export const BASE_LANGUAGES = ['es', 'en'] as const;
 export type BaseLanguage = (typeof BASE_LANGUAGES)[number];
 
-/** Cookie de idioma: legible por el cliente (también fija el idioma en /login). */
+/** Language cookie: readable by the client (it also sets the language on /login). */
 export const LANG_COOKIE = 'germar_lang';
-/** Un año, en segundos (contrato de maxAge de cookies). */
+/** One year, in seconds (cookie maxAge contract). */
 export const LANG_COOKIE_MAX_AGE = 31_536_000;
 
 export interface UserPreferences {
@@ -28,10 +28,10 @@ export interface UserPreferences {
 
 export const DEFAULT_USER_PREFERENCES: UserPreferences = { baseLanguage: 'es' };
 
-/** Clave de `app_settings` donde vive el JSON de preferencias. */
+/** `app_settings` key where the preferences JSON lives. */
 const PREFERENCES_KEY = 'preferences';
 
-/** Valor de baseLanguage inválido: la API responde 400 y no escribe nada. */
+/** Invalid baseLanguage value: the API responds 400 and writes nothing. */
 export class PreferenceValidationError extends Error {
   readonly field = 'baseLanguage';
 
@@ -42,8 +42,8 @@ export class PreferenceValidationError extends Error {
 }
 
 /**
- * Normaliza un valor a BaseLanguage ('es' | 'en'), aceptando mayúsculas y espacios.
- * Cualquier otra cosa (incluidos objetos y números) devuelve null.
+ * Normalizes a value to BaseLanguage ('es' | 'en'), accepting uppercase and surrounding spaces.
+ * Anything else (including objects and numbers) returns null.
  */
 export function parseBaseLanguage(value: unknown): BaseLanguage | null {
   if (typeof value !== 'string') return null;
@@ -53,7 +53,7 @@ export function parseBaseLanguage(value: unknown): BaseLanguage | null {
     : null;
 }
 
-/** Fila guardada del usuario, o null si no hay ninguna (distinto de "hay fila con defaults"). */
+/** The user's saved row, or null if there is none (different from "there is a row with defaults"). */
 function readStoredPreferences(db: DatabaseType, userId: string): UserPreferences | null {
   const row = db
     .prepare('SELECT value FROM app_settings WHERE user_id = ? AND key = ?')
@@ -64,7 +64,7 @@ function readStoredPreferences(db: DatabaseType, userId: string): UserPreference
   try {
     parsed = JSON.parse(row.value);
   } catch {
-    // JSON corrupto: se mantiene el comportamiento histórico (español) sin romper nada.
+    // Corrupt JSON: keeps the historical behaviour (Spanish) without breaking anything.
     return { ...DEFAULT_USER_PREFERENCES };
   }
   if (!isRecord(parsed)) return { ...DEFAULT_USER_PREFERENCES };
@@ -73,7 +73,7 @@ function readStoredPreferences(db: DatabaseType, userId: string): UserPreference
   };
 }
 
-/** Preferencias del usuario (por defecto, 'es'). Tolerante a JSON ausente o corrupto. */
+/** User preferences (default 'es'). Tolerates missing or corrupt JSON. */
 export function getUserPreferences(
   db: DatabaseType,
   userId: string = DEFAULT_USER_ID,
@@ -82,8 +82,8 @@ export function getUserPreferences(
 }
 
 /**
- * Guarda (upsert) las preferencias del usuario. Solo se valida y cambia `baseLanguage`;
- * un valor inválido lanza PreferenceValidationError sin escribir nada.
+ * Saves (upserts) the user's preferences. Only `baseLanguage` is validated and changed;
+ * an invalid value throws PreferenceValidationError without writing anything.
  */
 export function saveUserPreferences(
   db: DatabaseType,
@@ -110,7 +110,7 @@ export function saveUserPreferences(
   return next;
 }
 
-/** Lo mínimo de `cookies` de Astro que necesita resolveRequestLanguage (facilita los tests). */
+/** The minimum part of Astro's `cookies` that resolveRequestLanguage needs (eases testing). */
 export interface CookieReader {
   get(name: string): { value: string } | undefined;
 }
@@ -123,8 +123,8 @@ export interface ResolveLanguageOptions {
 }
 
 /**
- * Idioma efectivo de una petición: preferencias guardadas del usuario autenticado →
- * cookie `germar_lang` → 'es'. Sin sesión nunca se toca la base de datos.
+ * Effective language of a request: the saved preferences of the authenticated user →
+ * `germar_lang` cookie → 'es'. Without a session the database is never touched.
  */
 export function resolveRequestLanguage(options: ResolveLanguageOptions = {}): BaseLanguage {
   const { cookies, db, userId, isAuthenticated } = options;
@@ -134,8 +134,8 @@ export function resolveRequestLanguage(options: ResolveLanguageOptions = {}): Ba
       const stored = readStoredPreferences(db, userId);
       if (stored) return stored.baseLanguage;
     } catch (err) {
-      // Una BD no disponible no debe tumbar la página: se cae a la cookie.
-      console.error('[preferences] no se pudieron leer las preferencias:', err);
+      // An unavailable DB must not take the page down: it falls back to the cookie.
+      console.error('[preferences] could not read the preferences:', err);
     }
   }
 
@@ -143,8 +143,8 @@ export function resolveRequestLanguage(options: ResolveLanguageOptions = {}): Ba
 }
 
 /**
- * Atributos de la cookie de idioma: legible desde JS (httpOnly false), SameSite=Lax,
- * un año y Secure solo cuando la app se sirve por https (o en producción).
+ * Language cookie attributes: readable from JS (httpOnly false), SameSite=Lax,
+ * one year, and Secure only when the app is served over https (or in production).
  */
 export function languageCookieAttributes(appUrl: string | undefined = getAppUrl()) {
   return {

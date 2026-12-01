@@ -2,7 +2,7 @@
 
 declare namespace App {
   interface Locals {
-    /** Usuario con sesión iniciada en modo 'auth0' o 'google'; lo fija src/middleware.ts. */
+    /** Signed-in user in 'auth0' or 'google' mode; set by src/middleware.ts. */
     user?: {
       email: string;
       name: string | null;

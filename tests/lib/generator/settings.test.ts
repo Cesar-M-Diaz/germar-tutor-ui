@@ -17,7 +17,7 @@ import {
   TTS_PROVIDERS,
 } from '../../../src/types/generation';
 
-// Solo 'opencode-go' y 'other' existen en el config de proveedores de este test.
+// Only 'opencode-go' and 'other' exist in this test's provider config.
 vi.mock('../../../src/lib/providers', () => ({
   getProviderConfig: (id: string) =>
     id === 'opencode-go' || id === 'other'
@@ -222,7 +222,7 @@ describe('isValidTimeZone', () => {
 
 describe('sessionDateFor', () => {
   it('uses the calendar date in the given zone', () => {
-    const instant = new Date('2026-06-15T22:30:00Z'); // 00:30 del martes en Berlín
+    const instant = new Date('2026-06-15T22:30:00Z'); // 00:30 on Tuesday in Berlin
     expect(sessionDateFor(instant, 'Europe/Berlin')).toBe('2026-06-16');
     expect(sessionDateFor(instant, 'UTC')).toBe('2026-06-15');
   });

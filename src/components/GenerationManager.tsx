@@ -17,21 +17,21 @@ import { RunHistory } from './generation/RunHistory';
 import { TopicForm } from './generation/TopicForm';
 
 interface Props {
-  /** Idioma base de la interfaz; por defecto español para no romper llamadas antiguas. */
+  /** Base language of the UI; defaults to Spanish so older callers keep working. */
   lang?: BaseLanguage;
 }
 
-/** Operación en vuelo sobre un tema; bloquea sus controles mientras dura. */
+/** Operation in flight on a topic; locks its controls while it runs. */
 type PendingKind = 'toggle' | 'delete' | 'run';
 
-/** Formulario abierto: alta, o edición de un tema. Solo uno a la vez. */
+/** Open form: creating a topic, or editing one. Only one at a time. */
 type FormState = { mode: 'create' } | { mode: 'edit'; topic: GenerationTopic } | null;
 
 const NEW_TOPIC_BUTTON_ID = 'generation-new-topic';
 
 /**
- * Etiquetas que el diccionario compartido (src/lib/i18n.ts, otro carril) aún no
- * expone. Se mantienen bilingües para no dejar la página a medias.
+ * Labels that the shared dictionary (src/lib/i18n.ts, another workstream) does
+ * not expose yet. Kept bilingual so the page is not left half-done.
  */
 const COPY: Record<
   BaseLanguage,
@@ -71,13 +71,13 @@ const COPY: Record<
   },
 };
 
-/** Iniciales de los días, lunes → domingo. */
+/** Day initials, Monday → Sunday. */
 const DAY_LETTERS: Record<BaseLanguage, string[]> = {
   es: ['L', 'M', 'X', 'J', 'V', 'S', 'D'],
   en: ['M', 'T', 'W', 'T', 'F', 'S', 'S'],
 };
 
-/** Días en orden lunes → domingo, según la convención de Date#getDay. */
+/** Days in Monday → Sunday order, following the Date#getDay convention. */
 const DAY_ORDER: Weekday[] = [1, 2, 3, 4, 5, 6, 0];
 
 const SMALL =
@@ -104,10 +104,10 @@ export function GenerationManager({ lang = 'es' }: Props) {
   const [confirmingId, setConfirmingId] = useState<string | null>(null);
   const [pending, setPending] = useState<Record<string, PendingKind>>({});
   const [errors, setErrors] = useState<Record<string, string>>({});
-  /** Temas con un run en curso, según el historial. */
+  /** Topics with a run in progress, according to the history. */
   const [runningIds, setRunningIds] = useState<ReadonlySet<string>>(() => new Set());
   const [historyToken, setHistoryToken] = useState(0);
-  /** Id del elemento que recibe el foco al cerrar el formulario. */
+  /** Id of the element that receives focus when the form closes. */
   const focusAfterCloseRef = useRef<string | null>(null);
 
   const copy = COPY[lang];
@@ -125,7 +125,7 @@ export function GenerationManager({ lang = 'es' }: Props) {
     void loadTopics();
   }, [loadTopics]);
 
-  // Tras cerrar el formulario, devuelve el foco al control que lo abrió.
+  // After closing the form, return focus to the control that opened it.
   useEffect(() => {
     if (form !== null || focusAfterCloseRef.current === null) return;
     document.getElementById(focusAfterCloseRef.current)?.focus();
@@ -207,7 +207,7 @@ export function GenerationManager({ lang = 'es' }: Props) {
     }
   };
 
-  /** Marca el tema como en curso al instante; el historial lo confirma en cuanto se recarga. */
+  /** Marks the topic as in progress immediately; the history confirms it as soon as it reloads. */
   const markRunning = (id: string) => {
     setRunningIds((prev) => new Set(prev).add(id));
     setHistoryToken((n) => n + 1);
@@ -524,7 +524,7 @@ function TopicCard({
   );
 }
 
-/** Días del tema en modo solo lectura, en orden lunes → domingo. */
+/** The topic's days in read-only mode, in Monday → Sunday order. */
 function DaySquares({
   days,
   lang,

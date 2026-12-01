@@ -1,10 +1,10 @@
 /**
- * Redacción del texto de referencia (español o inglés) y traducción al alemán.
- * Todas las llamadas piden JSON, validan la estructura y, si no cumple, reintentan una
- * vez con el motivo del fallo.
+ * Writing of the reference text (Spanish or English) and translation into German.
+ * Every call asks for JSON and validates the structure and, if it does not comply, retries
+ * once with the reason for the failure.
  *
- * El alemán es siempre el idioma que se estudia; 'baseLanguage' solo cambia el idioma
- * del texto de referencia (y, por tanto, desde qué idioma se traduce al alemán).
+ * German is always the language being studied; 'baseLanguage' only changes the language of
+ * the reference text (and therefore which language is translated into German).
  */
 import { generateText, type LanguageModel, type ModelMessage } from 'ai';
 import type { GenerationSettings, GenerationTopic } from '../../types/generation';
@@ -14,20 +14,20 @@ import type { ResearchResult } from './research';
 import { stripGrammarSection } from './speech';
 
 export interface GrammarItem {
-  /** Oración alemana copiada literalmente del texto. */
+  /** German sentence copied literally from the text. */
   example: string;
-  /** Explicación breve en español (idioma base 'es') o en inglés (idioma base 'en'). */
+  /** Short explanation in Spanish (base language 'es') or in English (base language 'en'). */
   explanation: string;
 }
 
-/** Mínimo de palabras del texto de referencia (español o inglés). */
+/** Minimum number of words in the reference text (Spanish or English). */
 export const MIN_REFERENCE_WORDS = 500;
-/** Alias heredado: el mínimo del resumen en español. */
+/** Legacy alias: the minimum for the Spanish summary. */
 export const MIN_SPANISH_WORDS = MIN_REFERENCE_WORDS;
 const GRAMMAR_ITEMS = 3;
 const MAX_ATTEMPTS = 2;
 
-/** Palabras: tokens con al menos una letra o cifra (sin marcas de Markdown). */
+/** Words: tokens with at least one letter or digit (without Markdown marks). */
 export function countWords(markdown: string): number {
   return markdown
     .replace(/^#+[ \t]*/gm, '')
@@ -36,13 +36,13 @@ export function countWords(markdown: string): number {
 }
 
 interface MarkdownAnalysis {
-  /** Primer problema estructural, o null si la estructura es correcta. */
+  /** First structural problem, or null if the structure is correct. */
   problem: string | null;
   sections: number;
   words: number;
 }
 
-/** Estructura `# Título` / `## Subtítulo` / `### Sección`… (al menos dos secciones). */
+/** Structure `# Title` / `## Subtitle` / `### Section`… (at least two sections). */
 export function analyzeMarkdown(markdown: string): MarkdownAnalysis {
   const lines = markdown.split('\n');
   const sections = lines.filter((line) => /^### /.test(line)).length;
@@ -64,7 +64,7 @@ export function analyzeMarkdown(markdown: string): MarkdownAnalysis {
   return { problem, sections, words };
 }
 
-/** Parsea el JSON del modelo y devuelve el campo `markdown` (y `grammar` sin validar). */
+/** Parses the model's JSON and returns the `markdown` field (and `grammar`, unvalidated). */
 function readPayload(raw: string): { markdown: string; grammar: unknown } {
   const parsed = extractJson(raw);
   if (!isRecord(parsed) || typeof parsed.markdown !== 'string') {
@@ -77,7 +77,7 @@ function normalizeSpace(text: string): string {
   return text.replace(/\s+/g, ' ').trim();
 }
 
-/** Conserva como mucho 3 ejemplos cuya oración aparezca literalmente en el texto. */
+/** Keeps at most 3 examples whose sentence appears literally in the text. */
 function validateGrammar(grammar: unknown, body: string): GrammarItem[] {
   if (!Array.isArray(grammar)) throw new Error('falta el array "grammar"');
   const haystack = normalizeSpace(body);
@@ -104,8 +104,8 @@ function formatGrammarSection(items: readonly GrammarItem[]): string {
 }
 
 /**
- * Llama al modelo y valida la respuesta. Si no es válida, reintenta una vez
- * añadiendo la respuesta anterior y el motivo como mensaje de corrección.
+ * Calls the model and validates the response. If it is not valid, it retries once, adding
+ * the previous response and the reason as a correction message.
  */
 async function generateValidated<T>(options: {
   model: LanguageModel;
@@ -191,7 +191,7 @@ function referencePrompt(
   ].join('\n');
 }
 
-/** Redacta el texto de referencia (español o inglés) a partir de la investigación. */
+/** Writes the reference text (Spanish or English) from the research. */
 export async function writeReferenceArticle(input: {
   model: LanguageModel;
   topic: GenerationTopic;
@@ -226,8 +226,8 @@ export async function writeReferenceArticle(input: {
 }
 
 /**
- * Redacta el resumen en español a partir de la investigación. Devuelve el Markdown
- * validado. Se conserva como API pública para los llamadores y tests existentes.
+ * Writes the Spanish summary from the research. Returns the validated Markdown. It is kept
+ * as a public API for the existing callers and tests.
  */
 export async function writeSpanish(input: {
   model: LanguageModel;
@@ -269,15 +269,15 @@ Reglas:
 }
 
 /**
- * Traduce el texto de referencia al alemán. Acepta `spanishMd` (API heredada) o
- * `referenceMd` + `baseLanguage` ('es' | 'en'). Devuelve el Markdown completo (con la
- * sección `## 📐 GRAMMATIK DEUTSCH` al final) y los ejemplos gramaticales validados.
+ * Translates the reference text into German. Accepts `spanishMd` (legacy API) or
+ * `referenceMd` + `baseLanguage` ('es' | 'en'). Returns the full Markdown (with the
+ * `## 📐 GRAMMATIK DEUTSCH` section at the end) and the validated grammar examples.
  */
 export async function translateToGerman(input: {
   model: LanguageModel;
-  /** Texto de referencia en español (API heredada). */
+  /** Reference text in Spanish (legacy API). */
   spanishMd?: string;
-  /** Texto de referencia en el idioma base indicado por baseLanguage. */
+  /** Reference text in the base language indicated by baseLanguage. */
   referenceMd?: string;
   baseLanguage?: BaseLanguage;
   level: GenerationSettings['level'];
@@ -329,9 +329,9 @@ const TARGET_LANGUAGE_NAMES: Record<BaseLanguage, string> = {
 };
 
 /**
- * Traduce el artículo alemán de una sesión (sin la sección de gramática) al idioma
- * base pedido, conservando la estructura `#` / `##` / `###`. Valida con
- * analyzeMarkdown y reintenta una vez si el modelo rompe la estructura.
+ * Translates a session's German article (without the grammar section) into the requested
+ * base language, keeping the `#` / `##` / `###` structure. Validates with analyzeMarkdown and
+ * retries once if the model breaks the structure.
  */
 export async function translateGermanToReference(input: {
   model: LanguageModel;

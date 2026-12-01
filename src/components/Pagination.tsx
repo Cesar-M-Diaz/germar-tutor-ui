@@ -6,11 +6,11 @@ interface Props {
   page: number;
   totalPages: number;
   onChange: (page: number) => void;
-  /** Idioma de las etiquetas; por defecto 'es' (compatibilidad con /admin). */
+  /** Language of the labels; defaults to 'es' (compatibility with /admin). */
   lang?: BaseLanguage;
 }
 
-/** Base común: mono, mayúsculas, 3 px de radio y alto cómodo en móvil (40 px) / compacto en escritorio (32 px). */
+/** Shared base: mono, uppercase, 3 px radius, comfortable height on mobile (40 px) / compact on desktop (32 px). */
 const BUTTON_BASE =
   'inline-flex h-10 items-center justify-center rounded-[3px] px-2.5 py-1.5 font-mono text-[10px] font-semibold uppercase leading-none tracking-[0.1em] transition-colors disabled:cursor-not-allowed disabled:opacity-40 sm:h-8 sm:px-2';
 
@@ -37,7 +37,7 @@ export function Pagination({ page, totalPages, onChange, lang = 'es' }: Props) {
         ← {t(lang, 'common.prev')}
       </button>
 
-      {/* En móvil: indicador compacto para evitar múltiples filas de botones. */}
+      {/* On mobile: a compact indicator, to avoid multiple rows of buttons. */}
       <span className="font-mono text-[11px] font-semibold tabular-nums tracking-[0.1em] text-[var(--bh-muted)] sm:hidden">
         {page} / {totalPages}
       </span>

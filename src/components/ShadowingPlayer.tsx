@@ -4,22 +4,22 @@ import { useSession } from './SessionContext';
 import { t } from '../lib/i18n';
 
 interface Props {
-  /** URLs de audio: /api/audio/<date>/<topic>/partN */
+  /** Audio URLs: /api/audio/<date>/<topic>/partN */
   urls: string[];
-  /** Reporta la altura del reproductor al layout (vía ResizeObserver). */
+  /** Reports the player's height to the layout (via ResizeObserver). */
   onHeightChange?: (height: number) => void;
 }
 
 const SPEEDS = [0.5, 0.75, 1];
 
-/** Longitud mínima de un AB-loop para que sea válido (a < b). */
+/** Minimum length of an AB-loop for it to be valid (a < b). */
 const MIN_LOOP = 0.05;
 
-/** Clave de localStorage de la preferencia "Pausa por frase". */
+/** localStorage key of the "Pausa por frase" preference. */
 const AUTOPAUSE_KEY = 'germar-shadowing-autopause';
 
-// localStorage puede lanzar (modo privado, almacenamiento deshabilitado, cuota).
-// La preferencia es una comodidad: si falla, el toggle funciona en memoria.
+// localStorage can throw (private mode, disabled storage, quota).
+// The preference is a convenience: if it fails, the toggle works in memory.
 function readAutoPause(): boolean {
   try {
     return localStorage.getItem(AUTOPAUSE_KEY) === '1';
@@ -32,11 +32,11 @@ function writeAutoPause(on: boolean): void {
   try {
     localStorage.setItem(AUTOPAUSE_KEY, on ? '1' : '0');
   } catch {
-    /* no persistido: el toggle sigue funcionando en esta sesión */
+    /* not persisted: the toggle keeps working in this session */
   }
 }
 
-/** Barra de tiempo mono con dos dígitos (01:12 / 02:34). */
+/** Monospace time readout with two-digit fields (01:12 / 02:34). */
 function formatTime(seconds: number): string {
   if (!isFinite(seconds) || isNaN(seconds)) return '00:00';
   const minutes = Math.floor(seconds / 60);
@@ -50,7 +50,7 @@ interface PartCues {
   loaded: boolean;
 }
 
-/** LED de estado: encendido (vermilion) o apagado (aro de 1 px). */
+/** Status LED: on (vermilion) or off (1 px ring). */
 const LED = 'inline-block h-[7px] w-[7px] shrink-0 rounded-full';
 const LED_ON = `${LED} bg-[var(--bh-accent)] shadow-[0_0_8px_var(--bh-accent)]`;
 const LED_OFF = `${LED} border border-[var(--bh-border-strong)]`;
@@ -73,15 +73,15 @@ export function ShadowingPlayer({ urls, onHeightChange }: Props) {
   const [loop, setLoop] = useState<{ a: number; b: number } | null>(null);
   const [error, setError] = useState(false);
   const [cuesByPart, setCuesByPart] = useState<Record<number, PartCues>>({});
-  // "Pausa por frase": pausa automáticamente al terminar cada oración.
+  // "Pausa por frase": automatically pauses at the end of each sentence.
   const [autoPause, setAutoPause] = useState(false);
 
-  // Los listeners del <audio> se registran una vez por parte (deps cortas:
-  // re-ejecutarlos haría audio.load() y resetearía la reproducción), pero
-  // onTime necesita los cues y el loop MÁS RECIENTES: los cues llegan por
-  // fetch asíncrono y el loop lo cambia el usuario. Refes espejo que siempre
-  // apuntan al último render; sin ellos el highlight y el AB-loop usan
-  // closures obsoletos (vacíos) y nunca funcionan.
+  // The <audio> listeners are registered once per part (short deps:
+  // re-running them would call audio.load() and reset playback), but
+  // onTime needs the MOST RECENT cues and loop: the cues arrive via an
+  // async fetch and the user changes the loop. Mirror refs always point at
+  // the latest render; without them the highlight and the AB-loop run on stale
+  // (empty) closures and never work.
   const cuesByPartRef = useRef(cuesByPart);
   useEffect(() => {
     cuesByPartRef.current = cuesByPart;
@@ -102,20 +102,20 @@ export function ShadowingPlayer({ urls, onHeightChange }: Props) {
     autoPauseRef.current = autoPause;
   }, [autoPause]);
 
-  // Pausa por frase: oración activa en el último tick (-1 = ninguna) y la última
-  // oración que disparó una pausa automática (para no pausar dos veces por la misma).
+  // Pause per sentence: the active sentence at the last tick (-1 = none) and the last
+  // sentence that triggered an automatic pause (so the same one is not paused twice).
   const activeCueRef = useRef(-1);
   const lastAutoPauseCueRef = useRef(-1);
 
-  // Preferencia guardada: se lee tras montar. En SSR no hay localStorage, y el estado
-  // inicial debe coincidir con el HTML renderizado para no romper la hidratación.
+  // Saved preference: read after mount. There is no localStorage during SSR, and the state
+  // must match the rendered HTML so that hydration does not break.
   useEffect(() => {
     setAutoPause(readAutoPause());
   }, []);
 
   const currentUrl = urls[currentIndex];
 
-  // Reportar altura al layout (igual que AudioPlayer).
+  // Report height to the layout (same as AudioPlayer).
   useEffect(() => {
     const el = rootRef.current;
     if (!el || !onHeightChange) return;
@@ -126,10 +126,10 @@ export function ShadowingPlayer({ urls, onHeightChange }: Props) {
     return () => ro.disconnect();
   }, [onHeightChange, cuesByPart, currentIndex]);
 
-  // Cargar cues de la parte actual on-demand.
+  // Load the current part's cues on demand.
   useEffect(() => {
     if (cuesByPart[currentIndex]?.loaded) return;
-    // La URL de cues coincide con la de audio añadiendo /cues.
+    // The cues URL matches the audio URL with /cues appended.
     const cuesUrl = `${currentUrl}/cues`;
     fetch(cuesUrl)
       .then((r) => (r.ok ? r.json() : null))
@@ -154,7 +154,7 @@ export function ShadowingPlayer({ urls, onHeightChange }: Props) {
       });
   }, [currentIndex, currentUrl, cuesByPart]);
 
-  // Listeners del <audio>.
+  // <audio> listeners.
   useEffect(() => {
     const audio = audioRef.current;
     if (!audio) return;
@@ -163,39 +163,39 @@ export function ShadowingPlayer({ urls, onHeightChange }: Props) {
     setDuration(0);
     setError(false);
     setActiveCueIndex(-1);
-    // Cambio de parte: el AB-loop y la pausa por frase son de la parte anterior
-    // (sus tiempos no valen en el timeline de esta).
+    // Part change: the AB-loop and the pause per sentence belong to the previous part
+    // (their times are meaningless on this part's timeline).
     setLoop(null);
     loopRef.current = null;
     activeCueRef.current = -1;
     lastAutoPauseCueRef.current = -1;
     audio.load();
-    // load() restablece playbackRate al defaultPlaybackRate: reaplicar la velocidad elegida.
+    // load() resets playbackRate to defaultPlaybackRate: re-apply the chosen speed.
     audio.playbackRate = playbackRateRef.current;
 
     const onTime = () => {
       const time = audio.currentTime;
       setCurrentTime(time);
 
-      // AB-loop: al llegar a B, volver a A. Se exige a < b como red de
-      // seguridad: un loop invertido (a >= b) saltaría a A en cada timeupdate
-      // y congelaría el audio en un bucle infinito.
+      // AB-loop: on reaching B, jump back to A. a < b is required as a safety net:
+      // an inverted loop (a >= b) would jump to A on every timeupdate
+      // and freeze the audio in an endless loop.
       if (loopRef.current && loopRef.current.a < loopRef.current.b && time >= loopRef.current.b) {
         audio.currentTime = loopRef.current.a;
         return;
       }
 
-      // Resolver la oración activa.
+      // Resolve the active sentence.
       const cues = cuesByPartRef.current[currentIndex]?.cues ?? [];
       if (cues.length === 0) return;
 
-      // Tras una pausa por frase, la oración recién terminada sigue marcada (para repetirla
-      // con R) hasta reanudar, saltar o cambiar de parte: no recalcular mientras está en pausa.
+      // After a pause per sentence, the sentence that just finished stays marked (so it can be repeated
+      // with R) until playback resumes, jumps or changes part: do not recalculate while paused.
       if (lastAutoPauseCueRef.current >= 0 && audio.paused) return;
 
-      // Pausa por frase: al cruzar el final de la oración que estaba activa en el tick
-      // anterior. Con el AB-loop activo manda el loop, así que no se pausa. Si la parte
-      // ya terminó (`ended`), se deja que avance sola.
+      // Pause per sentence: when crossing the end of the sentence that was active at the
+      // previous tick. With the AB-loop active the loop takes precedence, so there is no pause. If the part
+      // has already ended (`ended`), let it advance on its own.
       const prev = activeCueRef.current;
       const prevEnd =
         prev >= 0 && prev < cues.length ? cues[prev].offset + cues[prev].duration : Infinity;
@@ -209,11 +209,11 @@ export function ShadowingPlayer({ urls, onHeightChange }: Props) {
         lastAutoPauseCueRef.current = prev;
         activeCueRef.current = prev;
         audio.pause();
-        // timeupdate llega hasta ~250 ms tarde: se devuelve el audio al final exacto de la
-        // oración para que, al reanudar, empiece justo la siguiente.
+        // timeupdate can arrive up to ~250 ms late: the audio is put back at the exact end of the
+        // sentence so that, on resume, the next one starts right away.
         audio.currentTime = prevEnd;
         setIsPlaying(false);
-        setActiveCueIndex(prev); // la oración recién terminada queda marcada
+        setActiveCueIndex(prev); // the sentence that just ended stays marked
         return;
       }
 
@@ -225,7 +225,7 @@ export function ShadowingPlayer({ urls, onHeightChange }: Props) {
           break;
         }
       }
-      // Si estamos en el hueco final tras la última oración, mantenla activa.
+      // If we are in the final gap after the last sentence, keep it active.
       if (idx === -1 && cues.length > 0 && time >= cues[cues.length - 1].offset) {
         idx = cues.length - 1;
       }
@@ -267,8 +267,8 @@ export function ShadowingPlayer({ urls, onHeightChange }: Props) {
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [currentIndex, urls.length]);
 
-  // Velocidad. defaultPlaybackRate es lo que audio.load() (cambio de parte) restablece:
-  // sin él, la parte siguiente sonaba a 1× con el select aún en la velocidad elegida.
+  // Speed. defaultPlaybackRate is what audio.load() (part change) resets to:
+  // without it, the next part played at 1× while the select still showed the chosen speed.
   useEffect(() => {
     const audio = audioRef.current;
     if (!audio) return;
@@ -290,7 +290,7 @@ export function ShadowingPlayer({ urls, onHeightChange }: Props) {
     }
   }, [isPlaying]);
 
-  // Auto-scroll a la oración activa.
+  // Auto-scroll to the active sentence.
   useEffect(() => {
     if (activeRef.current) {
       activeRef.current.scrollIntoView({ behavior: 'smooth', block: 'center' });
@@ -301,9 +301,9 @@ export function ShadowingPlayer({ urls, onHeightChange }: Props) {
     setLoop((prev) => {
       const a = currentTime;
       const b = prev ? prev.b : Math.min(a + 5, duration || a + 5);
-      // Si A se fija en o después de B (a >= b), el loop quedaría invertido y
-      // el audio saltaría a A en cada timeupdate (congelado). Se empuja B a un
-      // mínimo por detrás de A para mantener a < b.
+      // If A is set at or after B (a >= b), the loop would be inverted and
+      // the audio would jump to A on every timeupdate (frozen). B is pushed to the
+      // minimum just after A to keep a < b.
       return { a, b: Math.max(b, a + MIN_LOOP) };
     });
   }, [currentTime, duration]);
@@ -312,8 +312,8 @@ export function ShadowingPlayer({ urls, onHeightChange }: Props) {
     setLoop((prev) => {
       const a = prev ? prev.a : 0;
       const b = currentTime;
-      // Si B se fija en o antes de A (b <= a), se arrastra A a un mínimo por
-      // delante de B para mantener a < b (loop válido, sin salto congelado).
+      // If B is set at or before A (b <= a), A is dragged to the minimum just
+      // before B to keep a < b (a valid loop, with no frozen jump).
       return { a: b > a ? a : Math.max(0, b - MIN_LOOP), b };
     });
   }, [currentTime]);
@@ -332,8 +332,8 @@ export function ShadowingPlayer({ urls, onHeightChange }: Props) {
       if (!audio) return;
       audio.currentTime = cue.offset + 0.001;
       setCurrentTime(audio.currentTime);
-      // Salto manual: la oración de destino pasa a ser la activa y se reinicia la pausa
-      // por frase (si no, el siguiente tick la tomaría como ya pausada o terminada).
+      // Manual jump: the target sentence becomes the active one and the sentence pause is reset
+      // (otherwise the next tick would take it as already paused or finished).
       lastAutoPauseCueRef.current = -1;
       activeCueRef.current = index;
       setActiveCueIndex(index);
@@ -342,16 +342,16 @@ export function ShadowingPlayer({ urls, onHeightChange }: Props) {
     [isPlaying],
   );
 
-  // R: repetir la oración activa desde su inicio.
+  // R: repeat the active sentence from its start.
   const replayActiveSentence = useCallback(() => {
     const index = activeCueRef.current;
     const cue = cuesByPart[currentIndex]?.cues[index];
     if (cue) jumpToCue(cue, index);
   }, [cuesByPart, currentIndex, jumpToCue]);
 
-  // Atajos: Espacio = reproducir/pausar, R = repetir la oración activa. No actúan con
-  // modificadores, auto-repetición ni con el foco en campos o botones (ahí la tecla es
-  // la nativa: escribir, elegir velocidad, activar el botón enfocado).
+  // Shortcuts: Space = play/pause, R = repeat the active sentence. They do not act with
+  // modifiers, key auto-repeat, or focus on fields or buttons (there the key is the
+  // native one: typing, choosing a speed, activating the focused button).
   useEffect(() => {
     const onKeyDown = (e: KeyboardEvent) => {
       if (e.defaultPrevented || e.repeat || e.ctrlKey || e.metaKey || e.altKey || e.shiftKey) return;
@@ -359,7 +359,7 @@ export function ShadowingPlayer({ urls, onHeightChange }: Props) {
       if (el && (el.isContentEditable || /^(INPUT|TEXTAREA|SELECT|BUTTON)$/.test(el.tagName))) return;
       if (e.key === ' ' || e.code === 'Space') {
         if (!audioRef.current) return;
-        e.preventDefault(); // Espacio no debe hacer scroll de la página
+        e.preventDefault(); // Space must not scroll the page
         setIsPlaying((p) => !p);
       } else if (e.key.toLowerCase() === 'r') {
         replayActiveSentence();
@@ -369,8 +369,8 @@ export function ShadowingPlayer({ urls, onHeightChange }: Props) {
     return () => document.removeEventListener('keydown', onKeyDown);
   }, [replayActiveSentence]);
 
-  // Sin partes de audio no hay nada que reproducir ni transcribir (evita
-  // "Parte 1 de 0" y el fetch de 'undefined/cues'). Tras todos los hooks.
+  // Without audio parts there is nothing to play or transcribe (avoids
+  // "Parte 1 de 0" and the fetch of 'undefined/cues'). After all hooks.
   if (urls.length === 0) return null;
 
   const cues = cuesByPart[currentIndex]?.cues ?? [];
@@ -382,7 +382,7 @@ export function ShadowingPlayer({ urls, onHeightChange }: Props) {
       data-testid="shadowing-player"
       className="fixed inset-x-0 bottom-0 top-12 z-40 flex flex-col bg-[var(--bh-bg)]"
     >
-      {/* Transcripción con highlight sincronizado */}
+      {/* Transcript with synced highlight */}
       <div className="flex-1 overflow-y-auto px-4 py-5 sm:px-8">
         <div className="mx-auto max-w-3xl">
           <div className="mb-4 flex flex-wrap items-center justify-between gap-2 border-b border-[var(--bh-border)] pb-3">
@@ -436,7 +436,7 @@ export function ShadowingPlayer({ urls, onHeightChange }: Props) {
         </div>
       </div>
 
-      {/* Dock de instrumento: superficie sólida, borde superior de 1 px, safe-area en iOS. */}
+      {/* Instrument dock: solid surface, 1 px top border, safe area on iOS. */}
       <div className="pb-safe-3 border-t border-[var(--bh-border)] bg-[var(--bh-surface)] px-3 pt-2.5 sm:px-6 sm:py-2.5">
         <div className="mx-auto flex max-w-3xl flex-wrap items-center gap-2">
           <button
@@ -450,7 +450,7 @@ export function ShadowingPlayer({ urls, onHeightChange }: Props) {
             </span>
           </button>
 
-          {/* Partes P1 / P2 / P3 */}
+          {/* Parts P1 / P2 / P3 */}
           <div
             role="group"
             aria-label={t(lang, 'audio.part', { part: currentIndex + 1 })}
@@ -477,7 +477,7 @@ export function ShadowingPlayer({ urls, onHeightChange }: Props) {
             {formatTime(currentTime)} / {formatTime(duration)}
           </span>
 
-          {/* Seek + indicador del tramo A-B (el ancho lo fija React tras hidratar). */}
+          {/* Seek + A-B range indicator (React sets the width after hydration). */}
           <div className="flex min-w-[130px] flex-1 flex-col gap-1">
             <input
               type="range"
@@ -490,7 +490,7 @@ export function ShadowingPlayer({ urls, onHeightChange }: Props) {
                 const next = Number(e.target.value);
                 if (audioRef.current) audioRef.current.currentTime = next;
                 setCurrentTime(next);
-                // Seek manual: reinicia el seguimiento de la pausa por frase.
+                // Manual seek: resets the tracking of the pause per sentence.
                 lastAutoPauseCueRef.current = -1;
                 activeCueRef.current = -1;
               }}
@@ -509,7 +509,7 @@ export function ShadowingPlayer({ urls, onHeightChange }: Props) {
             )}
           </div>
 
-          {/* Velocidades 0.5× · 0.75× · 1× */}
+          {/* Speeds 0.5× · 0.75× · 1× */}
           <div
             role="group"
             aria-label={t(lang, 'audio.speed')}
@@ -532,7 +532,7 @@ export function ShadowingPlayer({ urls, onHeightChange }: Props) {
             ))}
           </div>
 
-          {/* LOOP A-B con LED de estado */}
+          {/* LOOP A-B with status LED */}
           <div className="flex items-center gap-1 rounded-[3px] border border-[var(--bh-border)] px-1.5 py-1">
             <span className="flex items-center gap-1.5 font-mono text-[9px] uppercase tracking-[0.1em] text-[var(--bh-muted)]">
               <span className={loop ? LED_ON : LED_OFF} aria-hidden="true" />
@@ -567,7 +567,7 @@ export function ShadowingPlayer({ urls, onHeightChange }: Props) {
             )}
           </div>
 
-          {/* AUTO-PAUSE con LED de estado */}
+          {/* AUTO-PAUSE with status LED */}
           <button
             type="button"
             onClick={toggleAutoPause}

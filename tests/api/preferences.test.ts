@@ -35,7 +35,7 @@ afterEach(() => {
   fs.rmSync(tempDir, { recursive: true, force: true });
 });
 
-/** Replica las cookies de Astro: get/set registran las escrituras. */
+/** Mirrors Astro's cookies: get/set record the writes. */
 function cookieJar(initial: Record<string, string> = {}) {
   const values = new Map(Object.entries(initial));
   const sets: { name: string; value: string; options: Record<string, unknown> }[] = [];
@@ -66,7 +66,7 @@ function ctx(request: Request, locals: Record<string, unknown> = {}, cookies = c
   return { request, locals, cookies } as any;
 }
 
-/** Activa el modo google (sin sesión no se puede persistir). */
+/** Enables google mode (without a session nothing can be persisted). */
 function googleMode(): void {
   process.env.GOOGLE_CLIENT_ID = 'id';
   process.env.GOOGLE_CLIENT_SECRET = 'secret';
@@ -148,7 +148,7 @@ describe('PUT /api/preferences', () => {
     expect(res.status).toBe(200);
     expect(await res.json()).toEqual({ baseLanguage: 'en' });
     expect(jar.values.get('germar_lang')).toBe('en');
-    // La preferencia guardada del usuario no se modificó.
+    // The user's saved preference was not modified.
     expect(getUserPreferences(getDb(), 'default')).toEqual({ baseLanguage: 'es' });
   });
 

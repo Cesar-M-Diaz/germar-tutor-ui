@@ -1,8 +1,8 @@
 /**
- * Helpers compartidos para las rutas de API (contrato JSON uniforme).
+ * Shared helpers for the API routes (uniform JSON contract).
  */
 
-/** Respuesta de error en JSON con el status dado. */
+/** JSON error response with the given status. */
 export function jsonError(status: number, message: string): Response {
   return new Response(JSON.stringify({ error: message }), {
     status,
@@ -11,9 +11,9 @@ export function jsonError(status: number, message: string): Response {
 }
 
 /**
- * 405 para métodos no soportados en una ruta, con el header `Allow` (RFC 9110).
- * Astro despacha `mod[method] ?? mod['ALL']`; sin handler devuelve 404 vacío,
- * así que cada ruta exporta un handler `ALL` que delega aquí.
+ * 405 for methods a route does not support, with the `Allow` header (RFC 9110).
+ * Astro dispatches `mod[method] ?? mod['ALL']`; without a handler it returns an empty 404,
+ * so each route exports an `ALL` handler that delegates here.
  */
 export function methodNotAllowed(allowed: string[]): Response {
   return new Response(JSON.stringify({ error: 'Method Not Allowed' }), {
@@ -22,19 +22,19 @@ export function methodNotAllowed(allowed: string[]): Response {
   });
 }
 
-/** Objeto JSON (no null, no array): forma válida del cuerpo de una petición. */
+/** JSON object (not null, not an array): the valid shape of a request body. */
 export function isRecord(value: unknown): value is Record<string, unknown> {
   return typeof value === 'object' && value !== null && !Array.isArray(value);
 }
 
-/** String no vacío: validación de campos obligatorios del cuerpo. */
+/** Non-empty string: validation of required body fields. */
 export function isNonEmptyString(value: unknown): value is string {
   return typeof value === 'string' && value.length > 0;
 }
 
 /**
- * Extrae el primer objeto JSON de un texto de LLM (tolera fences y prosa alrededor).
- * Lanza si no hay un objeto JSON válido.
+ * Extracts the first JSON object from LLM text (tolerates code fences and surrounding prose).
+ * Throws if there is no valid JSON object.
  */
 export function extractJson(text: string): unknown {
   const fenced = text.match(/```(?:json)?\s*([\s\S]*?)```/i);
@@ -50,8 +50,8 @@ export function extractJson(text: string): unknown {
 }
 
 /**
- * Señal para una llamada a la IA: se cancela cuando el cliente cierra la
- * petición (request.signal) o al cumplirse `timeoutMs`, lo que antes ocurra.
+ * Abort signal for an AI call: it is cancelled when the client closes the
+ * request (request.signal) or when `timeoutMs` elapses, whichever comes first.
  */
 export function llmAbortSignal(request: Request, timeoutMs = 60_000): AbortSignal {
   const timeout = AbortSignal.timeout(timeoutMs);

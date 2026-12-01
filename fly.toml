@@ -3,7 +3,7 @@
 #
 # Plan: Fly legacy Hobby. Everything here must stay inside its free allowance:
 # ONE machine, shared-cpu-1x, 256 MB RAM, one volume of at most 3 GB in total.
-# Anything bigger starts billing (see DEPLOY.md, section "Costes y límites").
+# Anything bigger starts billing (see DEPLOY.md, section "Costs and limits").
 
 # Global name on Fly.io. If it is taken, pick another and update it here.
 app = "german-tutor"

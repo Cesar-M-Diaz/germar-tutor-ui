@@ -7,23 +7,23 @@ import type {
   Weekday,
 } from '../types/generation';
 
-// --- Cliente de la API de generación (solo I/O, sin lógica de UI) ---
+// --- Client for the generation API (I/O only, no UI logic) ---
 
 const BASE = '/api/generation';
 
-/** Campos de un tema en el alta y la edición. */
+/** Topic fields for creation and editing. */
 export interface TopicInput {
   name: string;
   instructions?: string;
-  /** 0 = domingo … 6 = sábado. */
+  /** 0 = Sunday … 6 = Saturday. */
   days: Weekday[];
   enabled?: boolean;
 }
 
-/** Cambios parciales de un tema (PATCH). */
+/** Partial changes to a topic (PATCH). */
 export type TopicPatch = Partial<TopicInput>;
 
-/** Error de la API: `message` viene de `{ error }` y `status` es el HTTP (0 = sin conexión). */
+/** API error: `message` comes from `{ error }` and `status` is the HTTP status (0 = no connection). */
 export class GenerationApiError extends Error {
   readonly status: number;
 
@@ -34,7 +34,7 @@ export class GenerationApiError extends Error {
   }
 }
 
-/** Mensaje legible para mostrar en la UI. */
+/** Human-readable message to show in the UI. */
 export function errorMessage(error: unknown): string {
   return error instanceof Error ? error.message : 'Error inesperado.';
 }
@@ -54,7 +54,7 @@ async function readError(res: Response): Promise<string> {
       return data.error;
     }
   } catch {
-    /* cuerpo que no es JSON: me quedo con el status */
+    /* body is not JSON: keep the status */
   }
   return `Error ${res.status}`;
 }
@@ -77,7 +77,7 @@ async function send(method: Method, path: string, body?: unknown): Promise<Respo
   return res;
 }
 
-/** Temas de generación (sin orden garantizado: la UI ordena por nombre). */
+/** Generation topics (no guaranteed order: the UI sorts by name). */
 export async function listTopics(): Promise<GenerationTopic[]> {
   const res = await send('GET', '/topics');
   const data = (await res.json()) as { topics?: GenerationTopic[] };
@@ -98,14 +98,14 @@ export async function deleteTopic(id: string): Promise<void> {
   await send('DELETE', `/topics/${encodeURIComponent(id)}`);
 }
 
-/** Encola una generación manual. Lanza GenerationApiError 409 si el tema ya se está generando. */
+/** Queues a manual generation. Throws GenerationApiError 409 if the topic is already being generated. */
 export async function runTopic(id: string): Promise<GenerationRun> {
   const res = await send('POST', `/topics/${encodeURIComponent(id)}/run`);
   const data = (await res.json()) as { run: GenerationRun };
   return data.run;
 }
 
-/** Últimos runs, el más reciente primero. */
+/** Latest runs, most recent first. */
 export async function listRuns(limit = 20): Promise<GenerationRun[]> {
   const res = await send('GET', `/runs?limit=${limit}`);
   const data = (await res.json()) as { runs?: GenerationRun[] };
@@ -117,15 +117,15 @@ export async function getSettings(): Promise<GenerationSettings> {
   return (await res.json()) as GenerationSettings;
 }
 
-/** Guarda los ajustes completos. Lanza GenerationApiError 400 si el servidor los rechaza. */
+/** Saves the full settings. Throws GenerationApiError 400 if the server rejects them. */
 export async function saveSettings(settings: GenerationSettings): Promise<GenerationSettings> {
   const res = await send('PUT', '/settings', settings);
   return (await res.json()) as GenerationSettings;
 }
 
 /**
- * Muestra de audio (audio/mpeg) de una voz. El servidor la cachea, así que repetirla no
- * vuelve a llamar al proveedor. Lanza GenerationApiError con el `{ error }` del servidor.
+ * Audio sample (audio/mpeg) of a voice. The server caches it, so repeating it does not
+ * call the provider again. Throws GenerationApiError with the server's `{ error }`.
  */
 export async function previewVoice({
   provider,

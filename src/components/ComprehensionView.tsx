@@ -8,7 +8,7 @@ import { ModelSelector } from './ModelSelector';
 
 interface Props {
   sessions: Session[];
-  /** Idioma base de la interfaz y de la referencia; por defecto español. */
+  /** Base language of the UI and of the reference; defaults to Spanish. */
   lang?: BaseLanguage;
 }
 
@@ -20,8 +20,8 @@ const MODES: { key: ComprehensionMode; labelKey: 'comprehension.modeOpen' | 'com
 const SPEEDS = [0.5, 0.75, 1];
 
 /**
- * Micro-etiquetas que el diccionario compartido (src/lib/i18n.ts, otro carril)
- * todavía no expone; se mantienen bilingües para no dejar huecos.
+ * Micro-labels that the shared dictionary (src/lib/i18n.ts, another workstream)
+ * does not expose yet; kept bilingual so there are no gaps.
  */
 const COPY: Record<BaseLanguage, { mode: string; audioProgress: string }> = {
   es: { mode: 'Modo', audioProgress: 'Progreso del audio' },
@@ -35,10 +35,10 @@ const SELECT_FIELD = `${FIELD} pr-9`;
 
 const LABEL = 'mb-1 block font-mono text-[10px] uppercase tracking-[0.16em] text-[var(--bh-muted)]';
 
-/** Clave de localStorage compartida con SessionContext ("providerId:modelId"). */
+/** localStorage key shared with SessionContext ("providerId:modelId"). */
 const MODEL_STORAGE_KEY = 'germar-active-model';
 
-/** Modelo guardado; null si falta, está mal formado o el storage no está disponible. */
+/** Saved model; null if it is missing, malformed, or storage is unavailable. */
 function readSavedModel(): { providerId: string; modelId: string } | null {
   try {
     const saved = localStorage.getItem(MODEL_STORAGE_KEY);
@@ -55,7 +55,7 @@ function partNumber(file: string): number | null {
   return m ? Number(m[1]) : null;
 }
 
-/** Verdict/veredicto: caja Bauhaus con borde izquierdo esmeralda o vermilion. */
+/** Verdict: Bauhaus box with an emerald or vermilion left border. */
 function Verdict({
   correct,
   label,
@@ -88,7 +88,7 @@ function Verdict({
 }
 
 export function ComprehensionView({ sessions, lang = 'es' }: Props) {
-  // Sesiones con audio, ordenadas por fecha desc.
+  // Sessions with audio, sorted by date, descending.
   const withAudio = useMemo(
     () =>
       sessions
@@ -104,9 +104,9 @@ export function ComprehensionView({ sessions, lang = 'es' }: Props) {
   const [partIndex, setPartIndex] = useState(0);
   const [mode, setMode] = useState<ComprehensionMode>('open');
 
-  // Modelo activo: el guardado en localStorage o, si no hay ninguno, el primer
-  // proveedor disponible. ModelSelector elige su primer modelo al cargar la lista
-  // y reporta la selección con onSelect.
+  // Active model: the one saved in localStorage or, if there is none, the first
+  // available provider. ModelSelector picks its first model when the list loads
+  // and reports the selection via onSelect.
   const [providerId, setProviderId] = useState('');
   const [modelId, setModelId] = useState('');
   useEffect(() => {
@@ -135,7 +135,7 @@ export function ComprehensionView({ sessions, lang = 'es' }: Props) {
     try {
       localStorage.setItem(MODEL_STORAGE_KEY, `${pid}:${mid}`);
     } catch {
-      // Sin storage, la selección vale solo para esta vista.
+      // Without storage, the selection only applies to this view.
     }
   }, []);
 
@@ -161,11 +161,11 @@ export function ComprehensionView({ sessions, lang = 'es' }: Props) {
       ? `/api/audio/${session.date}/${session.topic}/part${currentPart}`
       : '';
 
-  // Texto fuente de la parte actual (leído del sidecar de cues, alimenta los
-  // modos de IA: preguntas y V/F).
+  // Source text of the current part (read from the cues sidecar, it feeds the
+  // AI modes: open questions and true/false).
   const [partText, setPartText] = useState<string>('');
-  // Token de secuencia: descarta respuestas de fetches que ya no corresponden
-  // a la parte/sesión actual (cambio rápido de parte).
+  // Sequence token: discards responses from fetches that no longer match
+  // the current part/session (fast part switching).
   const cuesTokenRef = useRef(0);
   const loadCues = useCallback(async () => {
     const token = ++cuesTokenRef.current;
@@ -206,7 +206,7 @@ export function ComprehensionView({ sessions, lang = 'es' }: Props) {
 
   return (
     <div>
-      {/* Panel de controles: modelo + selectores + modo + reproductor. */}
+      {/* Controls panel: model + selectors + mode + player. */}
       <div className="bh-card mb-6">
         <div className="flex flex-wrap items-center gap-3 border-b border-[var(--bh-border)] bg-[var(--bh-surface-2)] px-4 py-2.5">
           <span className="font-mono text-[10px] uppercase tracking-[0.16em] text-[var(--bh-muted)]">
@@ -320,7 +320,7 @@ export function ComprehensionView({ sessions, lang = 'es' }: Props) {
   );
 }
 
-// --- Reproductor mínimo: play/pausa + seek + velocidad, sin transcripción ---
+// --- Minimal player: play/pause + seek + speed, no transcript ---
 
 function MiniPlayer({
   url,
@@ -337,9 +337,9 @@ function MiniPlayer({
   const [duration, setDuration] = useState(0);
   const [rate, setRate] = useState(0.75);
 
-  // La velocidad va en el elemento y también como default: al cargar un src
-  // nuevo el navegador reinicia playbackRate a defaultPlaybackRate (1.0), así
-  // que se reaplica en cada loadedmetadata para que UI y audio no diverjan.
+  // The speed is set on the element and also as the default: when a new src
+  // is loaded, the browser resets playbackRate to defaultPlaybackRate (1.0), so
+  // it is re-applied on every loadedmetadata so the UI and audio do not diverge.
   useEffect(() => {
     const a = audioRef.current;
     if (!a) return;
@@ -433,7 +433,7 @@ function MiniPlayer({
   );
 }
 
-// --- Modo: preguntas abiertas con evaluación IA ---
+// --- Mode: open questions with AI evaluation ---
 
 function OpenMode({
   date,
@@ -474,8 +474,8 @@ function OpenMode({
         mode: 'open',
         providerId,
         modelId,
-        // La API resuelve el idioma de las explicaciones con este campo; el
-        // helper cliente aún no lo declara en su tipo.
+        // The API resolves the language of the explanations from this field; the
+        // client helper does not declare it in its type yet.
         baseLanguage: lang,
       } as Parameters<typeof generateQuestions>[0]);
       if (res.mode === 'open') {
@@ -596,7 +596,7 @@ function OpenMode({
   );
 }
 
-// --- Modo: verdadero/falso con corrección ---
+// --- Mode: true/false with correction ---
 
 function MCMode({
   date,

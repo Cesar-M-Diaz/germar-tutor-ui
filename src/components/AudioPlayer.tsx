@@ -9,7 +9,7 @@ interface Props {
 
 const SPEEDS = [0.75, 1, 1.25, 1.5];
 
-/** Barra de tiempo mono con dos dígitos (01:12 / 02:34). */
+/** Monospace time readout with two-digit fields (01:12 / 02:34). */
 function formatTime(seconds: number): string {
   if (!isFinite(seconds) || isNaN(seconds)) return '00:00';
   const minutes = Math.floor(seconds / 60);
@@ -27,8 +27,8 @@ export function AudioPlayer({ urls, onHeightChange }: Props) {
   const [duration, setDuration] = useState(0);
   const [playbackRate, setPlaybackRate] = useState(1);
   const [error, setError] = useState(false);
-  // Espejo de la velocidad para el efecto de carga: audio.load() la restablece y
-  // playbackRate no puede ir en sus deps (reiniciaría la reproducción).
+  // Mirror of the playback rate for the load effect: audio.load() resets it, and
+  // playbackRate cannot go in its deps (it would restart playback).
   const playbackRateRef = useRef(playbackRate);
   useEffect(() => {
     playbackRateRef.current = playbackRate;
@@ -54,7 +54,7 @@ export function AudioPlayer({ urls, onHeightChange }: Props) {
     setDuration(0);
     setError(false);
     audio.load();
-    // load() restablece playbackRate al defaultPlaybackRate: reaplicar la velocidad elegida.
+    // load() resets playbackRate to defaultPlaybackRate: re-apply the chosen rate.
     audio.playbackRate = playbackRateRef.current;
     if (isPlaying) {
       audio.play().catch((err) => {
@@ -122,7 +122,7 @@ export function AudioPlayer({ urls, onHeightChange }: Props) {
   useEffect(() => {
     const audio = audioRef.current;
     if (!audio) return;
-    // defaultPlaybackRate es lo que audio.load() (cambio de parte) restablece.
+    // defaultPlaybackRate is what audio.load() (part change) resets to.
     audio.defaultPlaybackRate = playbackRate;
     audio.playbackRate = playbackRate;
   }, [playbackRate]);
@@ -141,8 +141,8 @@ export function AudioPlayer({ urls, onHeightChange }: Props) {
     }
   }, [isPlaying]);
 
-  // Todos los hooks van arriba: un early return antes de ellos violaría las
-  // reglas de React si `urls` cambiara de tamaño entre renders.
+  // All hooks go first: an early return before them would break the
+  // rules of React if `urls` changed size between renders.
   if (urls.length === 0) return null;
 
   return (
@@ -152,7 +152,7 @@ export function AudioPlayer({ urls, onHeightChange }: Props) {
       className="pb-safe fixed inset-x-0 bottom-0 z-40 border-t border-[var(--bh-border)] bg-[var(--bh-surface)]"
     >
       <div className="mx-auto flex max-w-[1440px] flex-wrap items-center gap-x-2.5 gap-y-2 px-3 py-2.5 sm:gap-x-3 sm:px-6">
-        {/* Selector de partes: cuadros mono P1 / P2 / P3, desplazables si hay muchas partes. */}
+        {/* Part selector: mono P1 / P2 / P3 boxes, scrollable when there are many parts. */}
         <div
           role="group"
           aria-label={t(lang, 'audio.part', { part: currentIndex + 1 })}
@@ -177,7 +177,7 @@ export function AudioPlayer({ urls, onHeightChange }: Props) {
 
         <span aria-hidden="true" className="hidden h-5 w-px bg-[var(--bh-border)] sm:block" />
 
-        {/* Transporte: botón cuadrado vermilion de 3 px de radio. */}
+        {/* Transport: square vermilion button with a 3 px radius. */}
         <button
           type="button"
           onClick={() => setIsPlaying((p) => !p)}
@@ -208,7 +208,7 @@ export function AudioPlayer({ urls, onHeightChange }: Props) {
           className="h-2 min-w-[110px] flex-1 cursor-pointer accent-[var(--bh-accent)] sm:h-1"
         />
 
-        {/* Velocidades: píldoras mono. */}
+        {/* Speeds: mono pills. */}
         <div
           role="group"
           aria-label={t(lang, 'audio.speed')}

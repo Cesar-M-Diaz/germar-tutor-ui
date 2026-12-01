@@ -25,12 +25,12 @@ function redirectTo(location: string): Response {
   return new Response(null, { status: 302, headers: { Location: location } });
 }
 
-/** GET /auth/google/callback — vuelve de Google: valida state, canjea el código y abre sesión. */
+/** GET /auth/google/callback — returns from Google: validates state, exchanges the code and opens a session. */
 export const GET: APIRoute = async ({ request, cookies }) => {
   const appUrl = getAppUrl(process.env);
   const url = new URL(request.url);
 
-  // Se leen antes de borrarlas: las cookies del flujo sirven una sola vez.
+  // They are read before being deleted: the flow cookies are single-use.
   const expectedState = cookies.get(OAUTH_STATE_COOKIE)?.value;
   const codeVerifier = cookies.get(OAUTH_VERIFIER_COOKIE)?.value;
   const nextCookie = cookies.get(NEXT_COOKIE)?.value;
@@ -53,11 +53,11 @@ export const GET: APIRoute = async ({ request, cookies }) => {
     );
   } catch (error) {
     const reason: AuthErrorCode = error instanceof GoogleAuthError ? error.code : 'exchange';
-    console.warn(`[auth] inicio de sesión rechazado: ${reason}`);
+    console.warn(`[auth] sign-in rejected: ${reason}`);
     return fail(reason);
   }
 
-  // Un inicio de sesión nuevo sustituye la sesión que hubiera en este navegador.
+  // A new sign-in replaces any session this browser already had.
   const db = getDb();
   invalidateSession(db, cookies.get(SESSION_COOKIE)?.value);
   const token = createSession(db, identity);

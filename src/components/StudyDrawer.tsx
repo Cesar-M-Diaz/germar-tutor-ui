@@ -15,7 +15,7 @@ export interface DrawerSeed {
   rect: DOMRect;
 }
 
-/** Evento de window: el vocabulario cambió fuera de este drawer (p. ej. guardar desde el lector). */
+/** Window event: the vocabulary changed outside this drawer (e.g. saved from the reader). */
 export const VOCAB_CHANGED_EVENT = 'vocab:changed';
 
 interface VocabWord {
@@ -55,9 +55,9 @@ function getMessageText(msg: { parts: Array<{ type: string; text?: string }> }):
 }
 
 /**
- * Instrucciones que viajan al tutor al pulsar Traducir / Gramática en el lector.
- * No son copy de la interfaz (no se muestran), van en el idioma base para que el
- * modelo responda en esa misma lengua.
+ * Instructions sent to the tutor when Traducir / Gramática is pressed in the
+ * reader. They are not UI copy (they are never shown); they are written in the
+ * base language so the model answers in that same language.
  */
 const SEED_PROMPTS: Record<BaseLanguage, { translate: (text: string) => string; grammar: (text: string) => string }> = {
   es: {
@@ -98,7 +98,7 @@ export function StudyDrawer({
 
   const messagesRef = useRef<HTMLDivElement>(null);
   const flashTimerRef = useRef<number | null>(null);
-  // Verdadero tras "Detener": la respuesta queda incompleta y no se puede guardar.
+  // True after "Detener": the response is left incomplete and cannot be saved.
   const stoppedRef = useRef(false);
 
   const providerRef = useRef(activeProvider);
@@ -106,8 +106,8 @@ export function StudyDrawer({
   const reasoningRef = useRef(reasoningEffort);
   const dateRef = useRef(sessionDate);
   const topicRef = useRef(sessionTopic);
-  // Idioma de la columna de referencia activa: la ruta del chat elige con él el
-  // texto de contexto (contentEs / contentEn) y el idioma de respuesta del tutor.
+  // Language of the active reference column: the chat route uses it to pick the
+  // context text (contentEs / contentEn) and the tutor's response language.
   const referenceRef = useRef(reference);
 
   useEffect(() => { providerRef.current = activeProvider; }, [activeProvider]);
@@ -124,7 +124,7 @@ export function StudyDrawer({
         return {
           body: {
             id,
-            // Solo el texto viaja al servidor: el razonamiento y los pasos del asistente no se usan allí.
+            // Only the text is sent to the server: the assistant's reasoning and steps are not used there.
             messages: currentMessages.map((message) => ({
               id: message.id,
               role: message.role,
@@ -162,8 +162,8 @@ export function StudyDrawer({
     }
   }, [sessionDate, sessionTopic]);
 
-  // Al abrir: carga el vocabulario (así "Palabras (N)" es real sin entrar en la pestaña)
-  // y sitúa el chat al final de la conversación que se conserva.
+  // On open: loads the vocabulary (so "Palabras (N)" is accurate without entering the tab)
+  // and scrolls the chat to the end of the conversation that is kept.
   useEffect(() => {
     if (!open) return;
     loadVocab();
@@ -214,14 +214,14 @@ export function StudyDrawer({
         }),
       });
       if (!res.ok) throw new Error(`HTTP ${res.status}`);
-      // Solo limpia el objetivo si no lo reemplazó otro seed mientras se guardaba.
+      // Only clears the target if another seed did not replace it while it was being saved.
       setSaveTarget((current) => (current === target ? null : current));
       setSavedFlash(true);
       if (flashTimerRef.current !== null) window.clearTimeout(flashTimerRef.current);
       flashTimerRef.current = window.setTimeout(() => setSavedFlash(false), 2000);
       loadVocab();
     } catch (err) {
-      // Conserva saveTarget para poder reintentar.
+      // Keeps saveTarget so the save can be retried.
       setSaveError(err instanceof Error ? err.message : t(lang, 'common.error'));
     } finally {
       setSaving(false);
@@ -233,7 +233,7 @@ export function StudyDrawer({
     setVocabError(false);
     try {
       const res = await fetch(`/api/vocabulary/${id}`, { method: 'DELETE' });
-      // 404: la palabra ya no existe; se refresca la lista igualmente.
+      // 404: the word no longer exists; the list is refreshed anyway.
       if (!res.ok && res.status !== 404) throw new Error(`HTTP ${res.status}`);
       loadVocab();
     } catch {
@@ -245,7 +245,7 @@ export function StudyDrawer({
     e.preventDefault();
     if (!input.trim() || isLoading) return;
     clearError();
-    // Una pregunta libre no es sobre la palabra del seed: su respuesta ya no se guarda como esa palabra.
+    // A free-form question is not about the seed's word: its answer is no longer saved as that word.
     setSaveTarget(null);
     sendMessage({ text: input });
     setInput('');
@@ -265,8 +265,8 @@ export function StudyDrawer({
 
   const lastAiMessage = [...messages].reverse().find((m) => m.role === 'assistant');
   const lastAiText = lastAiMessage ? getMessageText(lastAiMessage) : '';
-  // Solo se ofrece guardar una respuesta completa y de la pregunta más reciente: ni en streaming,
-  // ni con error, ni detenida, ni mientras aún se envía un seed nuevo (último mensaje = usuario).
+  // Saving is only offered for a complete answer to the most recent question: not while streaming,
+  // not on error, not when stopped, and not while a new seed is still being sent (last message = user).
   const lastMessage = messages[messages.length - 1];
   const canSave =
     status === 'ready' &&

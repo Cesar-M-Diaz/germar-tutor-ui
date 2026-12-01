@@ -1,16 +1,16 @@
 import type { UIMessage } from 'ai';
 import { isRecord } from './api';
 
-/** Máximo de mensajes por petición de chat. */
+/** Maximum number of messages per chat request. */
 export const MAX_CHAT_MESSAGES = 200;
-/** Máximo de texto de un mensaje del usuario (suma de sus partes de texto). */
+/** Maximum text of a user message (sum of its text parts). */
 export const MAX_USER_TEXT_CHARS = 8000;
-/** Máximo de texto de un mensaje del asistente (suma de sus partes de texto). */
+/** Maximum text of an assistant message (sum of its text parts). */
 export const MAX_ASSISTANT_TEXT_CHARS = 20000;
-/** Máximo de texto en toda la conversación. */
+/** Maximum text across the whole conversation. */
 export const MAX_TOTAL_CHAT_CHARS = 200000;
 
-/** Un id de mensaje más largo que esto no se conserva: se genera otro. */
+/** A message id longer than this is not kept: a new one is generated. */
 const MAX_MESSAGE_ID_CHARS = 200;
 
 export type SanitizeChatMessagesResult =
@@ -22,17 +22,17 @@ function reject(status: 400 | 413, error: string): SanitizeChatMessagesResult {
 }
 
 /**
- * Valida el historial que envía el cliente y lo rehace solo con texto, antes de
- * convertirlo para el modelo. Es la frontera de confianza de /api/chat: el cliente
- * no puede introducir mensajes `system` ni partes que el SDK descargue o ejecute.
+ * Validates the history the client sends and rebuilds it with text only, before
+ * converting it for the model. It is the trust boundary of /api/chat: the client
+ * cannot inject `system` messages or parts that the SDK would download or execute.
  *
- * - Solo roles `user` y `assistant`. El prompt de sistema lo construye el servidor.
- * - Un mensaje del usuario solo puede tener partes de texto. Cualquier otra (un
- *   `file` con URL, p. ej.) es 400: el SDK la descargaría en el servidor.
- * - Un mensaje del asistente conserva solo su texto; razonamiento, pasos, fuentes
- *   y herramientas se descartan en silencio porque la propia UI los produce.
- * - Los mensajes sin texto se descartan, y el último debe ser del usuario.
- * - Errores de forma: 400. Exceso de texto: 413.
+ * - Only the `user` and `assistant` roles. The server builds the system prompt.
+ * - A user message can only have text parts. Any other part (for example, a
+ *   `file` with a URL) is a 400: the SDK would download it on the server.
+ * - An assistant message keeps only its text; reasoning, steps, sources
+ *   and tool parts are silently dropped because the UI itself produces them.
+ * - Messages without text are dropped, and the last one must be from the user.
+ * - Shape errors: 400. Excess text: 413.
  */
 export function sanitizeChatMessages(raw: unknown): SanitizeChatMessagesResult {
   if (!Array.isArray(raw) || raw.length === 0 || raw.length > MAX_CHAT_MESSAGES) {
@@ -69,7 +69,7 @@ export function sanitizeChatMessages(raw: unknown): SanitizeChatMessagesResult {
       return reject(413, `Conversation exceeds ${MAX_TOTAL_CHAT_CHARS} characters of text`);
     }
 
-    // Varias partes de texto de un mismo mensaje (una por paso de herramienta, p. ej.) se unen en una.
+    // Several text parts of the same message (one per tool step, for example) are joined into one.
     const text = texts.filter((piece) => piece.trim() !== '').join('\n\n');
     if (text === '') continue;
 
@@ -82,7 +82,7 @@ export function sanitizeChatMessages(raw: unknown): SanitizeChatMessagesResult {
   return { ok: true, messages };
 }
 
-/** El id que envía el cliente si es razonable; si no, uno nuevo. */
+/** The client's id if it is reasonable; otherwise a new one. */
 function messageId(id: unknown): string {
   return typeof id === 'string' && id.length > 0 && id.length <= MAX_MESSAGE_ID_CHARS
     ? id

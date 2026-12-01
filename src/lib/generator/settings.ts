@@ -14,7 +14,7 @@ import { DEFAULT_USER_ID } from '../auth/user';
 import { getProviderConfig } from '../providers';
 import { isRecord } from '../api';
 
-/** Clave de app_settings donde vive el JSON de ajustes. */
+/** The app_settings key where the settings JSON lives. */
 const SETTINGS_KEY = 'generation';
 const RUN_AT_PATTERN = /^([01]\d|2[0-3]):[0-5]\d$/;
 export const MODEL_ID_MAX = 200;
@@ -22,7 +22,7 @@ const LEVELS: readonly GenerationSettings['level'][] = ['A2', 'B1', 'B1-B2', 'B2
 const TTS_VOICES: readonly string[] = GEMINI_TTS_VOICES;
 const SETTING_KEYS = Object.keys(DEFAULT_GENERATION_SETTINGS) as (keyof GenerationSettings)[];
 
-/** Error de validación de un ajuste (la API responde 400 con `field`). */
+/** Validation error for a setting (the API responds 400 with `field`). */
 export class SettingsValidationError extends Error {
   readonly field: keyof GenerationSettings;
 
@@ -33,10 +33,10 @@ export class SettingsValidationError extends Error {
   }
 }
 
-/** Patch sin confiar en el tipo: cualquier clave ausente o `undefined` se conserva. */
+/** Patch that does not trust the type: any key that is absent or `undefined` is kept as is. */
 export type GenerationSettingsPatch = Partial<Record<keyof GenerationSettings, unknown>>;
 
-/** Zona horaria IANA válida para Intl (lanza RangeError si no lo es). */
+/** Valid IANA time zone for Intl (throws RangeError if it is not). */
 export function isValidTimeZone(timeZone: string): boolean {
   try {
     new Intl.DateTimeFormat('en', { timeZone }).resolvedOptions();
@@ -46,7 +46,7 @@ export function isValidTimeZone(timeZone: string): boolean {
   }
 }
 
-/** Fecha de la sesión YYYY-MM-DD en la zona dada. */
+/** Session date YYYY-MM-DD in the given time zone. */
 export function sessionDateFor(now: Date, timeZone: string): string {
   return new Intl.DateTimeFormat('en-CA', {
     timeZone,
@@ -95,7 +95,7 @@ function parseLevel(value: unknown): GenerationSettings['level'] {
   return value as GenerationSettings['level'];
 }
 
-/** Distingue mayúsculas: el valor debe coincidir exactamente con uno de RESEARCH_PROVIDERS. */
+/** Case-sensitive: the value must match one of RESEARCH_PROVIDERS exactly. */
 function parseResearchProvider(value: unknown): ResearchProvider {
   if (!RESEARCH_PROVIDERS.includes(value as ResearchProvider)) {
     throw new SettingsValidationError('researchProvider', `researchProvider must be one of ${RESEARCH_PROVIDERS.join(', ')}`);
@@ -103,7 +103,7 @@ function parseResearchProvider(value: unknown): ResearchProvider {
   return value as ResearchProvider;
 }
 
-/** Distingue mayúsculas: el valor debe coincidir exactamente con uno de TTS_PROVIDERS. */
+/** Case-sensitive: the value must match one of TTS_PROVIDERS exactly. */
 function parseTtsProvider(value: unknown): TtsProvider {
   if (!TTS_PROVIDERS.includes(value as TtsProvider)) {
     throw new SettingsValidationError('ttsProvider', `ttsProvider must be one of ${TTS_PROVIDERS.join(', ')}`);
@@ -111,7 +111,7 @@ function parseTtsProvider(value: unknown): TtsProvider {
   return value as TtsProvider;
 }
 
-/** Distingue mayúsculas: el valor debe coincidir exactamente con uno de TTS_MODELS. */
+/** Case-sensitive: the value must match one of TTS_MODELS exactly. */
 function parseTtsModel(value: unknown): TtsModel {
   if (!TTS_MODELS.includes(value as TtsModel)) {
     throw new SettingsValidationError('ttsModel', `ttsModel must be one of ${TTS_MODELS.join(', ')}`);
@@ -119,7 +119,7 @@ function parseTtsModel(value: unknown): TtsModel {
   return value as TtsModel;
 }
 
-/** Distingue mayúsculas: el valor debe coincidir exactamente con una de GEMINI_TTS_VOICES (p. ej. "Kore"). */
+/** Case-sensitive: the value must match one of GEMINI_TTS_VOICES exactly (e.g. "Kore"). */
 function parseTtsVoice(value: unknown): string {
   if (typeof value !== 'string' || !TTS_VOICES.includes(value)) {
     throw new SettingsValidationError('ttsVoice', `ttsVoice must be one of ${TTS_VOICES.join(', ')}`);
@@ -129,7 +129,7 @@ function parseTtsVoice(value: unknown): string {
 
 type Parsers = { [K in keyof GenerationSettings]: (value: unknown) => GenerationSettings[K] };
 
-/** Validación de forma de cada campo (sin comprobar que el proveedor exista). */
+/** Shape validation of each field (does not check that the provider exists). */
 const PARSERS: Parsers = {
   providerId: parseProviderId,
   modelId: parseModelId,
@@ -164,8 +164,8 @@ function readStoredSettings(db: DatabaseType, userId: string): Record<string, un
 }
 
 /**
- * Ajustes efectivos del usuario: lo guardado sobre DEFAULT_GENERATION_SETTINGS. Un campo
- * guardado que ya no pasa la validación de forma vuelve a su valor por defecto.
+ * The user's effective settings: what is stored on top of DEFAULT_GENERATION_SETTINGS.
+ * A stored field that no longer passes the shape validation goes back to its default.
  */
 export function getGenerationSettings(
   db: DatabaseType,
@@ -178,16 +178,16 @@ export function getGenerationSettings(
     try {
       parseInto(settings, key, stored[key]);
     } catch {
-      // Valor guardado inválido: se mantiene el default.
+      // Invalid stored value: the default is kept.
     }
   }
   return settings;
 }
 
 /**
- * Valida los campos presentes en `patch`, los mezcla con los ajustes actuales del usuario y
- * guarda el resultado. Lanza SettingsValidationError sin escribir nada si algún
- * campo no es válido. `providerId` debe existir en providers.config.json.
+ * Validates the fields present in `patch`, merges them with the user's current settings
+ * and saves the result. Throws SettingsValidationError without writing anything if any
+ * field is invalid. `providerId` must exist in providers.config.json.
  */
 export function updateGenerationSettings(
   db: DatabaseType,

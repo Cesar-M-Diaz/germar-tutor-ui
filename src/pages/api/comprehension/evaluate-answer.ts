@@ -17,11 +17,11 @@ import {
 } from '../../../lib/api';
 import type { EvaluateResponse } from '../../../types/comprehension';
 
-/** Límites del cuerpo: la ruta no debe servir de proxy LLM para textos arbitrarios. */
+/** Body limits: the route must not act as an LLM proxy for arbitrary texts. */
 const MAX_QUESTION_CHARS = 500;
 const MAX_ANSWER_CHARS = 2000;
 
-/** El feedback (y el idioma de la respuesta esperada) sigue el idioma base del alumno. */
+/** The feedback (and the language of the expected answer) follows the learner's base language. */
 function systemPrompt(baseLanguage: BaseLanguage): string {
   const audience = baseLanguage === 'en' ? 'anglohablantes' : 'hispanohablantes';
   const answerLanguage = baseLanguage === 'en' ? 'en inglés' : 'en español';
@@ -65,14 +65,14 @@ export const POST: APIRoute = async ({ request, locals, cookies }) => {
     return jsonError(400, `userAnswer must be at most ${MAX_ANSWER_CHARS} characters`);
   }
 
-  // El texto alemán (fuente de verdad) se lee del feed del usuario, nunca del cliente.
+  // The German text (source of truth) is read from the user's feed, never from the client.
   const cues = loadAudioCues(getUserOutputDir(userId), date, topic, part);
   if (!cues || !isNonEmptyString(cues.text)) {
     return jsonError(404, 'No hay cues de alineación para esta parte (requiere audio regenerado).');
   }
   const germanText = cues.text;
 
-  // Idioma base: el del cuerpo (validado) o el del usuario (preferencias → cookie → 'es').
+  // Base language: the one from the body (validated) or the user's (preferences → cookie → 'es').
   const baseLanguage = parseBaseLanguage(body.baseLanguage) ?? resolveRequestLanguage({
     cookies,
     ...(locals?.user ? { db: getDb(), userId, isAuthenticated: true } : {}),
@@ -83,7 +83,7 @@ export const POST: APIRoute = async ({ request, locals, cookies }) => {
 
   let model;
   try {
-    // Cada evaluación es una petición independiente: sesión nueva por petición.
+    // Each evaluation is an independent request: new session per request.
     model = getModel(providerId, modelId, { sessionId: randomUUID(), userId });
   } catch (err) {
     console.error('[comprehension/evaluate] getModel error:', err);

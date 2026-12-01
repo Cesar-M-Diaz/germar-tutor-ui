@@ -27,7 +27,7 @@ function clockFormat(timeZone: string): Intl.DateTimeFormat {
   return format;
 }
 
-/** Día de la semana y minutos desde medianoche del instante `now` en la zona dada. */
+/** Day of the week and minutes since midnight of the instant `now` in the given time zone. */
 function zonedClock(now: Date, timeZone: string): { weekday: Weekday; minutes: number } {
   const parts = clockFormat(timeZone).formatToParts(now);
   const field = (type: string): string => parts.find((part) => part.type === type)?.value ?? '';
@@ -45,15 +45,15 @@ export interface DueTopicsInput {
   now: Date;
   settings: GenerationSettings;
   topics: GenerationTopic[];
-  /** Ids de temas que ya tienen un run 'schedule' para la fecha de hoy. */
+  /** Ids of topics that already have a 'schedule' run for today's date. */
   scheduledRunsToday: Set<string>;
 }
 
 /**
- * Temas que toca lanzar ahora: habilitados, con hoy (en settings.timezone) entre
- * sus días, a partir de settings.runAt y sin run programado hoy. Si la máquina
- * estuvo apagada a runAt, el tema se lanza más tarde el mismo día; nunca se
- * recuperan días anteriores.
+ * Topics to launch now: enabled, with today (in settings.timezone) among their
+ * days, from settings.runAt onwards and without a run scheduled today. If the
+ * machine was off at runAt, the topic is launched later the same day; earlier
+ * days are never recovered.
  */
 export function computeDueTopics({ now, settings, topics, scheduledRunsToday }: DueTopicsInput): GenerationTopic[] {
   const clock = zonedClock(now, settings.timezone);
@@ -72,7 +72,7 @@ export interface SchedulerTickDeps {
   enqueue?: typeof enqueueRun;
 }
 
-/** Un ciclo del scheduler: encola los temas vencidos de cada usuario. Devuelve cuántos encoló. */
+/** One scheduler cycle: enqueues each user's due topics. Returns how many it enqueued. */
 export function runSchedulerTick(deps: SchedulerTickDeps = {}): number {
   const db = (deps.getDb ?? getDb)();
   const now = deps.now ? deps.now() : new Date();
@@ -93,11 +93,11 @@ export function runSchedulerTick(deps: SchedulerTickDeps = {}): number {
       try {
         enqueue(userId === 'default' ? { topicId: topic.id, trigger: 'schedule' } : { topicId: topic.id, trigger: 'schedule', userId });
         queued += 1;
-        console.log(`[scheduler] encolado "${topic.name}" para ${sessionDate}`);
+        console.log(`[scheduler] enqueued "${topic.name}" for ${sessionDate}`);
       } catch (err) {
-        // Otro proceso o un tick anterior ya lo programó, o el tema desapareció: nada que hacer.
+        // Another process or an earlier tick already scheduled it, or the topic was deleted: nothing to do.
         if (err instanceof AlreadyScheduledError || err instanceof TopicNotFoundError) continue;
-        console.error(`[scheduler] no se pudo encolar "${topic.name}"`, err);
+        console.error(`[scheduler] could not enqueue "${topic.name}"`, err);
       }
     }
   }
@@ -108,16 +108,16 @@ function tickSafely(): void {
   try {
     runSchedulerTick();
   } catch (err) {
-    console.error('[scheduler] tick fallido', err);
+    console.error('[scheduler] tick failed', err);
   }
 }
 
 let started = false;
 
 /**
- * Arranca el scheduler una sola vez por proceso: recupera los runs interrumpidos,
- * hace un tick inmediato y luego cada 60 s (timer unref, no retiene el proceso).
- * No hace nada en tests (VITEST) ni con DISABLE_SCHEDULER=1.
+ * Starts the scheduler once per process: recovers the interrupted runs, does one
+ * immediate tick and then one every 60 s (timer unref'd, so it does not keep the
+ * process alive). Does nothing in tests (VITEST) or with DISABLE_SCHEDULER=1.
  */
 export function ensureSchedulerStarted(): void {
   if (process.env.VITEST || process.env.DISABLE_SCHEDULER === '1') return;
@@ -129,7 +129,7 @@ export function ensureSchedulerStarted(): void {
   try {
     recoverInterruptedRuns(getDb());
   } catch (err) {
-    console.error('[scheduler] no se pudieron recuperar los runs interrumpidos', err);
+    console.error('[scheduler] could not recover the interrupted runs', err);
   }
   tickSafely();
   setInterval(tickSafely, TICK_INTERVAL_MS).unref();

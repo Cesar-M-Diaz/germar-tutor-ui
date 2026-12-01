@@ -14,7 +14,7 @@ function fieldError(err: { message: string; field: string }): Response {
 
 type JsonBody = { ok: true; body: Record<string, unknown> } | { ok: false; response: Response };
 
-/** Cuerpo JSON: 415 sin Content-Type application/json, 400 si no es un objeto. */
+/** JSON body: 415 without Content-Type application/json, 400 if it is not an object. */
 async function readJsonObject(request: Request): Promise<JsonBody> {
   const mediaType = (request.headers.get('content-type') ?? '').split(';')[0].trim().toLowerCase();
   if (mediaType !== 'application/json') {
@@ -32,7 +32,7 @@ async function readJsonObject(request: Request): Promise<JsonBody> {
   return { ok: true, body };
 }
 
-/** GET /api/generation/topics → { topics } del usuario */
+/** GET /api/generation/topics → { topics } for the user */
 export const GET: APIRoute = ({ locals }) => {
   try {
     const { userId } = requestUser(locals);

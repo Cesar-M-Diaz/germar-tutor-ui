@@ -14,12 +14,12 @@ import { t } from '../lib/i18n';
 import type { BaseLanguage } from '../lib/preferences';
 
 /**
- * Idiomas de referencia posibles. El alemán es SIEMPRE el idioma que se estudia;
- * la "referencia" es la traducción (español o inglés) que acompaña al texto.
+ * Possible reference languages. German is ALWAYS the language being studied;
+ * the "reference" is the translation (Spanish or English) that accompanies the text.
  */
 export const REFERENCE_LANGUAGES: readonly BaseLanguage[] = ['es', 'en'];
 
-/** Respuesta de POST /api/sessions/:date/:topic/translate. */
+/** Response from POST /api/sessions/:date/:topic/translate. */
 interface TranslatePayload {
   language: BaseLanguage;
   title: string;
@@ -27,7 +27,7 @@ interface TranslatePayload {
 }
 
 interface SessionContextValue {
-  /** Idioma base del usuario ('es' | 'en'): decide todos los textos de la interfaz. */
+  /** The user's base language ('es' | 'en'): decides all the interface texts. */
   lang: BaseLanguage;
   drawerOpen: boolean;
   activeProvider: string;
@@ -35,15 +35,15 @@ interface SessionContextValue {
   reasoningEffort: ReasoningEffort | null;
   seed: DrawerSeed | null;
   shadowing: boolean;
-  /** Idioma de la columna de referencia activa. */
+  /** Language of the active reference column. */
   reference: BaseLanguage;
-  /** HTML de la columna de referencia (original del feed o traducido al vuelo). */
+  /** HTML of the reference column (the feed's original or an on-the-fly translation). */
   referenceHtml: string | null;
-  /** Idiomas de referencia con HTML disponible ahora mismo. */
+  /** Reference languages with HTML available right now. */
   availableReferences: BaseLanguage[];
-  /** Idioma que se está traduciendo en este momento (null = ninguno). */
+  /** Language being translated right now (null = none). */
   translating: BaseLanguage | null;
-  /** Error de la última traducción bajo demanda (ya localizado); null si no hubo. */
+  /** Error from the last on-demand translation (already localized); null if there was none. */
   translateError: string | null;
   setReference: (language: BaseLanguage) => void;
   translate: (target: BaseLanguage) => void;
@@ -78,8 +78,8 @@ function writeStorage(key: string, value: string | null): void {
 }
 
 /**
- * Columna de referencia inicial: el idioma base del usuario si la sesión lo tiene,
- * y si no, el primero que exista (nunca una columna vacía por preferencia).
+ * Initial reference column: the user's base language if the session has it,
+ * otherwise the first one that exists (never an empty column by preference).
  */
 function initialReference(
   lang: BaseLanguage,
@@ -94,7 +94,7 @@ function initialReference(
   return REFERENCE_LANGUAGES.find((language) => available[language]) ?? lang;
 }
 
-/** Valida la respuesta de la API de traducción sin confiar en su forma. */
+/** Validates the translation API response without trusting its shape. */
 function parseTranslatePayload(value: unknown): TranslatePayload | null {
   if (typeof value !== 'object' || value === null) return null;
   const record = value as Record<string, unknown>;
@@ -117,11 +117,11 @@ export function useSession(): SessionContextValue {
 }
 
 export interface SessionProviderProps {
-  /** Idioma base resuelto en el servidor (resolveRequestLanguage). */
+  /** Base language resolved on the server (resolveRequestLanguage). */
   lang: BaseLanguage;
   sessionDate: string;
   sessionTopic: string;
-  /** Texto de referencia tal y como llega del feed (null si no existe). */
+  /** Reference text exactly as it arrives from the feed (null if it does not exist). */
   htmlEs: string | null;
   htmlEn: string | null;
   children: ReactNode;
@@ -142,8 +142,8 @@ export function SessionProvider({
   const [seed, setSeed] = useState<DrawerSeed | null>(null);
   const [shadowing, setShadowing] = useState(false);
 
-  // Traducciones generadas en esta visita (por idioma). Nunca sustituyen al HTML
-  // del feed: se guardan aparte y solo rellenan el hueco del idioma que faltaba.
+  // Translations generated during this visit (per language). They never replace the feed's
+  // HTML: they are stored separately and only fill the gap of the missing language.
   const [translated, setTranslated] = useState<Partial<Record<BaseLanguage, string>>>({});
   const [reference, setReferenceState] = useState<BaseLanguage>(() =>
     initialReference(lang, htmlEs, htmlEn),
@@ -164,15 +164,15 @@ export function SessionProvider({
     [htmlByLanguage],
   );
 
-  // Espejo del HTML disponible: mantener `translate` estable (identidad fija) evita
-  // que el lector memoizado se re-renderice cuando llega una traducción.
+  // Mirror of the available HTML: keeping `translate` stable (fixed identity) prevents
+  // the memoized reader from re-rendering when a translation arrives.
   const htmlByLanguageRef = useRef(htmlByLanguage);
   useEffect(() => {
     htmlByLanguageRef.current = htmlByLanguage;
   }, [htmlByLanguage]);
 
-  // Modelo y proveedor actuales sin convertirlos en dependencias de translate:
-  // el lector usa siempre el último modelo elegido, no el del primer render.
+  // Current model and provider without making them dependencies of translate:
+  // the reader always uses the last model chosen, not the one from the first render.
   const providerRef = useRef(activeProvider);
   const modelRef = useRef(activeModel);
   useEffect(() => {
@@ -202,8 +202,8 @@ export function SessionProvider({
 
   const toggleDrawer = useCallback(() => {
     setDrawerOpen((prev) => {
-      // Al cerrar (prev === true) limpia el seed para que reabrir el drawer
-      // no reenvíe el mismo prompt de traducción/gramática.
+      // On close (prev === true) it clears the seed, so reopening the drawer
+      // does not resend the same translation/grammar prompt.
       if (prev) setSeed(null);
       return !prev;
     });
@@ -226,16 +226,16 @@ export function SessionProvider({
   }, []);
 
   const setReference = useCallback((language: BaseLanguage) => {
-    // Un idioma sin texto no puede ser la columna activa: el botón de traducir
-    // es el que la crea y, al responder, llama a setReference con su resultado.
+    // A language without text cannot be the active column: the translate button
+    // is what creates it and, when the response arrives, calls setReference with its result.
     if (!htmlByLanguageRef.current[language]) return;
     setReferenceState(language);
   }, []);
 
   /**
-   * Traduce la sesión al idioma de referencia que falta, con el modelo elegido
-   * en la cabecera. Si el idioma ya está disponible solo cambia la columna: la
-   * API también cachea en disco, así que nunca se paga dos veces la misma traducción.
+   * Translates the session into the missing reference language, using the model
+   * chosen in the header. If the language is already available, only the column
+   * changes: the API also caches on disk, so the same translation is never paid for twice.
    */
   const translate = useCallback(
     async (target: BaseLanguage) => {

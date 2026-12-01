@@ -7,7 +7,7 @@ import { jsonError, methodNotAllowed } from '../../../lib/api';
 const DEFAULT_LIMIT = 20;
 const MAX_LIMIT = 100;
 
-/** GET /api/generation/runs?limit=20 (1–100) → { runs } del usuario, los más recientes primero. */
+/** GET /api/generation/runs?limit=20 (1–100) → { runs } for the user, most recent first. */
 export const GET: APIRoute = ({ url, locals }) => {
   const raw = url.searchParams.get('limit');
   let limit = DEFAULT_LIMIT;

@@ -17,16 +17,16 @@ interface Props {
   activeProvider: string;
   activeModel: string;
   onSelect: (providerId: string, modelId: string) => void;
-  /** Idioma base: los textos del desplegable. */
+  /** Base language: the dropdown's texts. */
   lang?: BaseLanguage;
-  /** Alineación del panel desplegable (útil cuando el control vive en el borde izquierdo). */
+  /** Alignment of the dropdown panel (useful when the control sits on the left edge). */
   align?: 'left' | 'right';
-  /** Esfuerzo de razonamiento activo; si se pasa el handler, se pintan las píldoras. */
+  /** Active reasoning effort; if the handler is passed, the pills are shown. */
   reasoningEffort?: ReasoningEffort | null;
   onReasoningEffortChange?: (v: ReasoningEffort | null) => void;
 }
 
-/** Etiquetas cortas (mono) del esfuerzo de razonamiento: AUTO deja decidir al proveedor. */
+/** Short (mono) labels for the reasoning effort: AUTO lets the provider decide. */
 const EFFORT_LABELS: Record<ReasoningEffort, string> = {
   low: 'LOW',
   medium: 'MED',
@@ -56,7 +56,7 @@ export function ModelSelector({
   const hasAdjustedRef = useRef(false);
   const loadedRef = useRef<Set<string>>(new Set());
 
-  /** Carga los modelos de los providers dados (una sola vez por provider). */
+  /** Loads the models of the given providers (once per provider). */
   const fetchModels = (ids: string[]) => {
     const missing = ids.filter((id) => !loadedRef.current.has(id));
     if (missing.length === 0) return;
@@ -86,13 +86,13 @@ export function ModelSelector({
     });
   };
 
-  // Eager: solo el proveedor activo (valida el modelo persistido sin disparar
-  // requests a providers inalcanzables desde este entorno, p. ej. LM Studio).
+  // Eager: only the active provider (validates the persisted model without firing
+  // requests at providers unreachable from this environment, e.g. LM Studio).
   useEffect(() => {
     if (activeProvider) fetchModels([activeProvider]);
   }, [activeProvider]);
 
-  // Lazy: el resto de providers se cargan al abrir el dropdown.
+  // Lazy: the other providers load when the dropdown opens.
   useEffect(() => {
     if (open) fetchModels(providers.map((p) => p.id));
   }, [open, providers]);

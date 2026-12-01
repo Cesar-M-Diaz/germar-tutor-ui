@@ -1,14 +1,14 @@
-/** Una fila del log de actividad diaria (agregado por día, hora local). */
+/** One row of the daily activity log (aggregated per day, local time). */
 export interface PracticeLog {
-  /** YYYY-MM-DD en hora local del servidor. */
+  /** YYYY-MM-DD in the server's local time. */
   day: string;
-  /** Palabras nuevas guardadas ese día. */
+  /** New words saved that day. */
   words_added: number;
-  /** Repasos realizados ese día. */
+  /** Reviews done that day. */
   reviews: number;
-  /** Epoch ms del primer evento del día (para ordenar). */
+  /** Epoch ms of the day's first event (for sorting). */
   first_at: number;
-  /** Epoch ms del último evento del día. */
+  /** Epoch ms of the day's last event. */
   last_at: number;
 }
 
@@ -19,13 +19,13 @@ export interface DayActivity {
 }
 
 export interface Stats {
-  /** Días consecutivos con al menos 1 evento (palabra o repaso), contando hoy. */
+  /** Consecutive days with at least 1 event (a word or a review), counting today. */
   streak: number;
-  /** ¿Practicó hoy? (al menos 1 evento). */
+  /** Practiced today? (at least 1 event). */
   practicedToday: boolean;
-  /** Totales acumulados. */
+  /** Cumulative totals. */
   totalWords: number;
   totalReviews: number;
-  /** Actividad de los últimos 7 días (la más reciente primero). */
+  /** Activity over the last 7 days (most recent first). */
   last7Days: DayActivity[];
 }

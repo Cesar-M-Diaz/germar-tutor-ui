@@ -15,7 +15,7 @@ afterEach(() => {
   tempDirs.length = 0;
 });
 
-/** Crea un feed temporal aislado para tests de caché (no toca los fixtures). */
+/** Creates an isolated temporary feed for cache tests (does not touch the fixtures). */
 function makeTempFeed(): string {
   const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'germar-feed-'));
   tempDirs.push(dir);
@@ -86,7 +86,7 @@ describe('scanSessions cache', () => {
 
     const second = scanSessions(dir);
     expect(second).toHaveLength(1);
-    // Cache hit: cero lecturas de archivo nuevas, solo stat del directorio.
+    // Cache hit: zero new file reads, only a stat of the directory.
     expect(spy.mock.calls.length).toBe(firstReads);
   });
 
@@ -119,7 +119,7 @@ describe('scanSessions cache', () => {
 
     expect(scanSessions(dirA)[0].topic).toBe('x');
     expect(scanSessions(dirB)[0].topic).toBe('y');
-    // Un escaneo de A no contamina B.
+    // A scan of A does not contaminate B.
     expect(scanSessions(dirB)[0].topic).toBe('y');
   });
 });
@@ -277,7 +277,7 @@ describe('English sessions (-en.md)', () => {
     });
     expect(session.availableBaseLanguages).toEqual(['en']);
     expect(session.titleEn).toBe('AI in Berlin');
-    // titleEs nunca queda vacío: cae al título inglés.
+    // titleEs is never left empty: it falls back to the English title.
     expect(session.titleEs).toBe('AI in Berlin');
   });
 
@@ -312,7 +312,7 @@ describe('English sessions (-en.md)', () => {
 
   it('applies .last-session.json metadata declared through text_files.en', () => {
     const dir = makeTempFeed();
-    // Sin encabezado "# " para que mande lo declarado en .last-session.json.
+    // No "# " heading, so what is declared in .last-session.json takes precedence.
     fs.writeFileSync(path.join(dir, '2026-07-03-english-en.md'), 'Cuerpo sin titulo.');
     fs.writeFileSync(path.join(dir, '2026-07-03-english-de.md'), 'Text ohne Titel.');
     fs.writeFileSync(

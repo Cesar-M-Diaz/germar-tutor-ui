@@ -1,76 +1,76 @@
 /**
- * Alineación de frases por silencios. Funciones puras: sin E/S ni estado.
+ * Sentence alignment by silences. Pure functions: no I/O and no state.
  *
- * Una parte de audio se sintetiza en una sola petición, así que las fronteras entre frases no
- * vienen de la API: hay que buscarlas en el propio audio.
- *  1. Energía por trama de 10 ms y umbral adaptativo → pausas (silencios de al menos 120 ms).
- *  2. Se elige, en orden, la pausa que marca cada frontera: la duración de cada frase (desde su
- *     voz hasta la pausa siguiente) debe ser proporcional a sus caracteres, con un ritmo global
- *     para la parte. Programación dinámica sobre pares de silencios: O(K·G²).
- *  3. Las pausas largas puntúan más que las cortas (comas), con tope de 1 s.
- * Validado con Gemini TTS (13/13 frases contra una referencia Whisper) y con edge-tts
- * (735/735 fronteras a menos de 0,3 s).
+ * A part of audio is synthesized in a single request, so the boundaries between sentences
+ * do not come from the API: they have to be found in the audio itself.
+ *  1. Energy per 10 ms frame and an adaptive threshold → pauses (silences of at least 120 ms).
+ *  2. The pause that marks each boundary is chosen, in order: the duration of each sentence
+ *     (from its speech to the next pause) must be proportional to its characters, with a global
+ *     rhythm for the part. Dynamic programming over pairs of silences: O(K·G²).
+ *  3. Long pauses score more than short ones (commas), capped at 1 s.
+ * Validated with Gemini TTS (13/13 sentences against a Whisper reference) and with edge-tts
+ * (735/735 boundaries within 0.3 s).
  */
 
-/** Trama de análisis: 10 ms, sea cual sea la frecuencia de muestreo. */
+/** Analysis frame: 10 ms, whatever the sample rate. */
 const FRAME_SECONDS = 0.01;
-/** Silencio mínimo que cuenta como pausa (120 ms = 12 tramas). */
+/** Minimum silence that counts as a pause (120 ms = 12 frames). */
 const MIN_SILENCE_FRAMES = 12;
-/** Cada pausa elegida como frontera debe durar al menos esto. */
+/** Each pause chosen as a boundary must last at least this long. */
 const MIN_CHOSEN_GAP_SECONDS = 0.2;
-/** Duración real / esperada de cada frase: fuera de este rango la alineación es dudosa. */
+/** Actual / expected duration of each sentence: outside this range the alignment is doubtful. */
 const MIN_DURATION_RATIO = 0.35;
 const MAX_DURATION_RATIO = 2.8;
-/** Por debajo de esto no hay voz que alinear. */
+/** Below this there is no speech to align. */
 const MIN_SPEECH_SECONDS = 0.1;
-/** Energía RMS (en LSB) de la trama más fuerte por debajo de la cual el audio es silencio. */
+/** RMS energy (in LSB) of the loudest frame, below which the audio counts as silence. */
 const MIN_PEAK_RMS = 50;
-/** Pesos de la DP (los validados con el prototipo). */
+/** DP weights (the ones validated with the prototype). */
 const DURATION_WEIGHT = 2;
 const GAP_WEIGHT = 3;
 const GAP_CAP_SECONDS = 1;
-/** Suelo para el logaritmo del coste de duración (evita log(0)). */
+/** Floor for the logarithm of the duration cost (avoids log(0)). */
 const MIN_DURATION_FLOOR_SECONDS = 0.05;
-/** Caracteres extra por frase en el coste (puntuación y espacio). */
+/** Extra characters per sentence in the cost (punctuation and space). */
 const CHAR_PADDING = 2;
 
 export interface SilenceGap {
-  /** Inicio y fin del silencio (s). */
+  /** Start and end of the silence (s). */
   start: number;
   end: number;
-  /** Duración (s). */
+  /** Duration (s). */
   len: number;
 }
 
 export interface SpeechLayout {
-  /** Inicio de la voz (s): fin del silencio inicial, o 0. */
+  /** Start of the speech (s): end of the initial silence, or 0. */
   speechStart: number;
-  /** Fin de la voz (s): inicio del silencio final, o la duración total. */
+  /** End of the speech (s): start of the final silence, or the total duration. */
   speechEnd: number;
-  /** Silencios internos (entre la voz de inicio y la de fin). */
+  /** Inner silences (between the starting speech and the ending speech). */
   inner: SilenceGap[];
 }
 
 export interface AlignmentConfidence {
   ok: boolean;
-  /** Motivo legible (en español) cuando ok es false. */
+  /** Human-readable reason (in Spanish) when ok is false. */
   reason?: string;
-  /** Pausa más corta de las elegidas como frontera (s); Infinity si no hay fronteras; NaN si no se calculó. */
+  /** Shortest of the pauses chosen as boundaries (s); Infinity if there are no boundaries; NaN if it was not computed. */
   minChosenGap: number;
-  /** Mínimo y máximo de duración real / esperada entre las frases; NaN si no se calculó. */
+  /** Minimum and maximum actual / expected duration ratio across the sentences; NaN if it was not computed. */
   minDurationRatio: number;
   maxDurationRatio: number;
 }
 
 export interface AlignmentResult {
-  /** Inicio de la voz de cada frase (s), una por frase. Si ok es false, solo es orientativo. */
+  /** Start of the speech of each sentence (s), one per sentence. If ok is false, it is only indicative. */
   starts: number[];
-  /** Fin de la voz (s). */
+  /** End of the speech (s). */
   speechEnd: number;
   confidence: AlignmentConfidence;
 }
 
-/** Energía RMS por trama de 10 ms de un PCM s16le mono. Las tramas incompletas se descartan. */
+/** RMS energy per 10 ms frame of a mono s16le PCM. Incomplete frames are discarded. */
 export function frameEnergies(pcm: Int16Array, sampleRate: number): Float64Array {
   if (!Number.isInteger(sampleRate) || sampleRate <= 0) {
     throw new RangeError(`Frecuencia de muestreo no válida: ${sampleRate}`);
@@ -91,8 +91,8 @@ export function frameEnergies(pcm: Int16Array, sampleRate: number): Float64Array
 }
 
 /**
- * Localiza la voz y los silencios a partir de la energía por trama. El umbral es adaptativo
- * (percentiles 5 y 90 de la propia grabación), así que sirve para distintos niveles de volumen.
+ * Locates the speech and the silences from the energy per frame. The threshold is adaptive
+ * (the 5th and 90th percentiles of the recording itself), so it works at different volume levels.
  */
 export function detectSpeech(energy: ArrayLike<number>): SpeechLayout {
   const frames = energy.length;
@@ -132,8 +132,8 @@ export function detectSpeech(energy: ArrayLike<number>): SpeechLayout {
 }
 
 /**
- * Inicio de la voz de cada frase, con la confianza del resultado. `sentences` son las frases
- * en orden (las de splitSentences) y `pcm` el audio completo de la parte.
+ * Start of the speech of each sentence, with the confidence of the result. `sentences` are the
+ * sentences in order (those from splitSentences) and `pcm` is the complete audio of the part.
  */
 export function alignSentences(
   sentences: readonly string[],
@@ -178,7 +178,7 @@ function alignLayout(sentences: readonly string[], layout: SpeechLayout): Alignm
 
   const minChosenGap =
     chosen.length > 0 ? Math.min(...chosen.map((gap) => inner[gap].len)) : Number.POSITIVE_INFINITY;
-  // Duración de la voz de cada frase (sin la pausa que le sigue) frente a lo esperado.
+  // Speech duration of each sentence (without the pause that follows it) versus the expected one.
   const ratios = chars.map((count, k) => {
     const end = k < boundaries ? inner[chosen[k]].start : speechEnd;
     return (end - starts[k]) / (count * rate);
@@ -190,7 +190,7 @@ function alignLayout(sentences: readonly string[], layout: SpeechLayout): Alignm
   if (minChosenGap < MIN_CHOSEN_GAP_SECONDS) {
     reason = `pausa entre frases demasiado corta (${minChosenGap.toFixed(2)} s)`;
   } else {
-    // Se nombra la frase más alejada de lo esperado (en escala logarítmica), no la primera.
+    // Names the sentence furthest from the expected value (on a log scale), not the first one.
     let worst = -1;
     let worstDeviation = 0;
     ratios.forEach((ratio, k) => {
@@ -221,7 +221,7 @@ function unscored(ok: boolean, reason: string): AlignmentConfidence {
   return { ok, reason, minChosenGap: Number.NaN, minDurationRatio: Number.NaN, maxDurationRatio: Number.NaN };
 }
 
-/** Resultado fallido: las fronteras son proporcionales a los caracteres (solo orientativas). */
+/** Failed result: the boundaries are proportional to the characters (indicative only). */
 function failure(
   sentences: readonly string[],
   speechStart: number,
@@ -242,9 +242,9 @@ function failure(
 }
 
 /**
- * Índice (en `inner`) del silencio que marca cada frontera, en orden. Requiere al menos tantos
- * silencios como fronteras. Coste: log-ratio entre la duración de cada frase y su parte
- * proporcional a los caracteres, menos un bonus por pausa larga.
+ * Index (in `inner`) of the silence that marks each boundary, in order. Requires at least as
+ * many silences as boundaries. Cost: log-ratio between the duration of each sentence and its
+ * share proportional to its characters, minus a bonus for long pauses.
  */
 function chooseBoundaries(chars: readonly number[], layout: SpeechLayout, rate: number): number[] {
   const { speechStart, speechEnd, inner } = layout;
@@ -256,7 +256,7 @@ function chooseBoundaries(chars: readonly number[], layout: SpeechLayout, rate: 
     Math.abs(Math.log(Math.max(seconds, MIN_DURATION_FLOOR_SECONDS) / (chars[sentence] * rate)));
   const gapBonus = (g: number): number => GAP_WEIGHT * Math.min(inner[g].len, GAP_CAP_SECONDS);
 
-  // dp[k][g]: coste mínimo con la frontera k (inicio de la frase k+1) en el silencio g.
+  // dp[k][g]: minimum cost with boundary k (start of sentence k+1) in silence g.
   const dp: Float64Array[] = [];
   const back: Int32Array[] = [];
   for (let k = 0; k < boundaries; k += 1) {

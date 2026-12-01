@@ -1,24 +1,24 @@
 /**
- * Contrato compartido de la generación de sesiones (pipeline, scheduler, API y UI).
- * Las filas de SQLite viven en `generation_topics` / `generation_runs` / `app_settings`
- * (ver APP_TABLES_SQL en src/lib/database.ts).
+ * Shared contract for session generation (pipeline, scheduler, API and UI).
+ * SQLite rows live in `generation_topics` / `generation_runs` / `app_settings`
+ * (see APP_TABLES_SQL in src/lib/database.ts).
  */
 import type { BaseLanguage } from '../lib/preferences';
 
-/** Día de la semana: 0 = domingo … 6 = sábado (como Date#getDay). */
+/** Day of the week: 0 = Sunday … 6 = Saturday (as Date#getDay). */
 export type Weekday = 0 | 1 | 2 | 3 | 4 | 5 | 6;
 
-/** Un tema que la app genera automáticamente en los días indicados. */
+/** A topic the app generates automatically on the given days. */
 export interface GenerationTopic {
   id: string;
-  /** Nombre visible, p. ej. "Inteligencia Artificial". */
+  /** Display name, e.g. "Inteligencia Artificial". */
   name: string;
   /**
-   * Slug para los nombres de archivo del feed (`YYYY-MM-DD-<slug>-de.md`).
-   * Debe cumplir el charset de sessions.ts: /^[a-z0-9-]{1,60}$/ (sin acentos).
+   * Slug for the feed file names (`YYYY-MM-DD-<slug>-de.md`).
+   * Must match the charset in sessions.ts: /^[a-z0-9-]{1,60}$/ (no accents).
    */
   slug: string;
-  /** Indicaciones libres para investigar y redactar (enfoque, fuentes, país…). */
+  /** Free-form instructions for researching and writing (focus, sources, country…). */
   instructions: string;
   days: Weekday[];
   enabled: boolean;
@@ -29,7 +29,7 @@ export interface GenerationTopic {
 export type GenerationTrigger = 'schedule' | 'manual';
 export type GenerationStatus = 'running' | 'success' | 'error';
 
-/** Pasos del pipeline, en orden. */
+/** Pipeline steps, in order. */
 export type GenerationStep = 'research' | 'write' | 'translate' | 'files' | 'audio' | 'done';
 
 export interface GenerationRun {
@@ -39,51 +39,51 @@ export interface GenerationRun {
   trigger: GenerationTrigger;
   status: GenerationStatus;
   step: GenerationStep | null;
-  /** YYYY-MM-DD en la zona horaria de los ajustes. */
+  /** YYYY-MM-DD in the settings time zone. */
   session_date: string | null;
-  /** Slug usado en los archivos (puede llevar sufijo `-2` si ya existía). */
+  /** Slug used in the file names (may carry a `-2` suffix if it already existed). */
   session_topic: string | null;
   error: string | null;
-  /** Log legible, una línea por evento. */
+  /** Human-readable log, one line per event. */
   log: string;
   started_at: number;
   finished_at: number | null;
 }
 
-/** Ajustes globales de generación (`app_settings` clave 'generation', JSON). */
+/** Global generation settings (`app_settings` key 'generation', JSON). */
 export interface GenerationSettings {
-  /** Proveedor/modelo usados para investigar, redactar y traducir. */
+  /** Provider/model used to research, write and translate. */
   providerId: string;
   modelId: string;
-  /** Hora local "HH:MM" a partir de la cual el scheduler lanza los temas del día. */
+  /** Local time "HH:MM" from which the scheduler launches the day's topics. */
   runAt: string;
-  /** Zona horaria IANA para runAt y para la fecha de la sesión. */
+  /** IANA time zone for runAt and for the session date. */
   timezone: string;
-  /** Nivel del alemán generado. */
+  /** Level of the generated German. */
   level: 'A2' | 'B1' | 'B1-B2' | 'B2' | 'C1';
-  /** Motor de investigación web (auto, Google Search Grounding o Tavily/RSS). */
+  /** Web research engine (auto, Google Search Grounding or Tavily/RSS). */
   researchProvider: ResearchProvider;
-  /** Proveedor de voz (OpenRouter o Google AI directo). */
+  /** Voice provider (OpenRouter or direct Google AI). */
   ttsProvider: TtsProvider;
-  /** Modelo de voz (Gemini TTS). */
+  /** Voice model (Gemini TTS). */
   ttsModel: TtsModel;
-  /** Voz de Gemini TTS (una de GEMINI_TTS_VOICES). */
+  /** Gemini TTS voice (one of GEMINI_TTS_VOICES). */
   ttsVoice: string;
 }
 
-/** Motores de búsqueda web soportados en la investigación. */
+/** Web search engines supported for research. */
 export const RESEARCH_PROVIDERS = ['auto', 'google', 'standard'] as const;
 export type ResearchProvider = (typeof RESEARCH_PROVIDERS)[number];
 
-/** Proveedores de voz soportados (OpenRouter o API directa de Google AI). */
+/** Supported voice providers (OpenRouter or the direct Google AI API). */
 export const TTS_PROVIDERS = ['openrouter', 'google'] as const;
 export type TtsProvider = (typeof TTS_PROVIDERS)[number];
 
-/** Modelos de voz soportados (en Google directo se elimina el prefijo "google/"). */
+/** Supported voice models (the "google/" prefix is dropped for direct Google). */
 export const TTS_MODELS = ['google/gemini-3.8-flash-lite-tts', 'google/gemini-3.8-flash-tts'] as const;
 export type TtsModel = (typeof TTS_MODELS)[number];
 
-/** Voces de Gemini TTS (las mismas que usa el proyecto narrator). */
+/** Gemini TTS voices (the same ones the narrator project uses). */
 export const GEMINI_TTS_VOICES = [
   'Zephyr', 'Puck', 'Charon', 'Kore', 'Fenrir', 'Leda', 'Orus', 'Aoede',
   'Callirrhoe', 'Autonoe', 'Enceladus', 'Iapetus', 'Umbriel', 'Algieba',
@@ -105,22 +105,22 @@ export const DEFAULT_GENERATION_SETTINGS: GenerationSettings = {
 };
 
 /**
- * Entrada del pipeline (src/lib/generator/pipeline.ts). El pipeline NO toca
- * `generation_runs`: informa del progreso vía `onStep`/`log` y devuelve dónde
- * escribió la sesión. Quien lo llama (cola/scheduler) gestiona la fila del run.
+ * Pipeline input (src/lib/generator/pipeline.ts). The pipeline does NOT touch
+ * `generation_runs`: it reports progress via `onStep`/`log` and returns where it
+ * wrote the session. The caller (queue/scheduler) manages the run row.
  */
 export interface RunGenerationInput {
   runId: string;
-  /** Propietario de la generación (`'default'` si se omite). */
+  /** Owner of the generation (`'default'` when omitted). */
   userId?: string;
   topic: GenerationTopic;
   settings: GenerationSettings;
   /**
-   * Idioma base del texto de referencia (`-es.md` o `-en.md`). Por defecto 'es',
-   * para que las ejecuciones antiguas sigan escribiendo exactamente lo mismo.
+   * Base language of the reference text (`-es.md` or `-en.md`). Defaults to 'es',
+   * so older runs keep writing exactly the same files.
    */
   baseLanguage?: BaseLanguage;
-  /** Fecha de la sesión YYYY-MM-DD (calculada por quien llama en settings.timezone). */
+  /** Session date YYYY-MM-DD (computed by the caller in settings.timezone). */
   sessionDate: string;
   onStep: (step: GenerationStep) => void;
   log: (line: string) => void;
@@ -129,8 +129,8 @@ export interface RunGenerationInput {
 
 export interface RunGenerationResult {
   sessionDate: string;
-  /** Slug final usado en los archivos. */
+  /** Final slug used in the file names. */
   sessionTopic: string;
-  /** Nombres de archivo escritos en el feed. */
+  /** File names written to the feed. */
   files: string[];
 }

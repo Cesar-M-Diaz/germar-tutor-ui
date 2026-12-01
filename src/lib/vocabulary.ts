@@ -8,7 +8,7 @@ import { recordActivity } from './stats';
 const VOCAB_COLUMNS =
   'id, word, translation, context, ai_note, session_date, session_topic, language, created_at, ease_factor, interval_days, repetitions, due_at, last_reviewed, cloze_sentence';
 
-/** Longitudes máximas (caracteres) de los campos de texto; las rutas de API las validan. */
+/** Maximum lengths (characters) of the text fields; the API routes validate them. */
 export const VOCAB_MAX_LENGTH = {
   word: 200,
   translation: 500,
@@ -20,12 +20,12 @@ export const VOCAB_MAX_LENGTH = {
 export type VocabTextField = keyof typeof VOCAB_MAX_LENGTH;
 
 /**
- * Palabras guardadas por usuario. La BD SQLite es un volumen compartido: la API de alta
- * responde 409 al llegar a este tope para que nadie pueda llenarlo para todos.
+ * Saved words per user. The SQLite DB is a shared volume: the create API
+ * responds 409 when this cap is reached, so that nobody can fill it for everyone.
  */
 export const MAX_WORDS_PER_USER = 20000;
 
-/** Texto opcional: null, undefined o solo espacios → null; si no, el texto recortado. */
+/** Optional text: null, undefined or only spaces → null; otherwise the trimmed text. */
 export function normalizeOptionalText(value: string | null | undefined): string | null {
   if (value === null || value === undefined) return null;
   const trimmed = value.trim();
@@ -115,15 +115,15 @@ export function getWordById(db: DatabaseType, id: string, userId: string = DEFAU
   return (row as Vocabulary | undefined) ?? null;
 }
 
-/** Columnas que `updateWord` puede escribir: allowlist, nunca input del usuario en el SQL. */
+/** Columns that `updateWord` may write: an allowlist, never user input in the SQL. */
 const EDITABLE_COLUMNS = ['word', 'translation', 'context'] as const;
 type EditableColumn = (typeof EDITABLE_COLUMNS)[number];
 
 /**
- * Actualiza solo los campos presentes en `patch` (undefined = no tocar). En
- * translation/context, null o texto vacío borran el valor. `word` no puede
- * quedar vacía (lanza). Devuelve la palabra actualizada o null si no existe.
- * No toca el estado SRS ni registra actividad.
+ * Updates only the fields present in `patch` (undefined = leave untouched). In
+ * translation/context, null or empty text clears the value. `word` cannot
+ * be empty (it throws). Returns the updated word, or null if it does not exist.
+ * It does not touch the SRS state or record activity.
  */
 export function updateWord(
   db: DatabaseType,
@@ -217,14 +217,14 @@ export function reviewWord(
 }
 
 /**
- * Umbral de "tarjeta madura" (convención Anki): una palabra que ya se repasa
- * con intervalos largos. Con `good` y ease 2.5 se alcanza al 4º repaso
- * (escala 1d→6d→15d→38d), así que interval_days >= 21 marca las que han
- * demostrar retención a medio plazo. No hay campo persistente: se deriva.
+ * Threshold for a "mature card" (Anki convention): a word that is already reviewed
+ * at long intervals. With `good` and ease 2.5 it is reached on the 4th review
+ * (ladder 1d→6d→15d→38d), so interval_days >= 21 marks those that have
+ * shown medium-term retention. There is no persisted field: it is derived.
  */
 export const LEARNED_INTERVAL_DAYS = 21;
 
-/** ¿La palabra ya se considera aprendida (intervalo SM-2 maduro)? */
+/** Is the word already considered learned (mature SM-2 interval)? */
 export function isLearned(v: Vocabulary): boolean {
   return v.interval_days >= LEARNED_INTERVAL_DAYS;
 }

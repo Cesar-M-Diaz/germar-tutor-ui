@@ -1,14 +1,14 @@
 import { createCipheriv, createDecipheriv, createHash, randomBytes } from 'node:crypto';
 
 /**
- * Cifrado en reposo de secretos (API keys de proveedores) con AES-256-GCM.
+ * Encryption at rest of secrets (provider API keys) with AES-256-GCM.
  *
- * Formato: `v1:` + base64url(iv(12) | authTag(16) | ciphertext), con IV aleatorio
- * por cifrado. La clave sale de la variable SECRETS_KEY, que se lee en cada llamada:
- * - base64 que decodifica a 32 bytes → esa clave tal cual;
- * - cualquier otro texto → SHA-256 del texto.
- * Sin SECRETS_KEY: en producción se lanza error; en desarrollo se usa una clave
- * fija (insegura) y se avisa una sola vez.
+ * Format: `v1:` + base64url(iv(12) | authTag(16) | ciphertext), with a random IV
+ * per encryption. The key comes from the SECRETS_KEY variable, which is read on each call:
+ * - base64 that decodes to 32 bytes → that key as is;
+ * - any other text → SHA-256 of the text.
+ * Without SECRETS_KEY: production throws an error; in development a fixed
+ * (insecure) key is used and a warning is logged once.
  */
 
 const FORMAT_PREFIX = 'v1:';
@@ -21,7 +21,7 @@ let warnedDevFallback = false;
 
 function deriveKey(secret: string): Buffer {
   const decoded = Buffer.from(secret, 'base64');
-  // Buffer.from ignora caracteres inválidos: se exige que la base64 sea canónica.
+  // Buffer.from ignores invalid characters: the base64 must be canonical.
   const canonical = decoded.toString('base64').replace(/=+$/, '') === secret.replace(/=+$/, '');
   if (decoded.length === 32 && canonical) return decoded;
   return createHash('sha256').update(secret, 'utf8').digest();
@@ -36,7 +36,7 @@ function getKey(): Buffer {
   if (!warnedDevFallback) {
     warnedDevFallback = true;
     console.warn(
-      '[secrets] SECRETS_KEY no está configurada: se usa una clave de desarrollo insegura. Define SECRETS_KEY antes de desplegar.',
+      '[secrets] SECRETS_KEY is not set: an insecure development key is used. Set SECRETS_KEY before deploying.',
     );
   }
   return deriveKey(DEV_FALLBACK_SEED);
@@ -52,12 +52,12 @@ export function encryptSecret(plain: string): string {
 }
 
 /**
- * Descifra un valor de `encryptSecret`. Lanza Error con un mensaje genérico si el
- * formato es desconocido, el dato fue alterado o la clave no coincide; nunca
- * incluye el ciphertext ni la clave en el mensaje.
+ * Decrypts a value from `encryptSecret`. Throws an Error with a generic message if the
+ * format is unknown, the data was altered or the key does not match; it never
+ * includes the ciphertext or the key in the message.
  */
 export function decryptSecret(encrypted: string): string {
-  // Un SECRETS_KEY ausente en producción se propaga tal cual: es un error de configuración.
+  // A missing SECRETS_KEY in production propagates as is: it is a configuration error.
   const key = getKey();
   if (!encrypted.startsWith(FORMAT_PREFIX)) {
     throw new Error('Formato de secreto no reconocido');

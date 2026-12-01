@@ -2,7 +2,7 @@ import type { Database as DatabaseType } from 'better-sqlite3';
 import type { Stats, DayActivity } from '../types/stats';
 import { DEFAULT_USER_ID } from './auth/user';
 
-/** Devuelve 'YYYY-MM-DD' en hora local para un epoch ms. */
+/** Returns 'YYYY-MM-DD' in local time for an epoch ms. */
 export function localDay(epochMs: number): string {
   const d = new Date(epochMs);
   const y = d.getFullYear();
@@ -12,8 +12,8 @@ export function localDay(epochMs: number): string {
 }
 
 /**
- * Registra un evento de actividad (palabra nueva o repaso) en el log diario.
- * Idempotente por (usuario, día): inserta o incrementa atómicamente (UPSERT).
+ * Records an activity event (new word or review) in the daily log.
+ * Idempotent per (user, day): atomically inserts or increments (UPSERT).
  */
 export function recordActivity(
   db: DatabaseType,
@@ -34,7 +34,7 @@ export function recordActivity(
   ).run({ user_id: userId, day, incWords, incReviews, at: event.at });
 }
 
-/** Total acumulado de palabras guardadas del usuario. */
+/** Total number of words saved by the user. */
 function countTotalWords(db: DatabaseType, userId: string): number {
   const row = db
     .prepare('SELECT COUNT(*) AS c FROM vocabulary WHERE user_id = ?')
@@ -42,7 +42,7 @@ function countTotalWords(db: DatabaseType, userId: string): number {
   return row.c;
 }
 
-/** Suma total de repasos del usuario desde el log. */
+/** Total number of the user's reviews from the log. */
 function countTotalReviews(db: DatabaseType, userId: string): number {
   const row = db
     .prepare('SELECT COALESCE(SUM(reviews), 0) AS c FROM practice_log WHERE user_id = ?')
@@ -51,9 +51,9 @@ function countTotalReviews(db: DatabaseType, userId: string): number {
 }
 
 /**
- * Calcula la racha actual: días consecutivos hacia atrás desde hoy con al menos
- * 1 evento. Si hoy no hay actividad, la racha cuenta desde ayer (no se rompe
- * hasta que pase un día completo sin actividad).
+ * Computes the current streak: consecutive days backwards from today with at least
+ * one event. If there is no activity today, the streak counts from yesterday (it does not break
+ * until a full day passes without activity).
  */
 function computeStreak(rows: DayActivity[], today: string, yesterday: string): number {
   if (rows.length === 0) return 0;
@@ -64,7 +64,7 @@ function computeStreak(rows: DayActivity[], today: string, yesterday: string): n
     return !!r && (r.words_added > 0 || r.reviews > 0);
   };
 
-  // Si hoy no hay actividad todavía, la racha sigue viva desde ayer.
+  // If there is no activity today yet, the streak is still alive from yesterday.
   let cursor = hasActivity(today) ? today : hasActivity(yesterday) ? yesterday : null;
   if (!cursor) return 0;
 
@@ -78,10 +78,10 @@ function computeStreak(rows: DayActivity[], today: string, yesterday: string): n
 }
 
 /**
- * Estadísticas agregadas para el dashboard: racha actual, si practicó hoy,
- * totales y los últimos 7 días de actividad (la más reciente primero).
- * La racha se calcula sobre todo el historial de practice_log; la ventana
- * de 7 días aplica únicamente a `last7Days`.
+ * Aggregated statistics for the dashboard: current streak, whether they practiced today,
+ * totals and the last 7 days of activity (most recent first).
+ * The streak is computed over the whole practice_log history; the window
+ * of 7 days applies only to `last7Days`.
  */
 export function getStats(
   db: DatabaseType,
@@ -93,7 +93,7 @@ export function getStats(
   yesterdayObj.setDate(yesterdayObj.getDate() - 1);
   const yesterday = localDay(yesterdayObj.getTime());
 
-  // Últimos 7 días (incluyendo hoy) desde el log.
+  // Last 7 days (including today) from the log.
   const sevenDaysAgo = new Date(now);
   sevenDaysAgo.setDate(sevenDaysAgo.getDate() - 6);
   const since = localDay(sevenDaysAgo.getTime());
@@ -116,7 +116,7 @@ export function getStats(
     )
     .all(userId) as DayActivity[];
 
-  const last7Days = [...rows].reverse(); // más reciente primero
+  const last7Days = [...rows].reverse(); // most recent first
 
   const practicedToday = (() => {
     const r = rows.find((x) => x.day === today);

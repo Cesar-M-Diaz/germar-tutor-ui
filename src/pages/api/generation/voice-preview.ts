@@ -14,13 +14,13 @@ import {
   type TtsProvider,
 } from '../../../types/generation';
 
-/** Frase fija: la vista previa cuesta lo mismo siempre y se cachea en disco. */
+/** Fixed phrase: the preview costs the same every time and is cached on disk. */
 const PREVIEW_TEXT = 'Hallo! So klingt diese Stimme. Viel Spaß beim Deutschlernen.';
 const CACHE_CONTROL = 'private, max-age=86400';
 
 type JsonBody = { ok: true; body: Record<string, unknown> } | { ok: false; response: Response };
 
-/** Cuerpo JSON: 415 sin Content-Type application/json, 400 si no es un objeto. */
+/** JSON body: 415 without Content-Type application/json, 400 if it is not an object. */
 async function readJsonObject(request: Request): Promise<JsonBody> {
   const mediaType = (request.headers.get('content-type') ?? '').split(';')[0].trim().toLowerCase();
   if (mediaType !== 'application/json') {
@@ -55,7 +55,7 @@ function isVoice(value: unknown): value is string {
   return typeof value === 'string' && (GEMINI_TTS_VOICES as readonly string[]).includes(value);
 }
 
-/** DATA_DIR/voice-previews/[google-]<modelo con «/» → «-»>-<voz>.mp3 */
+/** DATA_DIR/voice-previews/[google-]<model with «/» → «-»>-<voice>.mp3 */
 function cacheFile(provider: TtsProvider, model: TtsModel, voice: string): string {
   const prefix = provider === 'google' ? 'google-' : '';
   return path.join(getDataDir(), 'voice-previews', `${prefix}${model.replace(/\//g, '-')}-${voice}.mp3`);
@@ -69,7 +69,7 @@ function readCache(file: string): Buffer | null {
   }
 }
 
-/** Escritura atómica: un lector nunca ve un MP3 a medio escribir. Un fallo no impide responder. */
+/** Atomic write: a reader never sees a half-written MP3. A failure does not prevent the response. */
 function writeCache(file: string, mp3: Buffer): void {
   try {
     fs.mkdirSync(path.dirname(file), { recursive: true });
@@ -77,7 +77,7 @@ function writeCache(file: string, mp3: Buffer): void {
     fs.writeFileSync(temp, mp3);
     fs.renameSync(temp, file);
   } catch (err) {
-    console.error('[generation] no se pudo guardar la vista previa en caché:', err);
+    console.error('[generation] could not cache the voice preview:', err);
   }
 }
 
@@ -88,7 +88,7 @@ function audioResponse(mp3: Buffer): Response {
   });
 }
 
-/** Respuesta de audio para un proveedor/modelo/voz ya validados: caché de disco o síntesis con la key del usuario. */
+/** Audio response for an already validated provider/model/voice: disk cache or synthesis with the user's key. */
 async function previewResponse(
   provider: TtsProvider,
   model: TtsModel,

@@ -8,13 +8,13 @@ import { SessionCard } from './SessionCard';
 
 interface Props {
   sessions: Session[];
-  /** Idioma de la interfaz; por defecto 'es' (compatibilidad con llamadas antiguas). */
+  /** UI language; defaults to 'es' (compatibility with older callers). */
   lang?: BaseLanguage;
 }
 
 const PAGE_SIZE = 10;
 
-/** Filtro activo sin coincidencias: texto local para no inventar claves compartidas. */
+/** Active filter with no matches: local text, so no shared keys are invented. */
 const NO_MATCHES: Record<BaseLanguage, string> = {
   es: 'Ninguna sesión coincide con el filtro.',
   en: 'No session matches the filter.',
@@ -24,17 +24,17 @@ const PILL_ACTIVE = 'bh-btn-primary min-h-9 shrink-0 px-3 py-1.5 text-[10px] sm:
 const PILL_IDLE = 'bh-btn-outline min-h-9 shrink-0 px-3 py-1.5 text-[10px] sm:min-h-0 sm:px-2.5';
 
 /**
- * Feed: tira de filtros suiza (búsqueda mono + píldoras de tema) y retícula
- * Bauhaus de 2 columnas (1 en móvil), paginada de 10 en 10.
+ * Feed: Swiss-style filter strip (mono search + topic pills) and a Bauhaus
+ * 2-column grid (1 column on mobile), paginated 10 per page.
  */
 export function SessionList({ sessions, lang = 'es' }: Props) {
   const [query, setQuery] = useState('');
   const [selectedTopic, setSelectedTopic] = useState<string | null>(null);
   const [page, setPage] = useState(1);
 
-  // Topics derivados de los datos (estables mientras no cambie la lista),
-  // ordenados alfabéticamente. Sustituye a una lista hardcoded que se quedaba
-  // stale conforme el feed añadía temas nuevos.
+  // Topics derived from the data (stable as long as the list does not change),
+  // sorted alphabetically. Replaces a hardcoded list that went stale
+  // as the feed added new topics.
   const topics = useMemo(
     () => Array.from(new Set(sessions.map((s) => s.topic))).sort(),
     [sessions],
@@ -93,8 +93,8 @@ export function SessionList({ sessions, lang = 'es' }: Props) {
           )}
         </div>
 
-        {/* En móvil: carrusel horizontal de 1 fila para que las sesiones aparezcan
-            inmediatamente arriba del pliegue; desde sm: retícula envuelta completa. */}
+        {/* On mobile: a single-row horizontal carousel so the sessions show up
+            right above the fold; from sm up: the full wrapped grid. */}
         <div className="no-scrollbar -mx-4 flex flex-nowrap items-center gap-1.5 overflow-x-auto px-4 py-0.5 sm:mx-0 sm:flex-wrap sm:overflow-visible sm:px-0 sm:py-0">
           <button
             type="button"

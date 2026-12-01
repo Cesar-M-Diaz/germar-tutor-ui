@@ -11,8 +11,8 @@ import { sanitizeNextPath } from '../../src/lib/auth/google';
 import { SESSION_COOKIE, createSession, hashSessionToken } from '../../src/lib/auth/sessions';
 import { getDb, resetDb } from '../../src/lib/database';
 
-// Solo se sustituye la llamada HTTP al token endpoint. La URL de autorización
-// (PKCE, scopes, redirect_uri) sigue siendo la real de arctic.
+// Only the HTTP call to the token endpoint is replaced. The authorization URL
+// (PKCE, scopes, redirect_uri) is still the real one from arctic.
 const exchange = vi.hoisted(() => vi.fn());
 
 vi.mock('arctic', async (importOriginal) => {
@@ -53,7 +53,7 @@ afterEach(() => {
   vi.restoreAllMocks();
 });
 
-/** Cookies de Astro mínimas (get/set/delete) que registran las escrituras. */
+/** Minimal Astro cookies (get/set/delete) that record the writes. */
 function cookieJar(initial: Record<string, string> = {}) {
   const values = new Map(Object.entries(initial));
   const sets: { name: string; value: string; options: Record<string, unknown> }[] = [];
@@ -89,7 +89,7 @@ function b64url(value: unknown): string {
   return Buffer.from(JSON.stringify(value)).toString('base64url');
 }
 
-/** ID token sin firmar: la app no verifica la firma (ver verifyIdTokenClaims). */
+/** Unsigned ID token: the app does not verify the signature (see verifyIdTokenClaims). */
 function idToken(claims: Record<string, unknown>): string {
   return `${b64url({ alg: 'RS256', typ: 'JWT' })}.${b64url(claims)}.firma-no-verificada`;
 }
@@ -120,7 +120,7 @@ function tokensFor(claims: Record<string, unknown>): OAuth2Tokens {
   });
 }
 
-/** Cookies que deja /auth/google antes de que Google devuelva al usuario. */
+/** Cookies that /auth/google sets before Google sends the user back. */
 function oauthCookies(extra: Record<string, string> = {}): Jar {
   return cookieJar({ google_oauth_state: 'state-ok', google_code_verifier: 'verifier-ok', ...extra });
 }
@@ -328,7 +328,7 @@ describe('GET /auth/google/callback', () => {
       maxAge: SESSION_MAX_AGE,
     });
 
-    // La base guarda el sha256 del token, nunca el token; el correo queda en minúsculas.
+    // The database stores the sha256 of the token, never the token; the email is kept in lowercase.
     const rows = getDb().prepare('SELECT id, email, name, picture FROM auth_sessions').all();
     expect(rows).toEqual([
       {

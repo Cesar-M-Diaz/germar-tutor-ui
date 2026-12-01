@@ -2,11 +2,11 @@ import { describe, expect, it } from 'vitest';
 import { alignSentences, detectSpeech, frameEnergies } from '../../../src/lib/generator/align';
 
 const RATE = 24_000;
-/** Duración por carácter de la voz sintética (≈ 14 caracteres por segundo). */
+/** Duration per character of the synthetic voice (≈ 14 characters per second). */
 const SECONDS_PER_CHAR = 0.07;
 const TOLERANCE_S = 0.03;
 
-/** Generador pseudoaleatorio determinista (mulberry32): los tests son reproducibles. */
+/** Deterministic pseudo-random generator (mulberry32): the tests are reproducible. */
 function rng(seed: number): () => number {
   let state = seed >>> 0;
   return () => {
@@ -20,24 +20,24 @@ function rng(seed: number): () => number {
 
 interface Synthetic {
   pcm: Int16Array;
-  /** Inicio real de la voz de cada frase (s). */
+  /** Actual start of each sentence's voice (s). */
   onsets: number[];
-  /** Fin real de la voz (s), antes del silencio final. */
+  /** Actual end of the voice (s), before the final silence. */
   speechEnd: number;
 }
 
 interface SpeechSpec {
   sentences: string[];
-  /** Velocidad relativa por frase (1 = normal). Por defecto 1. */
+  /** Relative speed per sentence (1 = normal). Defaults to 1. */
   speeds?: number[];
-  /** Pausas internas de cada frase (s), p. ej. comas. */
+  /** Internal pauses of each sentence (s), e.g. commas. */
   inner?: number[][];
-  /** Pausa entre la frase k y la k+1 (s). Longitud: sentences.length - 1. */
+  /** Pause between sentence k and k+1 (s). Length: sentences.length - 1. */
   boundaries: number[];
   seed?: number;
 }
 
-/** Tono de 170 Hz por frase, con ruido de fondo de ±6 LSB en los silencios. */
+/** 170 Hz tone per sentence, with background noise of ±6 LSB in the silences. */
 function synthesize({ sentences, speeds = [], inner = [], boundaries, seed = 1 }: SpeechSpec): Synthetic {
   const random = rng(seed);
   const samples: number[] = [];
@@ -83,13 +83,13 @@ const GERMAN = [
 ];
 
 describe('frameEnergies', () => {
-  it('silencio: energía 0 en cada trama de 10 ms', () => {
+  it('silence: energy 0 in every 10 ms frame', () => {
     const energy = frameEnergies(new Int16Array(RATE), RATE);
     expect(energy.length).toBe(100);
     expect(energy.every((value) => value === 0)).toBe(true);
   });
 
-  it('un seno de 100 Hz (un ciclo por trama) tiene RMS amplitud/√2', () => {
+  it('a 100 Hz sine (one cycle per frame) has RMS amplitude/√2', () => {
     const amplitude = 10_000;
     const pcm = Int16Array.from({ length: RATE }, (_, i) =>
       Math.round(amplitude * Math.sin((2 * Math.PI * 100 * i) / RATE)),
@@ -98,11 +98,11 @@ describe('frameEnergies', () => {
     for (const value of energy) expect(Math.abs(value - amplitude / Math.SQRT2)).toBeLessThan(5);
   });
 
-  it('descarta la trama incompleta del final', () => {
+  it('discards the incomplete frame at the end', () => {
     expect(frameEnergies(new Int16Array(1000), RATE).length).toBe(4);
   });
 
-  it('rechaza una frecuencia de muestreo no válida', () => {
+  it('rejects an invalid sample rate', () => {
     expect(() => frameEnergies(new Int16Array(10), 0)).toThrow(RangeError);
   });
 });
@@ -110,8 +110,8 @@ describe('frameEnergies', () => {
 describe('detectSpeech', () => {
   const frames = (value: number, count: number): number[] => new Array<number>(count).fill(value);
 
-  it('localiza la voz entre silencios y separa la pausa interna', () => {
-    // 0,5 s silencio · 1 s voz · 0,3 s pausa · 1 s voz · 0,5 s silencio
+  it('locates the voice between silences and separates the internal pause', () => {
+    // 0.5 s silence · 1 s voice · 0.3 s pause · 1 s voice · 0.5 s silence
     const energy = [
       ...frames(0, 50),
       ...frames(100, 100),
@@ -127,18 +127,18 @@ describe('detectSpeech', () => {
     expect(layout.inner[0].len).toBeCloseTo(0.3, 6);
   });
 
-  it('ignora los silencios de menos de 120 ms', () => {
+  it('ignores silences shorter than 120 ms', () => {
     const energy = [...frames(100, 50), ...frames(0, 11), ...frames(100, 50)];
     expect(detectSpeech(energy).inner).toEqual([]);
   });
 
-  it('sin tramas devuelve un diseño vacío', () => {
+  it('returns an empty layout when there are no frames', () => {
     expect(detectSpeech([])).toEqual({ speechStart: 0, speechEnd: 0, inner: [] });
   });
 });
 
 describe('alignSentences', () => {
-  it('alinea frases de ritmos distintos con pausas entre ellas', () => {
+  it('aligns sentences with different rhythms and pauses between them', () => {
     const { pcm, onsets } = synthesize({
       sentences: GERMAN,
       speeds: [0.85, 1.2, 1, 1.3, 0.9],
@@ -154,7 +154,7 @@ describe('alignSentences', () => {
     expect(result.confidence.minChosenGap).toBeGreaterThanOrEqual(0.5);
   });
 
-  it('las pausas cortas de coma dentro de una frase no se eligen como frontera', () => {
+  it('short comma pauses inside a sentence are not chosen as a boundary', () => {
     const sentences = [
       'Die Regierung meldet neue Zahlen, die alle überraschen, und niemand erwartet sie.',
       'Die Experten diskutieren darüber, ob die Maßnahmen wirken, oder ob sie zu spät kommen.',
@@ -178,7 +178,7 @@ describe('alignSentences', () => {
     expect(maxOnsetError(result.starts, onsets)).toBeLessThan(TOLERANCE_S);
   });
 
-  it('una sola frase: empieza donde empieza la voz', () => {
+  it('a single sentence: starts where the voice starts', () => {
     const { pcm, onsets } = synthesize({ sentences: ['Hallo.'], boundaries: [] });
     const result = alignSentences(['Hallo.'], pcm, RATE);
     expect(result.confidence.ok).toBe(true);
@@ -186,7 +186,7 @@ describe('alignSentences', () => {
     expect(Math.abs(result.starts[0] - onsets[0])).toBeLessThan(TOLERANCE_S);
   });
 
-  it('menos pausas que fronteras: ok=false, con motivo, y una posición por frase', () => {
+  it('fewer pauses than boundaries: ok=false, with a reason, and one position per sentence', () => {
     const { pcm } = synthesize({ sentences: GERMAN.slice(0, 4), boundaries: [0.6, 0, 0.6] });
     const result = alignSentences(GERMAN.slice(0, 4), pcm, RATE);
 
@@ -196,7 +196,7 @@ describe('alignSentences', () => {
     expect(result.starts.every((start) => Number.isFinite(start))).toBe(true);
   });
 
-  it('pausas entre frases de menos de 0,2 s: ok=false por pausa demasiado corta', () => {
+  it('pauses between sentences shorter than 0.2 s: ok=false because the pause is too short', () => {
     const { pcm } = synthesize({ sentences: GERMAN.slice(0, 4), boundaries: [0.15, 0.15, 0.15] });
     const result = alignSentences(GERMAN.slice(0, 4), pcm, RATE);
 
@@ -205,7 +205,7 @@ describe('alignSentences', () => {
     expect(result.confidence.minChosenGap).toBeLessThan(0.2);
   });
 
-  it('una frase que dura mucho más de lo que sus caracteres explican: ok=false', () => {
+  it('a sentence that lasts much longer than its characters explain: ok=false', () => {
     const sentence = 'Dieser Satz ist lang genug.';
     const sentences = Array.from({ length: 5 }, () => sentence);
     const { pcm } = synthesize({
@@ -220,22 +220,22 @@ describe('alignSentences', () => {
     expect(result.confidence.maxDurationRatio).toBeGreaterThan(2.8);
   });
 
-  it('audio sin voz: ok=false y una posición por frase', () => {
+  it('audio without voice: ok=false and one position per sentence', () => {
     const result = alignSentences(['Eins.', 'Zwei.'], new Int16Array(RATE * 2), RATE);
     expect(result.confidence.ok).toBe(false);
     expect(result.confidence.reason).toMatch(/no se detecta voz/);
     expect(result.starts).toHaveLength(2);
   });
 
-  it('sin frases no hay nada que alinear', () => {
+  it('with no sentences there is nothing to align', () => {
     const result = alignSentences([], new Int16Array(RATE), RATE);
     expect(result.starts).toEqual([]);
     expect(result.confidence.ok).toBe(false);
   });
 });
 
-describe('alineación sobre audio sintético aleatorio', () => {
-  it('recupera las fronteras de 40 audios bien formados (error < 30 ms)', () => {
+describe('alignment on random synthetic audio', () => {
+  it('recovers the boundaries of 40 well-formed audios (error < 30 ms)', () => {
     const failures: Array<{ seed: number; reason?: string; error?: number }> = [];
     for (let seed = 1; seed <= 40; seed += 1) {
       const random = rng(seed * 7919);
@@ -262,7 +262,7 @@ describe('alineación sobre audio sintético aleatorio', () => {
     expect(failures).toEqual([]);
   }, 30_000);
 
-  it('con ruido o audio arbitrario nunca lanza y devuelve una posición por frase', () => {
+  it('with noise or arbitrary audio it never throws and returns one position per sentence', () => {
     for (let seed = 1; seed <= 30; seed += 1) {
       const random = rng(seed * 104729);
       const amplitude = Math.floor(random() * 20_000);

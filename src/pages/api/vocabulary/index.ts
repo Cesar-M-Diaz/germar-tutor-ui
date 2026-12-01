@@ -46,10 +46,10 @@ export const GET: APIRoute = async ({ url, locals }) => {
 };
 
 /**
- * POST /api/vocabulary — alta de una palabra. Solo se copian los campos conocidos
- * (el resto del body se ignora); id, fechas y estado SRS los asigna el servidor.
- * session_date y session_topic siguen el formato de las sesiones del feed, y cada usuario
- * tiene un tope de MAX_WORDS_PER_USER palabras (409 al superarlo).
+ * POST /api/vocabulary — creates a word. Only the known fields are copied
+ * (the rest of the body is ignored); id, dates and SRS state are assigned by the server.
+ * session_date and session_topic follow the feed session format, and each user
+ * has a cap of MAX_WORDS_PER_USER words (409 when it is exceeded).
  */
 export const POST: APIRoute = async ({ request, locals }) => {
   let body: unknown;
@@ -75,7 +75,7 @@ export const POST: APIRoute = async ({ request, locals }) => {
   ) {
     return jsonError(400, 'Invalid field types: word, session_date and session_topic must be strings');
   }
-  // Mismo formato que las rutas de sesión: sin "../" ni textos largos en la BD.
+  // Same format as the session routes: no "../" or long texts in the DB.
   if (!SAFE_DATE_REGEX.test(session_date)) {
     return jsonError(400, 'Invalid field: session_date must have the format YYYY-MM-DD');
   }
@@ -122,8 +122,8 @@ export const POST: APIRoute = async ({ request, locals }) => {
   try {
     const { userId } = requestUser(locals);
     const db = getDb();
-    // Tope por usuario antes de insertar. Sin await entre el COUNT y el INSERT, dos altas
-    // concurrentes del mismo proceso no pueden adelantarse y superarlo.
+    // Per-user cap before inserting. With no await between the COUNT and the INSERT, two
+    // concurrent inserts from the same process cannot overshoot it.
     if (countVocabulary(db, userId) >= MAX_WORDS_PER_USER) {
       return jsonError(409, 'Has llegado al límite de palabras guardadas');
     }

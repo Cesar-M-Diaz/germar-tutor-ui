@@ -15,7 +15,7 @@ This spec covers **Phase 1 only**. Phases 2 (vocabulary page) and 3 (flashcards 
 ### Phase 1 (this spec) — IN SCOPE
 
 - Text selection detection in the BilingualReader
-- Selection popover with three actions: Guardar, Traducir, Gramática
+- Selection popover with three actions: "Guardar" (save), "Traducir" (translate), "Gramática" (grammar)
 - SQLite vocabulary storage with CRUD API endpoints
 - AI chatbot drawer with streaming responses (Vercel AI SDK)
 - Dynamic model selection: providers configured server-side, models fetched from provider APIs
@@ -41,13 +41,13 @@ This spec covers **Phase 1 only**. Phases 2 (vocabulary page) and 3 (flashcards 
 
 ### Three layers
 
-**Navegador (React Islands):**
+**Browser (React Islands):**
 
 A new parent component `StudySession.tsx` wraps the existing `BilingualReader` (modified for selection detection), a new `SelectionPopover`, and a new `StudyDrawer`. Housing them in a single React tree enables shared state (selected text, drawer open, active model) without cross-island communication.
 
 The session detail page (`src/pages/session/[date]/[topic].astro`) replaces the standalone `<BilingualReader client:load />` with `<StudySession client:load />`. The `ResearchPanel` and `AudioPlayer` remain unchanged.
 
-**Servidor (Astro API Routes):**
+**Server (Astro API Routes):**
 
 Three new API endpoints alongside the existing session/audio endpoints:
 
@@ -66,15 +66,15 @@ Three new API endpoints alongside the existing session/audio endpoints:
 
 1. User selects text in the German article
 2. SelectionPopover appears at the selection position
-3a. Click "Guardar" → `POST /api/vocabulary` → word saved (instant, no AI)
-3b. Click "Traducir" or "Gramática" → drawer opens, `POST /api/chat` (stream) with the selected phrase + context
-4. Drawer shows the streaming AI response; a "Guardar palabra" button below the message saves word + context + ai_note (the full AI response)
+3a. Click "Guardar" (save) → `POST /api/vocabulary` → word saved (instant, no AI)
+3b. Click "Traducir" (translate) or "Gramática" (grammar) → drawer opens, `POST /api/chat` (stream) with the selected phrase + context
+4. Drawer shows the streaming AI response; a "Guardar palabra" (save word) button below the message saves word + context + ai_note (the full AI response)
 
 ### Dual save flow
 
-**Save-from-chat (with AI note):** Select text → "Traducir" or "Gramática" → AI responds in chat → click "Guardar palabra" → saves `word + context + ai_note` (the full AI response text stored for later reference).
+**Save-from-chat (with AI note):** Select text → "Traducir" (translate) or "Gramática" (grammar) → AI responds in chat → click "Guardar palabra" (save word) → saves `word + context + ai_note` (the full AI response text stored for later reference).
 
-**Instant save (no AI):** Select text → "Guardar" → immediate save of `word + context` (`ai_note` = null).
+**Instant save (no AI):** Select text → "Guardar" (save) → immediate save of `word + context` (`ai_note` = null).
 
 ## Data Model
 
@@ -219,7 +219,7 @@ Parent React island. Holds shared state:
 - `drawerTab: 'chat' | 'vocab'`
 - `activeProvider: string`
 - `activeModel: string`
-- `chatSeedMessage: { text: string; mode: 'translate' | 'grammar' } | null` — passed to drawer when user clicks Traducir/Gramática
+- `chatSeedMessage: { text: string; mode: 'translate' | 'grammar' } | null` — passed to drawer when user clicks "Traducir" (translate) or "Gramática" (grammar)
 
 Renders `<BilingualReader>`, `<SelectionPopover>` (conditionally), and `<StudyDrawer>`.
 
@@ -236,9 +236,9 @@ Changes:
 
 Floating menu positioned at the selection's bounding rect. Contains three buttons:
 
-- **💾 Guardar** → calls `onSave(selection)` → parent triggers instant save
-- **🌐 Traducir** → calls `onTranslate(selection)` → parent opens drawer with translate seed message
-- **📖 Gramática** → calls `onGrammar(selection)` → parent opens drawer with grammar seed message
+- **💾 "Guardar" (save)** → calls `onSave(selection)` → parent triggers instant save
+- **🌐 "Traducir" (translate)** → calls `onTranslate(selection)` → parent opens drawer with translate seed message
+- **📖 "Gramática" (grammar)** → calls `onGrammar(selection)` → parent opens drawer with grammar seed message
 
 Positioning logic:
 - Appears above the selection by default; flips below if not enough space above
@@ -248,15 +248,15 @@ Positioning logic:
 
 Right-side overlay drawer (420px wide, full height). Two tabs:
 
-**Chat IA tab:**
+**"Chat IA" (AI chat) tab:**
 - Message list (user + AI bubbles) with streaming display
 - Uses `useChat` from `@ai-sdk/react` for streaming state management
 - Provider + model combobox selector (searchable, grouped by provider)
 - Text input at the bottom for free-form questions
-- When opened via Traducir/Gramática, auto-seeds the first message
-- "Guardar palabra" button appears below the AI response that was seeded from a highlight (Traducir/Gramática). The button is attached to the specific AI message that has a known `selectedText` in context. Clicking it saves `word = selectedText`, `context = surrounding sentence`, `ai_note = full AI response text`. Free-form chat messages do not show this button (no known word to save).
+- When opened via "Traducir" (translate) or "Gramática" (grammar), auto-seeds the first message
+- "Guardar palabra" (save word) button appears below the AI response that was seeded from a highlight ("Traducir" or "Gramática"). The button is attached to the specific AI message that has a known `selectedText` in context. Clicking it saves `word = selectedText`, `context = surrounding sentence`, `ai_note = full AI response text`. Free-form chat messages do not show this button (no known word to save).
 
-**Palabras tab:**
+**"Palabras" (words) tab:**
 - Lists vocabulary for the current session (fetched from `GET /api/vocabulary?date=...&topic=...`)
 - Each item shows: word (German), translation (if available), context sentence
 - Delete button per item → `DELETE /api/vocabulary/:id`
@@ -312,7 +312,7 @@ Response: Streaming response (SSE via `result.toDataStreamResponse()`)
 | Selection spans multiple HTML elements | Plain text extracted, HTML stripped. Popover appears if text is non-empty. |
 | Provider down / timeout | Chat stream surfaces the error message. User can switch model and retry. |
 | SQLite not initialized | File + schema created automatically on first access (`CREATE TABLE IF NOT EXISTS`). |
-| No API keys configured | `GET /api/providers` returns empty list. Drawer shows "Configura un proveedor en `.env`". |
+| No API keys configured | `GET /api/providers` returns empty list. Drawer shows "Configura un proveedor en `.env`" (Set up a provider in `.env`). |
 | `/v1/models` endpoint fails | Fallback to manual model ID text input in the combobox. |
 | Provider rate limit (429) | Error propagated through the stream with a clear message. |
 | Database directory missing | Created lazily (`mkdirSync` with `{ recursive: true }`) before first write. |

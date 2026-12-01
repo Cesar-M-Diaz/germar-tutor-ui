@@ -4,14 +4,14 @@ import type { BaseLanguage } from '../lib/preferences';
 import { REFERENCE_LANGUAGES } from './SessionContext';
 
 interface Props {
-  /** Idioma base del usuario: decide los textos (pestañas, botón de traducir…). */
+  /** The user's base language: decides the texts (tabs, the translate button…). */
   lang: BaseLanguage;
   htmlDe: string | null;
-  /** Columna de referencia activa. */
+  /** Active reference column. */
   reference: BaseLanguage;
-  /** HTML de esa columna (original del feed o traducido al vuelo). */
+  /** HTML of that column (the feed's original or an on-the-fly translation). */
   referenceHtml: string | null;
-  /** Idiomas de referencia con texto disponible ahora mismo. */
+  /** Reference languages with text available right now. */
   availableReferences: BaseLanguage[];
   onReferenceChange: (language: BaseLanguage) => void;
   onTranslate: (target: BaseLanguage) => void;
@@ -31,11 +31,11 @@ type Mode = 'bilingual' | 'de' | 'reference';
 
 const HIGHLIGHT_NAME = 'reader-selection';
 
-// Espera tras el último cambio de selección antes de anunciarla. En móvil la selección
-// por pulsación larga no dispara pointerup de forma fiable, así que selectionchange es el respaldo.
+// Wait after the last selection change before announcing it. On mobile, the selection
+// made by a long press does not reliably fire pointerup, so selectionchange is the fallback.
 const SELECTION_DEBOUNCE_MS = 300;
 
-/** Nombre propio de cada columna de referencia (endónimo, no se traduce). */
+/** Native name of each reference column (endonym, not translated). */
 const REFERENCE_TAGS: Record<BaseLanguage, string> = { es: 'Español', en: 'English' };
 
 function supportsCustomHighlight(): boolean {
@@ -51,8 +51,8 @@ export function clearReaderSelection(): void {
   if (sel) sel.removeAllRanges();
 }
 
-// Memoizado a propósito: el resaltado (CSS Custom Highlight) guarda Range sobre los nodos
-// del DOM de los artículos, así que el lector no debe re-renderizar al cambiar la selección.
+// Memoized on purpose: the highlight (CSS Custom Highlight) keeps Ranges over the article
+// DOM nodes, so the reader must not re-render when the selection changes.
 export const BilingualReader = memo(function BilingualReader({
   lang,
   htmlDe,
@@ -69,16 +69,16 @@ export const BilingualReader = memo(function BilingualReader({
 }: Props) {
   const [mode, setMode] = useState<Mode>('bilingual');
 
-  // El modo del usuario NO se sobrescribe mientras germanOnly (shadowing) está
-  // activo: effectiveMode fuerza 'de' en la vista y, al desactivar el shadowing,
-  // vuelve automáticamente al modo previo (bilingual/de/reference) sin side-effects.
+  // The user's mode is NOT overwritten while germanOnly (shadowing) is
+  // active: effectiveMode forces 'de' in the view and, when shadowing is turned off,
+  // it automatically returns to the previous mode (bilingual/de/reference) with no side effects.
   const effectiveMode: Mode = germanOnly ? 'de' : mode;
   const deRef = useRef<HTMLDivElement>(null);
   const refRef = useRef<HTMLDivElement>(null);
-  // Clave de la última selección anunciada: pointerup y selectionchange pueden describir la
-  // misma selección y solo debe emitirse una vez. Se borra al colapsar la selección.
+  // Key of the last announced selection: pointerup and selectionchange can describe the
+  // same selection and it must only be emitted once. Cleared when the selection collapses.
   const lastKeyRef = useRef<string | null>(null);
-  // Ratón con botón pulsado: mientras se arrastra no se anuncia desde selectionchange.
+  // Mouse with a button held: nothing is announced from selectionchange while dragging.
   const mouseDownRef = useRef(false);
 
   const modes: { key: Mode; label: string }[] = [
@@ -87,7 +87,7 @@ export const BilingualReader = memo(function BilingualReader({
     { key: 'reference', label: t(lang, 'session.modeRefOnly') },
   ];
 
-  // Un solo idioma de referencia: la columna no se puede cambiar, solo traducir el que falta.
+  // Only one reference language: the column cannot be switched, you can only translate the missing one.
   const missing: BaseLanguage | null =
     availableReferences.length === 0
       ? (REFERENCE_LANGUAGES.find((language) => language !== lang) ?? REFERENCE_LANGUAGES[0])
@@ -120,15 +120,15 @@ export const BilingualReader = memo(function BilingualReader({
 
       const liveRange = sel.getRangeAt(0);
       const container = liveRange.commonAncestorContainer;
-      // El vocabulario solo conoce dos idiomas ('de' | 'es'): la columna de referencia
-      // ocupa siempre el hueco 'es', sea español o la traducción inglesa bajo demanda.
+      // The vocabulary only knows two languages ('de' | 'es'): the reference column
+      // always takes the 'es' slot, whether it is Spanish or the on-demand English translation.
       let language: 'de' | 'es';
       if (refRef.current?.contains(container)) {
         language = 'es';
       } else if (deRef.current?.contains(container)) {
         language = 'de';
       } else {
-        // Fuera de los artículos del lector (chat, cabecera...): no es una selección del lector.
+        // Outside the reader's articles (chat, header...): not a reader selection.
         return;
       }
 
@@ -139,7 +139,7 @@ export const BilingualReader = memo(function BilingualReader({
       if (key === lastKeyRef.current) return;
       lastKeyRef.current = key;
 
-      // Copia estática: el Range vivo de la selección nativa cambia cuando la selección cambia.
+      // Static copy: the live Range of the native selection changes when the selection does.
       const range = liveRange.cloneRange();
       paintHighlight(range);
       onSelect?.({ text, rect, language, range });
@@ -149,12 +149,12 @@ export const BilingualReader = memo(function BilingualReader({
       window.clearTimeout(debounceTimer);
       const sel = window.getSelection();
       if (!sel || sel.isCollapsed) {
-        // Colapsada: una selección idéntica posterior debe poder anunciarse de nuevo.
+        // Collapsed: an identical selection afterwards must be announceable again.
         lastKeyRef.current = null;
         return;
       }
       debounceTimer = window.setTimeout(() => {
-        // Con ratón, la selección se anuncia al soltar el botón (pointerup), no mientras se arrastra.
+        // With a mouse, the selection is announced on button release (pointerup), not while dragging.
         if (!mouseDownRef.current) emitSelection();
       }, SELECTION_DEBOUNCE_MS);
     };
@@ -181,14 +181,14 @@ export const BilingualReader = memo(function BilingualReader({
       document.removeEventListener('pointercancel', handlePointerCancel);
       document.removeEventListener('selectionchange', handleSelectionChange);
     };
-    // reference entra en las deps para que la selección se etiquete con la columna vigente.
+    // reference is in the deps so the selection is labelled with the current column.
   }, [onSelect, paintHighlight, reference]);
 
   // Clean up the highlight when the reader unmounts.
   useEffect(() => clearHighlight, [clearHighlight]);
 
-  // Cambiar de idioma o recibir una traducción sustituye los nodos de la columna: el Range
-  // guardado apuntaría a nodos muertos, así que el resaltado se descarta con el contenido.
+  // Switching language or receiving a translation replaces the column's nodes: the saved Range
+  // would point at detached nodes, so the highlight is discarded along with the content.
   useEffect(() => {
     lastKeyRef.current = null;
     clearHighlight();
@@ -221,8 +221,8 @@ export const BilingualReader = memo(function BilingualReader({
 
   return (
     <div>
-      {/* Barra del lector: en móvil queda fija bajo la cabecera (48 px) para alternar
-          DE / Traducción en un toque mientras lees; en escritorio es estática. */}
+      {/* Reader bar: on mobile it stays fixed under the header (48 px) so you can switch
+          between DE / Traducción with one tap while reading; on desktop it is static. */}
       <div className="sticky top-12 z-20 -mx-4 mb-5 flex flex-wrap items-center justify-between gap-2.5 border-b border-[var(--bh-border)] bg-[var(--bh-bg)]/95 px-4 py-2.5 backdrop-blur sm:static sm:mx-0 sm:mb-6 sm:gap-3 sm:bg-transparent sm:px-0 sm:pb-3 sm:pt-0 sm:backdrop-blur-none">
         {germanOnly ? (
           <span className="font-mono text-[10px] uppercase tracking-[0.16em] text-[var(--bh-muted)]">
