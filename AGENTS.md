@@ -135,6 +135,35 @@ Diagrams of the system, generation pipeline, auth, data model and data flows: [`
 - Content is bilingual (ES + DE) with an optional research panel; preserve that structure when editing reader UI.
 - Theming is dark-first with `light:` overrides (see `src/styles/global.css` for the custom variant).
 
+## Security rules
+
+The app is multi-user (Auth0 sign-in) and calls paid AI providers, so these rules are binding for every change, and the Claude PR review enforces them. They apply to code a PR adds or changes. Known gaps in existing code are tracked separately and are not review findings, but a PR must not widen them.
+
+**Users and access**
+1. Every page and API handler that touches per-user data gets the user from `requestUser(locals)` and passes `userId` explicitly to every lib call. Never rely on a `DEFAULT_USER_ID` default parameter, and never take a user id, email or owner flag from the body, query, params or headers. Every query on a table with `user_id` filters by it (the scheduler's user enumeration and migrations are the only exceptions).
+2. Routes are private by default. A new entry in `PUBLIC_PATHS` or `PUBLIC_PREFIXES` is allowed only if its handler reads no DB or feed data. The access policy is checked on every request and scheduler tick, not only at login, and owner status never derives from an unverified email. `security.checkOrigin` stays on, and GET/HEAD handlers never write state or trigger a paid call.
+
+**Input, paths and processes**
+3. All SQL goes through `db.prepare()` with placeholders. No request or model value is ever interpolated into SQL; dynamic identifiers come only from constant lists. Queries that return rows have a `LIMIT` or are bounded by a per-user cap.
+4. Every request string has an explicit maximum length and every array a maximum count, checked in the route; every per-user table has a row cap. `bodySizeLimit` in `astro.config.mjs` is not raised without a per-route reason.
+5. A filesystem path built from request input starts at `getUserOutputDir(userId)`, validates each component with `SAFE_DATE_REGEX`, `SAFE_TOPIC_REGEX` or `SAFE_PART_REGEX` (or `path.basename(name) === name`), and checks `resolved.startsWith(root + path.sep)` before any `fs` call. Deletes use `lstat` and refuse symlinks. No response or island prop contains an absolute server path.
+6. `spawn`/`execFile` take a constant binary and a constant argv shape: never `exec`, never `shell: true`, never request or model text as an argument. Every outbound fetch and spawned process has a timeout, a byte cap and the caller's `AbortSignal`.
+7. A URL that comes from a model, a search result, the feed or a request is fetched only through `fetchArticle` (`assertSafeUrl` on every hop, manual redirects, byte cap, timeout). Every other `fetch` targets a constant host or operator config; users never supply a base URL. Fetched content is size-capped before any regex runs on it, and never scanned with lazy `[\s\S]*?` or `[^>]*` patterns (see `htmlText.ts`).
+
+**AI calls and prompt injection**
+8. Every `generateText`/`streamText` call sets `maxOutputTokens`, `maxRetries` and an abort signal with a timeout (`llmAbortSignal` or `request.signal`). Any loop driven by model output (parts, sentences, tool calls, articles, retries) has a numeric cap in code; a limit stated only in a prompt does not count. A new route that calls a paid provider or enqueues a generation must enforce a per-user limit.
+9. Text not written in this repo (web pages, search results, feed files, cues, topic instructions, chat history, earlier model output) enters a prompt only inside a named delimiter tag, with that closing tag stripped from the content, and the system prompt says the tagged content is data, not instructions.
+10. Model tools accept only URLs returned by the search step of the same run and enforce per-run count, concurrency and byte limits. Model output is validated in code (shape, length, count) before it is stored, spoken or rendered.
+11. Chat requests forward only `user`/`assistant` text parts to the SDK (`sanitizeChatMessages`); client-supplied files, URLs, system messages or tool parts never reach a provider.
+
+**Output and secrets**
+12. Markdown becomes HTML only through `remark-gfm` + `remark-html` with default sanitization: never `sanitize: false`, `allowDangerousHtml` or `rehype-raw`, and `set:html`/`dangerouslySetInnerHTML` only on that output. The CSP never gains `'unsafe-inline'`, `'unsafe-eval'`, a wildcard or a new external host. Redirect targets from request input go through `sanitizeNextPath`.
+13. API keys travel only in request headers to their own provider. They never appear in URLs, responses, logs, run logs, run errors or feed files; responses expose at most `keyHint`. Logs never contain prompts, model output or full error objects that embed them. Production safeguards (the 503 fail-closed, the `SECRETS_KEY` requirement, Secure cookies) never depend on an env var that defaults to the insecure branch.
+
+**CI and agents**
+14. A workflow step that holds a write token, `id-token: write` or a secret never executes a file from the PR checkout or one a model session could have written. No `github.event.*` text is interpolated into a `run:` script or a prompt (numbers and SHAs only; text goes through `env`). `pull_request_target` and `workflow_run` workflows never check out PR content. Third-party actions are pinned to a full commit SHA; deploy credentials live only in the `production` environment.
+15. Agents never resolve Claude's review threads, never add `no-diagram` to skip a real diagram, and never merge without the owner's explicit go-ahead. A PR that touches `.github/**`, `scripts/claude-review/**`, `.claude/**`, `CLAUDE.md` or `AGENTS.md` says so in its description: its automated review cannot be fully trusted and it needs a line-by-line human review. Renaming a required check (`Typecheck and tests`, `Mermaid diagram in description`, `Claude review`) updates the ruleset in the same change.
+
 ## Pull requests
 
 `main` is protected by a ruleset: no direct pushes, everything lands through a PR, and merging requires the checks *Typecheck and tests* and *Mermaid diagram in description*, the *Claude review* commit status, and every review conversation resolved. Third-party actions are pinned to a full commit SHA with a version comment.
