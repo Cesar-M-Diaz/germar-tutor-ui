@@ -866,7 +866,7 @@ flowchart LR
     P6 -->|"ai_note"| D1
 ```
 
-`/api/chat` writes nothing: it reads the session text from the feed, rebuilds the system prompt on every turn and returns the response as a stream. The history lives only in the browser's memory and is resent in full on every turn, so the cost grows with the conversation. `sanitizeChatMessages` only lets user and assistant text through, with limits (200 messages, 8,000 characters per user message, 200,000 in total), and rejects attachments and system messages; the response has a maximum of 8,192 tokens. The key is decrypted on the server and never goes back to the browser.
+`/api/chat` writes nothing: it reads the session text from the feed, rebuilds the system prompt on every turn and returns the response as a stream. The history lives only in the browser's memory; each turn resends it fitted to the caps (200 messages, 8,000 characters per user message, 200,000 in total), so the cost stops growing once they are reached. `sanitizeChatMessages` only lets user and assistant text through, removes the inline `<think>` reasoning, cuts or drops the older turns that exceed the caps instead of rejecting them, and rejects attachments, system messages and a new user message over 8,000 characters; the response has a maximum of 8,192 tokens. The key is decrypted on the server and never goes back to the browser.
 
 ### Listening comprehension and shadowing
 

@@ -7,7 +7,8 @@ import { useSession } from './SessionContext';
 import { type ReasoningEffort } from '../types/provider';
 import { Markdown } from './Markdown';
 import { t } from '../lib/i18n';
-import type { BaseLanguage } from '../lib/preferences';
+import { requestHistory, stripThinking } from '../lib/chatMessages';
+import { buildSeedMessage } from '../lib/seedPrompt';
 
 export interface DrawerSeed {
   text: string;
@@ -39,13 +40,6 @@ interface Props {
   onReasoningEffortChange: (v: ReasoningEffort | null) => void;
 }
 
-function stripThinking(text: string): string {
-  return text
-    .replace(/<think>[\s\S]*?<\/think>/g, '')
-    .replace(/<think>[\s\S]*$/g, '')
-    .trim();
-}
-
 function getMessageText(msg: { parts: Array<{ type: string; text?: string }> }): string {
   const raw = msg.parts
     .filter((p): p is { type: 'text'; text: string } => p.type === 'text')
@@ -53,22 +47,6 @@ function getMessageText(msg: { parts: Array<{ type: string; text?: string }> }):
     .join('');
   return stripThinking(raw);
 }
-
-/**
- * Instructions sent to the tutor when Traducir / Gramática is pressed in the
- * reader. They are not UI copy (they are never shown); they are written in the
- * base language so the model answers in that same language.
- */
-const SEED_PROMPTS: Record<BaseLanguage, { translate: (text: string) => string; grammar: (text: string) => string }> = {
-  es: {
-    translate: (text) => `Traduce esta frase o palabra del alemán: "${text}"`,
-    grammar: (text) => `Explica la gramática de esta frase o palabra del alemán: "${text}"`,
-  },
-  en: {
-    translate: (text) => `Translate this German sentence or word: "${text}"`,
-    grammar: (text) => `Explain the grammar of this German sentence or word: "${text}"`,
-  },
-};
 
 const TAB_BASE =
   'min-h-11 border-b-2 px-3 py-2 font-mono text-[10px] font-semibold uppercase tracking-[0.12em] transition-colors sm:min-h-0 sm:px-2.5';
@@ -124,14 +102,9 @@ export function StudyDrawer({
         return {
           body: {
             id,
-            // Only the text is sent to the server: the assistant's reasoning and steps are not used there.
-            messages: currentMessages.map((message) => ({
-              id: message.id,
-              role: message.role,
-              parts: message.parts.flatMap((part) =>
-                part.type === 'text' ? [{ type: 'text' as const, text: part.text }] : [],
-              ),
-            })),
+            // Only the text is sent, without the assistant's inline <think> reasoning, and fitted to the caps the
+            // route applies (see requestHistory): the full history of a long conversation could exceed the body limit.
+            messages: requestHistory(currentMessages),
             trigger,
             messageId,
             providerId: providerRef.current,
@@ -189,10 +162,9 @@ export function StudyDrawer({
     if (seed) {
       stoppedRef.current = false;
       setTab('chat');
-      const prompts = SEED_PROMPTS[lang] ?? SEED_PROMPTS.es;
-      const prompt =
-        seed.mode === 'translate' ? prompts.translate(seed.text) : prompts.grammar(seed.text);
-      setSaveTarget({ text: seed.text, mode: seed.mode });
+      // The selection is cut when the message would be too long for the route (see buildSeedMessage).
+      const { prompt, text } = buildSeedMessage(lang, seed.mode, seed.text);
+      setSaveTarget({ text, mode: seed.mode });
       sendMessage({ text: prompt });
     }
   }, [seed, sendMessage, lang]);
