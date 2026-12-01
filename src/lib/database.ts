@@ -201,7 +201,20 @@ function runMigrations(db: DatabaseType): void {
     migrateToV5(db);
   }
 
-  db.pragma(`user_version = ${Math.max(version, 5)}`);
+  if (version < 6) {
+    // Daily AI call counts per user and bucket (src/lib/rateLimit.ts). Additive: no existing table changes.
+    db.exec(`
+      CREATE TABLE IF NOT EXISTS ai_usage (
+        user_id TEXT NOT NULL,
+        bucket TEXT NOT NULL,
+        day TEXT NOT NULL,
+        count INTEGER NOT NULL,
+        PRIMARY KEY (user_id, bucket, day)
+      );
+    `);
+  }
+
+  db.pragma(`user_version = ${Math.max(version, 6)}`);
 }
 
 /**

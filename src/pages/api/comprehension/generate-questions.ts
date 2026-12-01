@@ -15,7 +15,12 @@ import {
   llmAbortSignal,
   methodNotAllowed,
 } from '../../../lib/api';
+import { aiLimitResponse, consumeAiQuota } from '../../../lib/rateLimit';
 import type { GenerateResponse } from '../../../types/comprehension';
+
+/** Output and retry caps for the model call (AGENTS.md security rule 8). */
+const MAX_OUTPUT_TOKENS = 4096;
+const MAX_RETRIES = 1;
 
 /** Name of the language for the explanations (the learner's base language). */
 function explanationLanguage(baseLanguage: BaseLanguage): string {
@@ -143,6 +148,9 @@ export const POST: APIRoute = async ({ request, locals, cookies }) => {
     return jsonError(400, 'Proveedor no disponible o no configurado.');
   }
 
+  const quota = consumeAiQuota(getDb(), userId, 'comprehension');
+  if (!quota.ok) return aiLimitResponse(quota);
+
   try {
     const result = await generateText({
       model,
@@ -151,6 +159,8 @@ export const POST: APIRoute = async ({ request, locals, cookies }) => {
         mode === 'open'
           ? buildOpenPrompt(germanText)
           : buildMcPrompt(germanText, baseLanguage),
+      maxOutputTokens: MAX_OUTPUT_TOKENS,
+      maxRetries: MAX_RETRIES,
       abortSignal: llmAbortSignal(request),
     });
     const raw = extractJson(result.text);

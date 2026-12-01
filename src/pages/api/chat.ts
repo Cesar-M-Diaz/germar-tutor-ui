@@ -10,6 +10,7 @@ import { getDb } from '../../lib/database';
 import { parseBaseLanguage, resolveRequestLanguage } from '../../lib/preferences';
 import { isNonEmptyString, isRecord, jsonError, methodNotAllowed } from '../../lib/api';
 import { sanitizeChatMessages } from '../../lib/chatMessages';
+import { aiLimitResponse, consumeAiQuota } from '../../lib/rateLimit';
 
 /** Output token cap per response: bounds the cost and duration of each request. */
 const MAX_OUTPUT_TOKENS = 8192;
@@ -83,6 +84,10 @@ export const POST: APIRoute = async ({ request, locals, cookies }) => {
     console.error('[chat] getModel error:', err);
     return jsonError(400, 'Model configuration error');
   }
+
+  // Counted only now: every check above answers without reaching the provider.
+  const quota = consumeAiQuota(getDb(), userId, 'chat');
+  if (!quota.ok) return aiLimitResponse(quota);
 
   try {
     const modelMessages = await convertToModelMessages(sanitized.messages);

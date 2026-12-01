@@ -26,6 +26,9 @@ export const MIN_REFERENCE_WORDS = 500;
 export const MIN_SPANISH_WORDS = MIN_REFERENCE_WORDS;
 const GRAMMAR_ITEMS = 3;
 const MAX_ATTEMPTS = 2;
+/** Output and retry caps for each model call (AGENTS.md security rule 8). */
+const MAX_OUTPUT_TOKENS = 16384;
+const MAX_RETRIES = 2;
 
 /** Words: tokens with at least one letter or digit (without Markdown marks). */
 export function countWords(markdown: string): number {
@@ -121,6 +124,8 @@ async function generateValidated<T>(options: {
       model: options.model,
       system: options.system,
       messages,
+      maxOutputTokens: MAX_OUTPUT_TOKENS,
+      maxRetries: MAX_RETRIES,
       abortSignal: options.signal,
     });
     const raw = result.text;

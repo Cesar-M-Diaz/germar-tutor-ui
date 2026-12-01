@@ -5,7 +5,9 @@ import type { APIRoute } from 'astro';
 import { isRecord, jsonError, methodNotAllowed } from '../../../lib/api';
 import { requestUser } from '../../../lib/auth/user';
 import { getDataDir } from '../../../lib/config';
+import { getDb } from '../../../lib/database';
 import { MissingApiKeyError, TtsError, synthesizePreview } from '../../../lib/generator/tts';
+import { aiLimitResponse, consumeAiQuota } from '../../../lib/rateLimit';
 import {
   GEMINI_TTS_VOICES,
   TTS_MODELS,
@@ -99,6 +101,10 @@ async function previewResponse(
   const file = cacheFile(provider, model, voice);
   const cached = readCache(file);
   if (cached) return audioResponse(cached);
+
+  // Only a cache miss reaches the paid TTS provider, so only a miss counts against the quota.
+  const quota = consumeAiQuota(getDb(), userId, 'voice-preview');
+  if (!quota.ok) return aiLimitResponse(quota);
 
   try {
     const mp3 = await synthesizePreview({ provider, userId, model, voice, text: PREVIEW_TEXT, signal });

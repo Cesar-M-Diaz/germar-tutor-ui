@@ -1,4 +1,6 @@
 import { describe, it, expect, beforeEach, afterEach, vi } from 'vitest';
+import fs from 'node:fs';
+import os from 'node:os';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 
@@ -17,6 +19,8 @@ vi.mock('../../src/lib/providers', () => ({
 
 import { generateText } from 'ai';
 import { getModel } from '../../src/lib/providers';
+import { getDb, resetDb } from '../../src/lib/database';
+import { AI_LIMITS, consumeAiQuota, resetAiQuotaMemory, type AiBucket } from '../../src/lib/rateLimit';
 import {
   POST as generatePost,
   ALL as generateAll,
@@ -32,14 +36,24 @@ const mockedGetModel = getModel as unknown as ReturnType<typeof vi.fn>;
 const GENERATE_URL = 'http://localhost/api/comprehension/generate-questions';
 const EVALUATE_URL = 'http://localhost/api/comprehension/evaluate-answer';
 
+// The quota lives in the DB: each test gets its own DATA_DIR, never the owner's real database.
+let dataDir: string;
+
 beforeEach(() => {
   process.env.FEED_OUTPUT_DIR = FIXTURE_DIR;
+  dataDir = fs.mkdtempSync(path.join(os.tmpdir(), 'comprehension-test-'));
+  process.env.DATA_DIR = dataDir;
+  resetDb();
+  resetAiQuotaMemory();
   mockedGenerateText.mockReset();
   mockedGetModel.mockClear();
 });
 
 afterEach(() => {
+  resetDb();
   delete process.env.FEED_OUTPUT_DIR;
+  delete process.env.DATA_DIR;
+  fs.rmSync(dataDir, { recursive: true, force: true });
 });
 
 function req(url: string, body: unknown) {
@@ -578,5 +592,85 @@ describe('POST /api/comprehension/evaluate-answer', () => {
     const res = await evaluateAll({ request: new Request(EVALUATE_URL, { method: 'GET' }) } as any);
     expect(res.status).toBe(405);
     expect(res.headers.get('Allow')).toBe('POST');
+  });
+});
+
+describe('AI usage limits and model caps (comprehension)', () => {
+  const GENERATE_BODY = {
+    date: '2026-06-12',
+    topic: 'llm-hardware',
+    part: 'part1',
+    mode: 'open',
+    providerId: 'test',
+    modelId: 'test-model',
+  };
+  const EVALUATE_BODY = {
+    question: '¿Qué pasó?',
+    userAnswer: 'Algo',
+    date: '2026-06-12',
+    topic: 'llm-hardware',
+    part: 'part1',
+    providerId: 'test',
+    modelId: 'test-model',
+  };
+
+  function fillMinute(bucket: AiBucket): void {
+    for (let i = 0; i < AI_LIMITS[bucket].perMinute; i += 1) consumeAiQuota(getDb(), 'default', bucket);
+  }
+
+  function countedCalls(): number {
+    return (getDb().prepare('SELECT COALESCE(SUM(count), 0) AS n FROM ai_usage').get() as { n: number }).n;
+  }
+
+  it('generate-questions answers 429 with Retry-After once the minute window is full, before the model', async () => {
+    fillMinute('comprehension');
+    const res = await generatePost(req(GENERATE_URL, GENERATE_BODY));
+
+    expect(res.status).toBe(429);
+    expect(Number(res.headers.get('Retry-After'))).toBeGreaterThanOrEqual(1);
+    expect(mockedGenerateText).not.toHaveBeenCalled();
+  });
+
+  it('evaluate-answer shares the comprehension bucket, so it answers 429 too', async () => {
+    fillMinute('comprehension');
+    const res = await evaluatePost(req(EVALUATE_URL, EVALUATE_BODY));
+
+    expect(res.status).toBe(429);
+    expect(mockedGenerateText).not.toHaveBeenCalled();
+  });
+
+  it('answers 429 with the daily message once the daily cap is used up', async () => {
+    const today = new Date().toISOString().slice(0, 10);
+    getDb()
+      .prepare('INSERT INTO ai_usage (user_id, bucket, day, count) VALUES (?, ?, ?, ?)')
+      .run('default', 'comprehension', today, AI_LIMITS.comprehension.perDay);
+
+    const res = await evaluatePost(req(EVALUATE_URL, EVALUATE_BODY));
+
+    expect(res.status).toBe(429);
+    expect(await res.json()).toEqual({ error: expect.stringContaining('límite diario') });
+  });
+
+  it('answers invalid input with 400 and spends no quota', async () => {
+    expect((await generatePost(req(GENERATE_URL, { mode: 'open' }))).status).toBe(400);
+    expect((await evaluatePost(req(EVALUATE_URL, { question: 'x' }))).status).toBe(400);
+    expect(countedCalls()).toBe(0);
+  });
+
+  it('a call that reaches the model counts one unit and is capped at 4096 tokens and 1 retry', async () => {
+    mockedGenerateText.mockResolvedValueOnce({ text: '{"questions": ["¿Qué?"]}' });
+    const res = await generatePost(req(GENERATE_URL, GENERATE_BODY));
+
+    expect(res.status).toBe(200);
+    expect(countedCalls()).toBe(1);
+    expect(mockedGenerateText.mock.calls[0][0]).toMatchObject({ maxOutputTokens: 4096, maxRetries: 1 });
+  });
+
+  it('evaluate-answer is capped at 2048 output tokens and 1 retry', async () => {
+    mockedGenerateText.mockResolvedValueOnce({ text: '{"correct": true, "feedback": "Bien."}' });
+    const res = await evaluatePost(req(EVALUATE_URL, EVALUATE_BODY));
+
+    expect(res.status).toBe(200);
+    expect(mockedGenerateText.mock.calls[0][0]).toMatchObject({ maxOutputTokens: 2048, maxRetries: 1 });
   });
 });

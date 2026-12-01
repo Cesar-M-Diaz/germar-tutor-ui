@@ -15,6 +15,7 @@ import {
   probeService,
 } from '../../../../../lib/providers';
 import { jsonError, methodNotAllowed } from '../../../../../lib/api';
+import { aiLimitResponse, consumeAiQuota } from '../../../../../lib/rateLimit';
 import type { ModelInfo, ProviderTestResult } from '../../../../../types/provider';
 
 /** Cap on the test completion: the UI must not be left waiting. */
@@ -38,6 +39,12 @@ function failure(providerId: string, err: unknown): Response {
   return resultResponse({ ok: false, error });
 }
 
+/** Counts one provider check, before the provider is contacted: a refused check answers 429. */
+function checkQuota(userId: string): Response | null {
+  const quota = consumeAiQuota(getDb(), userId, 'provider-check');
+  return quota.ok ? null : aiLimitResponse(quota);
+}
+
 /**
  * Tests a service (e.g. Tavily) with the user's effective key.
  */
@@ -50,6 +57,8 @@ async function testService(serviceId: string, userId: string): Promise<Response>
     return jsonError(500, 'No se pudo leer el token');
   }
   if (!resolved) return jsonError(400, 'No hay ningún token configurado para este servicio');
+  const refused = checkQuota(userId);
+  if (refused) return refused;
 
   const result = await probeService(serviceId, resolved.apiKey);
   if (!result.ok) console.warn(`[settings] connection test failed (${serviceId}): ${result.error}`);
@@ -75,6 +84,8 @@ export const POST: APIRoute = async ({ params, request, locals }) => {
   if (!apiKey) {
     return jsonError(400, 'No hay ningún token configurado para este proveedor');
   }
+  const refused = checkQuota(userId);
+  if (refused) return refused;
 
   let models: ModelInfo[];
   try {
