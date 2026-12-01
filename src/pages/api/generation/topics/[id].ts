@@ -3,6 +3,7 @@ import { requestUser } from '../../../../lib/auth/user';
 import { getDb } from '../../../../lib/database';
 import { deleteTopic, TopicValidationError, updateTopic } from '../../../../lib/generator/topics';
 import { isRecord, jsonError, methodNotAllowed } from '../../../../lib/api';
+import { logError } from '../../../../lib/logSafe';
 
 const TOPIC_FIELDS = ['name', 'instructions', 'days', 'enabled'];
 
@@ -55,7 +56,7 @@ export const PATCH: APIRoute = async ({ params, request, locals }) => {
     return json(topic);
   } catch (err) {
     if (err instanceof TopicValidationError) return fieldError(err);
-    console.error('[generation] PATCH /api/generation/topics/:id error:', err);
+    logError('[generation] PATCH /api/generation/topics/:id error', '', err);
     return jsonError(500, 'Internal error');
   }
 };
@@ -70,7 +71,7 @@ export const DELETE: APIRoute = ({ params, locals }) => {
     if (!deleteTopic(getDb(), id, userId)) return jsonError(404, 'Not found');
     return new Response(null, { status: 204 });
   } catch (err) {
-    console.error('[generation] DELETE /api/generation/topics/:id error:', err);
+    logError('[generation] DELETE /api/generation/topics/:id error', '', err);
     return jsonError(500, 'Internal error');
   }
 };

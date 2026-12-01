@@ -36,6 +36,7 @@ import {
   RUN_LOG_MAX_CHARS,
   setRunStep,
 } from '../../../src/lib/generator/runs';
+import { SHORT_ERROR_MAX_CHARS } from '../../../src/lib/logSafe';
 
 /** Monday 15 June 2026, 12:00 in Berlin. */
 const NOW = new Date('2026-06-15T10:00:00Z');
@@ -173,7 +174,7 @@ describe('enqueueRun', () => {
     expect(getRun(run.id).log).toBe('12:00:00 buscando fuentes\n12:00:00 línea 1 línea 2\n');
   });
 
-  it('stores a short, redacted message for a failing run and logs the full error', async () => {
+  it('stores a short, redacted message for a failing run and logs a redacted summary', async () => {
     process.env.TEST_PROVIDER_KEY = 'hunter2-secret-value';
     const boom = new Error(
       'Proveedor 500 con clave hunter2-secret-value y sk-ABCDEFGH12345678\n    at fetch (node:internal)',
@@ -191,7 +192,10 @@ describe('enqueueRun', () => {
       step: null,
       error: 'Proveedor 500 con clave [redacted] y [redacted]',
     });
-    expect(logger.error).toHaveBeenCalledWith(expect.stringContaining(run.id), boom);
+    // One string, with the error's name and redacted first line, and never the error object.
+    expect(logger.error).toHaveBeenCalledWith(
+      `[generator] run failed (${run.id}): Error: Proveedor 500 con clave [redacted] y [redacted]`,
+    );
   });
 
   it('keeps going after a failed run, including non-Error rejections', async () => {
@@ -334,6 +338,33 @@ describe('runs', () => {
   it('leaves logs within the cap untouched', () => {
     expect(capRunLog('abc\n')).toBe('abc\n');
     expect(capRunLog('a'.repeat(RUN_LOG_MAX_CHARS))).toHaveLength(RUN_LOG_MAX_CHARS);
+  });
+
+  it('redacts key-looking tokens and env-declared secrets from run log lines', () => {
+    process.env.TEST_PROVIDER_KEY = 'hunter2-secret-value';
+    try {
+      const run = createRun(db, { topic: topicRef(), trigger: 'manual', sessionDate: '2026-06-15' });
+
+      appendRunLog(db, run.id, 'Respuesta con sk-ABCDEFGH12345678 y hunter2-secret-value', {
+        now: NOW,
+        timeZone: 'UTC',
+      });
+
+      expect(getRun(run.id).log).toBe('10:00:00 Respuesta con [redacted] y [redacted]\n');
+    } finally {
+      delete process.env.TEST_PROVIDER_KEY;
+    }
+  });
+
+  it('redacts the stored error of a run and caps it at SHORT_ERROR_MAX_CHARS', () => {
+    const run = createRun(db, { topic: topicRef(), trigger: 'manual', sessionDate: '2026-06-15' });
+
+    finishRun(db, run.id, { status: 'error', error: `Clave sk-ABCDEFGH12345678 ${'x'.repeat(400)}` });
+
+    const stored = getRun(run.id).error ?? '';
+    expect(stored).not.toContain('sk-ABCDEFGH12345678');
+    expect(stored.startsWith('Clave [redacted] ')).toBe(true);
+    expect(stored).toHaveLength(SHORT_ERROR_MAX_CHARS);
   });
 
   it('formats lines as HH:MM:SS in the given zone, one line per event', () => {

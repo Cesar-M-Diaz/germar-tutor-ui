@@ -7,6 +7,7 @@ import {
   updateGenerationSettings,
 } from '../../../lib/generator/settings';
 import { isRecord, jsonError, methodNotAllowed } from '../../../lib/api';
+import { logError } from '../../../lib/logSafe';
 
 function json(body: unknown, status = 200): Response {
   return new Response(JSON.stringify(body), { status, headers: { 'Content-Type': 'application/json' } });
@@ -42,7 +43,7 @@ export const GET: APIRoute = ({ locals }) => {
     const { userId } = requestUser(locals);
     return json(getGenerationSettings(getDb(), userId));
   } catch (err) {
-    console.error('[generation] GET /api/generation/settings error:', err);
+    logError('[generation] GET /api/generation/settings error', '', err);
     return jsonError(500, 'Internal error');
   }
 };
@@ -59,7 +60,7 @@ export const PUT: APIRoute = async ({ request, locals }) => {
     return json(updateGenerationSettings(getDb(), parsed.body, userId));
   } catch (err) {
     if (err instanceof SettingsValidationError) return fieldError(err);
-    console.error('[generation] PUT /api/generation/settings error:', err);
+    logError('[generation] PUT /api/generation/settings error', '', err);
     return jsonError(500, 'Internal error');
   }
 };

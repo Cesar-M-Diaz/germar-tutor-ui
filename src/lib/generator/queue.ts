@@ -22,6 +22,9 @@ import {
   setRunStep,
   type FinishRunInput,
 } from './runs';
+import { errorLine, logError, toShortError } from '../logSafe';
+
+export { toShortError };
 
 /** Runs one user may have queued or running at the same time (RunQueueFullError beyond it). */
 export const MAX_ACTIVE_RUNS_PER_USER = 3;
@@ -96,9 +99,13 @@ export interface EnqueueRunInput {
   userId?: string;
 }
 
+/**
+ * Operator log of the queue. `error` receives one line already formatted by errorLine, so no
+ * error object reaches the console.
+ */
 export interface GenerationLogger {
   info(message: string): void;
-  error(message: string, err?: unknown): void;
+  error(message: string): void;
 }
 
 export interface GenerationQueueOptions {
@@ -123,31 +130,6 @@ export interface GenerationQueue {
   cancelRun(runId: string): boolean;
   /** Resolves when no pending or in-progress run is left. */
   whenIdle(): Promise<void>;
-}
-
-const SHORT_ERROR_MAX_CHARS = 300;
-const MIN_SECRET_LENGTH = 8;
-/** Environment variable names whose value must not appear in a saved message. */
-const SECRET_ENV_NAME = /KEY|TOKEN|SECRET|PASS/i;
-
-function redactSecrets(text: string): string {
-  let redacted = text
-    .replace(/Bearer\s+[A-Za-z0-9._~+/=-]+/gi, 'Bearer [redacted]')
-    .replace(/\bsk-[A-Za-z0-9_-]{8,}/g, '[redacted]');
-  for (const [name, value] of Object.entries(process.env)) {
-    if (!value || value.length < MIN_SECRET_LENGTH || !SECRET_ENV_NAME.test(name)) continue;
-    if (redacted.includes(value)) redacted = redacted.split(value).join('[redacted]');
-  }
-  return redacted;
-}
-
-/** Short message for the run: first line, no secrets and no stack traces. */
-export function toShortError(err: unknown): string {
-  const raw = err instanceof Error ? err.message : typeof err === 'string' ? err : '';
-  const firstLine = raw.split(/\r?\n/, 1)[0].trim();
-  const text = redactSecrets(firstLine);
-  if (!text) return 'Error desconocido al generar la sesión';
-  return text.length > SHORT_ERROR_MAX_CHARS ? `${text.slice(0, SHORT_ERROR_MAX_CHARS - 1)}…` : text;
 }
 
 /**
@@ -208,7 +190,7 @@ export function createQueue(options: GenerationQueueOptions): GenerationQueue {
     try {
       finishRun(getDb(), runId, input);
     } catch (err) {
-      logger.error(`[generator] could not close run ${runId}`, err);
+      logger.error(errorLine('[generator] could not close run', runId, err));
     }
   }
 
@@ -216,7 +198,7 @@ export function createQueue(options: GenerationQueueOptions): GenerationQueue {
     try {
       action();
     } catch (err) {
-      logger.error(`[generator] could not ${what}`, err);
+      logger.error(errorLine(`[generator] could not ${what}`, '', err));
     }
   }
 
@@ -263,7 +245,7 @@ export function createQueue(options: GenerationQueueOptions): GenerationQueue {
       if (job.controller.signal.aborted) {
         recordFinish(job.runId, { status: 'error', error: abortedRunError(job) });
       } else {
-        logger.error(`[generator] run ${job.runId} failed`, err);
+        logger.error(errorLine('[generator] run failed', job.runId, err));
         recordFinish(job.runId, { status: 'error', error: toShortError(err) });
       }
     } finally {
@@ -300,7 +282,7 @@ export function createQueue(options: GenerationQueueOptions): GenerationQueue {
   function kick(): void {
     if (draining) return;
     draining = drain()
-      .catch((err: unknown) => logger.error('[generator] unexpected error in the queue', err))
+      .catch((err: unknown) => logger.error(errorLine('[generator] unexpected error in the queue', '', err)))
       .finally(() => {
         draining = null;
         if (pending.length > 0) kick();
@@ -372,7 +354,7 @@ function defaultQueue(): GenerationQueue {
     try {
       recoverInterruptedRuns(getDb());
     } catch (err) {
-      console.error('[generator] could not recover the interrupted runs', err);
+      logError('[generator] could not recover the interrupted runs', '', err);
     }
     queue = createQueue({ getDb, runner: runPipeline });
     state[QUEUE_STATE_KEY] = queue;

@@ -22,6 +22,7 @@ import {
   resolveRequestLanguage,
   saveUserPreferences,
 } from '../../lib/preferences';
+import { logError } from '../../lib/logSafe';
 
 function json(body: unknown, status = 200): Response {
   return new Response(JSON.stringify(body), {
@@ -72,7 +73,7 @@ export const PUT: APIRoute = async ({ request, locals, cookies }) => {
       saved = saveUserPreferences(getDb(), userId, { baseLanguage }).baseLanguage;
     } catch (err) {
       if (err instanceof PreferenceValidationError) return jsonError(400, err.message);
-      console.error('[preferences] could not save the preferences:', err);
+      logError('[preferences] could not save the preferences', '', err);
       return jsonError(500, 'Failed to save preferences');
     }
   }

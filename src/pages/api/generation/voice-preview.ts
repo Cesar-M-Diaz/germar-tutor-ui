@@ -15,6 +15,7 @@ import {
   type TtsModel,
   type TtsProvider,
 } from '../../../types/generation';
+import { logError } from '../../../lib/logSafe';
 
 /** Fixed phrase: the preview costs the same every time and is cached on disk. */
 const PREVIEW_TEXT = 'Hallo! So klingt diese Stimme. Viel Spaß beim Deutschlernen.';
@@ -79,7 +80,7 @@ function writeCache(file: string, mp3: Buffer): void {
     fs.writeFileSync(temp, mp3);
     fs.renameSync(temp, file);
   } catch (err) {
-    console.error('[generation] could not cache the voice preview:', err);
+    logError('[generation] could not cache the voice preview', '', err);
   }
 }
 
@@ -113,7 +114,7 @@ async function previewResponse(
   } catch (err) {
     if (err instanceof MissingApiKeyError) return jsonError(503, err.message);
     if (err instanceof TtsError) return jsonError(502, `No se pudo generar la vista previa: ${err.message}`);
-    console.error('[generation] /api/generation/voice-preview error:', err);
+    logError('[generation] /api/generation/voice-preview error', '', err);
     return jsonError(500, 'Internal error');
   }
 }

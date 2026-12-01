@@ -8,6 +8,7 @@ import type {
   GenerationTrigger,
 } from '../../types/generation';
 import { DEFAULT_USER_ID } from '../auth/user';
+import { cutText, redactSecrets, SHORT_ERROR_MAX_CHARS } from '../logSafe';
 
 const RUN_COLUMNS =
   'id, topic_id, topic_name, trigger, status, step, session_date, session_topic, error, log, started_at, finished_at';
@@ -129,8 +130,12 @@ export function capRunLog(log: string): string {
   return boundary === -1 ? log.slice(start) : log.slice(boundary + 1);
 }
 
+/**
+ * Appends a line to the run's log. The line is redacted before the caps apply, so a secret cut by
+ * the length limit could not survive in part.
+ */
 export function appendRunLog(db: DatabaseType, id: string, line: string, options: LogOptions = {}): void {
-  const entry = formatLogLine(line, options.now ?? new Date(), options.timeZone);
+  const entry = formatLogLine(redactSecrets(line), options.now ?? new Date(), options.timeZone);
   db.transaction(() => {
     const row = db.prepare('SELECT log FROM generation_runs WHERE id = ?').get(id) as
       | { log: string }
@@ -138,6 +143,11 @@ export function appendRunLog(db: DatabaseType, id: string, line: string, options
     if (!row) return;
     db.prepare('UPDATE generation_runs SET log = ? WHERE id = ?').run(capRunLog(row.log + entry), id);
   })();
+}
+
+/** A run's error as stored: redacted and capped like the messages of toShortError. */
+function storedRunError(text: string): string {
+  return cutText(redactSecrets(text), SHORT_ERROR_MAX_CHARS);
 }
 
 /**
@@ -156,7 +166,7 @@ export function finishRun(db: DatabaseType, id: string, input: FinishRunInput): 
   `).run({
     id,
     status: input.status,
-    error: input.error ?? null,
+    error: input.error == null ? null : storedRunError(input.error),
     sessionTopic: input.sessionTopic ?? null,
     finishedAt: Date.now(),
   });

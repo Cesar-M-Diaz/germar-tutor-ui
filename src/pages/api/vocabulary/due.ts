@@ -3,6 +3,7 @@ import { requestUser } from '../../../lib/auth/user';
 import { getDb } from '../../../lib/database';
 import { getDueWords } from '../../../lib/vocabulary';
 import { jsonError, methodNotAllowed } from '../../../lib/api';
+import { logError } from '../../../lib/logSafe';
 
 export const GET: APIRoute = async ({ locals }) => {
   try {
@@ -13,7 +14,7 @@ export const GET: APIRoute = async ({ locals }) => {
       headers: { 'Content-Type': 'application/json' },
     });
   } catch (err) {
-    console.error('[vocabulary] GET /api/vocabulary/due error:', err);
+    logError('[vocabulary] GET /api/vocabulary/due error', '', err);
     return jsonError(500, 'Internal error');
   }
 };

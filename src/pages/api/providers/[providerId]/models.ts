@@ -2,6 +2,7 @@ import type { APIRoute } from 'astro';
 import { requestUser } from '../../../../lib/auth/user';
 import { getProviderConfig, getProviderApiKey, fetchProviderModels } from '../../../../lib/providers';
 import { methodNotAllowed } from '../../../../lib/api';
+import { logError } from '../../../../lib/logSafe';
 
 export const GET: APIRoute = async ({ params, locals }) => {
   const { providerId } = params;
@@ -34,7 +35,7 @@ export const GET: APIRoute = async ({ params, locals }) => {
       headers: { 'Content-Type': 'application/json' },
     });
   } catch (err) {
-    console.error('[providers] fetch models error:', err);
+    logError('[providers] fetch models error', '', err);
     return new Response(
       JSON.stringify({ error: 'Failed to fetch models', fallback: true }),
       { status: 502, headers: { 'Content-Type': 'application/json' } },

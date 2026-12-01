@@ -27,6 +27,7 @@ import type {
   ReasoningEffort,
   SettingsEntryKind,
 } from '../types/provider';
+import { logError } from './logSafe';
 
 const CONFIG_PATH = process.env.PROVIDERS_CONFIG_PATH
   ? path.resolve(process.env.PROVIDERS_CONFIG_PATH)
@@ -72,7 +73,7 @@ export function loadProvidersConfig(): ProvidersConfigFile {
     const raw = fs.readFileSync(CONFIG_PATH, 'utf-8');
     _config = JSON.parse(raw) as ProvidersConfigFile;
   } catch (err) {
-    console.error('[providers] Failed to load providers.config.json:', err);
+    logError('[providers] Failed to load providers.config.json', '', err);
     _config = EMPTY_CONFIG;
   }
   return _config;
@@ -101,10 +102,6 @@ interface ResolvedKey {
   source: KeySource;
 }
 
-function errorMessageOf(err: unknown): string {
-  return err instanceof Error ? err.message : 'unknown error';
-}
-
 /**
  * Effective key of a provider for a user: the one saved from the UI (encrypted in the DB)
  * takes precedence over the `apiKeyEnv` environment variable. Server environment variables
@@ -115,7 +112,7 @@ function resolveProviderKey(config: ProviderConfig, userId: string = DEFAULT_USE
     const stored = getProviderKey(getDb(), config.id, userId);
     if (stored) return { apiKey: stored, source: 'db' };
   } catch (err) {
-    console.error(`[providers] could not read the saved key for ${config.id}: ${errorMessageOf(err)}`);
+    logError('[providers] could not read the saved key', config.id, err);
   }
   if (!isOwnerUser(userId)) return null;
   const fromEnv = process.env[config.apiKeyEnv];

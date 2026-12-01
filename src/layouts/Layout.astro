@@ -9,6 +9,7 @@ import { t } from '../lib/i18n';
 import type { BaseLanguage } from '../lib/preferences';
 import { resolveRequestLanguage } from '../lib/preferences';
 import { countDueVocabulary } from '../lib/vocabulary';
+import { logError } from '../lib/logSafe';
 
 interface Props {
   title?: string;
@@ -41,7 +42,7 @@ function pageLanguage(): BaseLanguage {
       isAuthenticated: Boolean(Astro.locals.user),
     });
   } catch (err) {
-    console.error('[layout] could not resolve the language:', err);
+    logError('[layout] could not resolve the language', '', err);
     return resolveRequestLanguage({ cookies: Astro.cookies });
   }
 }
@@ -59,7 +60,7 @@ function pendingDueCount(): number {
   try {
     return countDueVocabulary(getDb(), Date.now(), userId);
   } catch (err) {
-    console.error('[layout] could not count the pending vocabulary:', err);
+    logError('[layout] could not count the pending vocabulary', '', err);
     return 0;
   }
 }

@@ -17,6 +17,7 @@ import {
 import { jsonError, methodNotAllowed } from '../../../../../lib/api';
 import { aiLimitResponse, consumeAiQuota } from '../../../../../lib/rateLimit';
 import type { ModelInfo, ProviderTestResult } from '../../../../../types/provider';
+import { logError } from '../../../../../lib/logSafe';
 
 /** Cap on the test completion: the UI must not be left waiting. */
 const CHAT_TIMEOUT_MS = 15_000;
@@ -53,7 +54,7 @@ async function testService(serviceId: string, userId: string): Promise<Response>
   try {
     resolved = resolveServiceKey(getDb(), serviceId, userId);
   } catch (err) {
-    console.error('[settings] could not read the service to test it:', err);
+    logError('[settings] could not read the service to test it', '', err);
     return jsonError(500, 'No se pudo leer el token');
   }
   if (!resolved) return jsonError(400, 'No hay ningún token configurado para este servicio');

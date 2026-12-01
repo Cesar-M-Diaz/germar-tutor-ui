@@ -13,11 +13,12 @@ const FALLBACK_CONTENT_TYPE = 'audio/ogg';
 const SNIFF_BYTES = 12;
 /** Cap on the detection cache: the feed grows with the sessions, so there is no need to keep everything. */
 const SNIFF_CACHE_MAX = 256;
-// `no-cache` (no max-age): the browser keeps a copy but revalidates on every use.
+// `private, no-cache`: the feed is per user, so only that user's browser may keep a copy (`private`
+// keeps shared caches out), and it revalidates on every use (no max-age).
 // With max-age=86400 it reused the .ogg for 24 h without asking; when it is regenerated (backfill
 // of cues) the shadowing highlight, which follows the .cues.json sidecar (max-age=300),
 // went out of sync. Revalidation is cheap: if the ETag matches, it is a 304 with no body.
-const CACHE_CONTROL = 'no-cache';
+const CACHE_CONTROL = 'private, no-cache';
 
 type RangeResult =
   | { kind: 'ok'; start: number; end: number }

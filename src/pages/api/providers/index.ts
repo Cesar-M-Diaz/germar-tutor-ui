@@ -2,6 +2,7 @@ import type { APIRoute } from 'astro';
 import { requestUser } from '../../../lib/auth/user';
 import { getAvailableProviders } from '../../../lib/providers';
 import { methodNotAllowed } from '../../../lib/api';
+import { logError } from '../../../lib/logSafe';
 
 export const GET: APIRoute = async ({ locals }) => {
   try {
@@ -11,7 +12,7 @@ export const GET: APIRoute = async ({ locals }) => {
       headers: { 'Content-Type': 'application/json' },
     });
   } catch (err) {
-    console.error('[providers] GET /api/providers error:', err);
+    logError('[providers] GET /api/providers error', '', err);
     return new Response(JSON.stringify({ error: 'Provider configuration unavailable' }), {
       status: 503,
       headers: { 'Content-Type': 'application/json' },

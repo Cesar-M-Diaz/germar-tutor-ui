@@ -786,10 +786,10 @@ flowchart LR
   NEWS -->|"title, link, date, description"| P0
   P0 -->|"GET of the URL the model chooses"| WEB
   WEB -->|"HTML, max 2 MB"| P0
-  P0 -->|"console lines, errors with the full object"| LOGS
+  P0 -->|"console lines: error name, message and status only"| LOGS
 ```
 
-Keys never go back to the browser or travel in a URL, and the email does not reach any AI provider or search engine. Each user is billed through the key they saved; environment variables only cover the owner. Careful with the logs: several routes (`chat.ts`, `comprehension/*`, `translate.ts`, the generation queue) log the full error with `console.error`, and AI SDK errors include the request body, that is, the prompt with the session text or the chat history.
+Keys never go back to the browser or travel in a URL, and the email does not reach any AI provider or search engine. Each user is billed through the key they saved; environment variables only cover the owner. Logs are reduced before they are written: every server log goes through `src/lib/logSafe.ts` (`logError`), which keeps the error name, the first line of its message (redacted and cut to 300 characters), the HTTP status and the name of its cause. AI SDK errors include the request body (the prompt, with the session text or the chat history) and the URL; neither reaches the console. Run logs (`generation_runs`) are redacted and capped the same way.
 
 ### Reader → vocabulary
 

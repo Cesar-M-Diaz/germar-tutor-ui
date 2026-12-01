@@ -4,6 +4,7 @@ import { getDb } from '../../../../../lib/database';
 import { cancelRun } from '../../../../../lib/generator/queue';
 import { finishRun, getRun, RUN_CANCELLED_ERROR } from '../../../../../lib/generator/runs';
 import { jsonError, methodNotAllowed } from '../../../../../lib/api';
+import { logError } from '../../../../../lib/logSafe';
 
 /** A run id is a UUID (36 characters); a longer path segment cannot match any run. */
 const RUN_ID_MAX_LENGTH = 64;
@@ -35,7 +36,7 @@ export const POST: APIRoute = ({ params, locals }) => {
     if (!cancelRun(id)) finishRun(db, id, { status: 'error', error: RUN_CANCELLED_ERROR });
     return json({ ok: true });
   } catch (err) {
-    console.error('[generation] POST /api/generation/runs/:id/cancel error:', err);
+    logError('[generation] POST /api/generation/runs/:id/cancel error', '', err);
     return jsonError(500, 'Internal error');
   }
 };

@@ -13,6 +13,7 @@ import {
   getProviderSettingsEntry,
 } from '../../../../lib/providers';
 import { isRecord, jsonError, methodNotAllowed } from '../../../../lib/api';
+import { logError } from '../../../../lib/logSafe';
 
 interface KeyLimits {
   min: number;
@@ -76,7 +77,7 @@ export const PUT: APIRoute = async ({ params, request, locals }) => {
     setProviderKey(getDb(), target.id, apiKey, userId);
   } catch (err) {
     // The detail (e.g. SECRETS_KEY missing) goes to the server log, not to the response.
-    console.error('[settings] PUT provider key error:', err);
+    logError('[settings] PUT provider key error', '', err);
     return jsonError(500, 'No se pudo guardar el token');
   }
   clearModelCache(target.id, userId);
@@ -97,7 +98,7 @@ export const DELETE: APIRoute = ({ params, locals }) => {
   try {
     deleteProviderKey(getDb(), target.id, userId);
   } catch (err) {
-    console.error('[settings] DELETE provider key error:', err);
+    logError('[settings] DELETE provider key error', '', err);
     return jsonError(500, 'No se pudo eliminar el token');
   }
   clearModelCache(target.id, userId);
