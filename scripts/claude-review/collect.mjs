@@ -267,7 +267,7 @@ function capDiff(text) {
   if (text.length <= MAX_DIFF_CHARS) return { text, truncated: false };
   const omitted = text.length - MAX_DIFF_CHARS;
   return {
-    text: `${text.slice(0, MAX_DIFF_CHARS)}\n[diff truncado: ${omitted} caracteres omitidos; lee los archivos del checkout]\n`,
+    text: `${text.slice(0, MAX_DIFF_CHARS)}\n[diff truncated: ${omitted} characters omitted; read the files in the checkout]\n`,
     truncated: true,
   };
 }

@@ -199,7 +199,7 @@ function finding(id: string, first: Record<string, unknown> = {}, replies: unkno
   const opener = {
     databaseId: 101,
     author: BOT,
-    body: `${FINDING_MARKER}\n**Bug**: el filtro ignora el caso vacío.`,
+    body: `${FINDING_MARKER}\n**Bug**: the filter ignores the empty case.`,
     diffHunk: '@@ -1,2 +1,2 @@',
     url: 'https://github.com/acme/widgets/pull/42#discussion_r101',
     createdAt: '2026-01-01T10:00:00Z',
@@ -341,17 +341,17 @@ describe('main', () => {
 
   it('keeps only our open findings, strips the marker, and keeps the replies that count', async () => {
     const replies = [
-      reply(106, { __typename: 'User', login: 'maint' }, 'MEMBER', 'Sí, falla con el caso vacío', '2026-01-03T09:00:00Z'),
-      reply(102, DEV, 'OWNER', 'Lo arreglo mañana', '2026-01-02T10:00:00Z'),
+      reply(106, { __typename: 'User', login: 'maint' }, 'MEMBER', 'Yes, it fails with the empty case', '2026-01-03T09:00:00Z'),
+      reply(102, DEV, 'OWNER', 'I will fix it tomorrow', '2026-01-02T10:00:00Z'),
       reply(103, { __typename: 'User', login: 'drive-by' }, 'NONE', 'pff', '2026-01-02T11:00:00Z'),
-      reply(104, BOT, 'NONE', 'Respuesta del bot', '2026-01-02T12:00:00Z'),
-      reply(105, { __typename: 'User', login: 'newbie' }, 'FIRST_TIME_CONTRIBUTOR', 'yo también', '2026-01-02T13:00:00Z'),
+      reply(104, BOT, 'NONE', 'Bot reply', '2026-01-02T12:00:00Z'),
+      reply(105, { __typename: 'User', login: 'newbie' }, 'FIRST_TIME_CONTRIBUTOR', 'me too', '2026-01-02T13:00:00Z'),
     ];
     const threads = [
       finding('PRRT_open', {}, replies),
       finding('PRRT_resolved', {}, [], { isResolved: true }),
       finding('PRRT_user', { author: { __typename: 'User', login: 'alice' } }),
-      finding('PRRT_no_marker', { body: 'Bug sin marcador' }),
+      finding('PRRT_no_marker', { body: 'Bug without marker' }),
     ];
     const { files } = await run({}, { threads });
     expect(process.exitCode).toBeUndefined();
@@ -365,14 +365,14 @@ describe('main', () => {
       original_line: 10,
       is_outdated: false,
       original_commit: ORIGINAL,
-      body: '**Bug**: el filtro ignora el caso vacío.',
+      body: '**Bug**: the filter ignores the empty case.',
       diff_hunk: '@@ -1,2 +1,2 @@',
       url: 'https://github.com/acme/widgets/pull/42#discussion_r101',
       dropped_replies: 2,
       replies: [
-        { author: 'dev', association: 'OWNER', body: 'Lo arreglo mañana', created_at: '2026-01-02T10:00:00Z' },
-        { author: 'github-actions', association: 'NONE', body: 'Respuesta del bot', created_at: '2026-01-02T12:00:00Z' },
-        { author: 'maint', association: 'MEMBER', body: 'Sí, falla con el caso vacío', created_at: '2026-01-03T09:00:00Z' },
+        { author: 'dev', association: 'OWNER', body: 'I will fix it tomorrow', created_at: '2026-01-02T10:00:00Z' },
+        { author: 'github-actions', association: 'NONE', body: 'Bot reply', created_at: '2026-01-02T12:00:00Z' },
+        { author: 'maint', association: 'MEMBER', body: 'Yes, it fails with the empty case', created_at: '2026-01-03T09:00:00Z' },
       ],
     });
     expect(outJson(files, 'meta.json')).toMatchObject({ thread_count: 1, dropped_replies: 2 });
@@ -382,7 +382,7 @@ describe('main', () => {
     const big = `${'x'.repeat(400000)}${'y'.repeat(10)}`;
     const { files } = await run({}, { compare: { [`${BASE}...${HEAD}`]: { text: big } } });
     expect(process.exitCode).toBeUndefined();
-    const notice = '\n[diff truncado: 10 caracteres omitidos; lee los archivos del checkout]\n';
+    const notice = '\n[diff truncated: 10 characters omitted; read the files in the checkout]\n';
     expect(out(files, 'pr.diff')).toBe(`${'x'.repeat(400000)}${notice}`);
     expect(out(files, 'since.diff')).toBe(`${'x'.repeat(400000)}${notice}`);
     expect(outJson(files, 'meta.json')).toMatchObject({ pr_diff_truncated: true, since_diff_truncated: true });

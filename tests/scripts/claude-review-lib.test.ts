@@ -137,21 +137,21 @@ describe('sanitizeModelText', () => {
 
   it('leaves code untouched, so a suggestion is committed exactly as written', () => {
     const suggestion = "```suggestion\n/** @param x */\nimport node from '@astrojs/node';\n```";
-    const out = sanitizeModelText(`Arreglo para @octocat:\n\n${suggestion}\n\nfin @dev`, 1000);
+    const out = sanitizeModelText(`Fix for @octocat:\n\n${suggestion}\n\nend @dev`, 1000);
     expect(out).toContain(suggestion);
     expect(out).toContain('@​octocat');
     expect(out).toContain('@​dev');
   });
 
   it('treats an unclosed fence as code until the end', () => {
-    const out = sanitizeModelText('hola @a\n```ts\nconst x = "@b";', 1000);
+    const out = sanitizeModelText('hi @a\n```ts\nconst x = "@b";', 1000);
     expect(out).toContain('@​a');
     expect(out).toContain('"@b"');
   });
 
   it('drops images and shows the target of links', () => {
-    const out = sanitizeModelText('mira ![x](https://evil.example/p.png) y [la doc](https://evil.example/login)', 500);
-    expect(out).toBe('mira [imagen omitida] y la doc (https://evil.example/login)');
+    const out = sanitizeModelText('see ![x](https://evil.example/p.png) and [the docs](https://evil.example/login)', 500);
+    expect(out).toBe('see [image removed] and the docs (https://evil.example/login)');
   });
 
   it('still breaks markers inside code', () => {
@@ -160,7 +160,7 @@ describe('sanitizeModelText', () => {
   });
 
   it('is idempotent', () => {
-    const once = sanitizeModelText('hola @dev [a](https://x.y) <!-- z -->', 500);
+    const once = sanitizeModelText('hello @dev [a](https://x.y) <!-- z -->', 500);
     expect(sanitizeModelText(once, 500)).toBe(once);
   });
 
@@ -169,7 +169,7 @@ describe('sanitizeModelText', () => {
       'a ghs_0123456789abcdefghijABCDEFGHIJ b sk-ant-oat01-abcdefghijklmnop c Bearer abcdefghijklmnopqrstuvwxyz0123',
       500,
     );
-    expect(out).toBe('a [redactado] b [redactado] c [redactado]');
+    expect(out).toBe('a [redacted] b [redacted] c [redacted]');
   });
 
   it('drops control and bidi characters and cuts to the limit', () => {
@@ -186,7 +186,7 @@ describe('sanitizeModelText', () => {
 
   it('redactSecrets handles a private key block', () => {
     expect(redactSecrets('k -----BEGIN RSA PRIVATE KEY-----\nabc\n-----END RSA PRIVATE KEY----- end')).toBe(
-      'k [redactado] end',
+      'k [redacted] end',
     );
   });
 });

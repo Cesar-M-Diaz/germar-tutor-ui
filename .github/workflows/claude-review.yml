@@ -1,25 +1,25 @@
 name: Claude review
 
-# Review de PRs con Claude Code, con re-review después de cada ronda de arreglos (AGENTS.md → Pull
-# requests). Diagrama en ARCHITECTURE.md → "Review de PRs con Claude".
+# Claude Code review of PRs, with a re-review after each round of fixes (AGENTS.md → Pull
+# requests). Diagram in ARCHITECTURE.md → "Review de PRs con Claude".
 #
-#   pending  En cada push pone el estado "Claude review" del commit en pendiente.
-#   verify   Al abrir el PR (o marcarlo listo) y al poner la etiqueta `claude-review`. Claude lee el
-#            código con el token de solo lectura y devuelve un veredicto en JSON: el estado de cada
-#            hilo abierto de rondas anteriores y los hallazgos nuevos. No puede escribir nada.
-#   apply    Con el código de main, nunca el del PR: valida el veredicto contra GitHub, responde y
-#            resuelve hilos, publica los hallazgos, pone el estado del commit revisado y quita la
-#            etiqueta.
+#   pending  On every push, sets the "Claude review" status of the commit to pending.
+#   verify   When the PR is opened (or marked ready) and the `claude-review` label is added. Claude
+#            reads the code with the read-only token and returns a verdict in JSON: the status of
+#            each open thread from earlier rounds and the new findings. It cannot write anything.
+#   apply    Runs main's code, never the PR's: validates the verdict against GitHub, replies to and
+#            resolves threads, posts the findings, sets the reviewed commit's status and removes
+#            the label.
 #
-# Seguridad:
-# - Claude solo tiene Read, Grep, Glob y subagentes: sin Bash, sin escritura, sin red. El token que
-#   ve es el GITHUB_TOKEN de solo lectura (`github_token`), así que la action no pide el de la
-#   Claude GitHub App (sin `id-token`).
-# - El prompt y los scripts salen siempre de main (checkout aparte); la action restaura además
-#   .claude/, CLAUDE.md y AGENTS.md desde main. Un PR no cambia las reglas con las que se le juzga.
-# - apply no se fía del modelo: "arreglado" solo resuelve el hilo si el archivo cambió desde el
-#   comentario; "descartado" nunca se resuelve solo; los textos se recortan y se sanean.
-# - Solo PRs hacia main desde ramas de este repo: los forks no reciben secretos y no se revisan.
+# Security:
+# - Claude only has Read, Grep, Glob and subagents: no Bash, no writes, no network. The token it
+#   sees is the read-only GITHUB_TOKEN (`github_token`), so the action does not ask for the token of
+#   the Claude GitHub App (no `id-token`).
+# - The prompt and the scripts always come from main (a separate checkout); the action also
+#   restores .claude/, CLAUDE.md and AGENTS.md from main: a PR cannot change the rules it is judged by.
+# - apply does not trust the model: "fixed" resolves a thread only if the file changed since the
+#   comment; "dismissed" never resolves by itself; the texts are cut and sanitized.
+# - Only PRs into main from branches of this repo: forks get no secrets and are not reviewed.
 
 on:
   pull_request:
@@ -30,7 +30,7 @@ permissions: {}
 
 jobs:
   pending:
-    name: Estado pendiente
+    name: Mark pending
     if: >-
       github.event.pull_request.head.repo.full_name == github.repository &&
       (github.event.action != 'labeled' || github.event.label.name == 'claude-review')
@@ -39,7 +39,7 @@ jobs:
     permissions:
       statuses: write
     steps:
-      - name: Marcar el commit como pendiente de review
+      - name: Mark the commit as pending review
         env:
           GH_TOKEN: ${{ github.token }}
           REPO: ${{ github.repository }}
@@ -48,17 +48,17 @@ jobs:
           DRAFT: ${{ github.event.pull_request.draft }}
         run: |
           if [ "$DRAFT" = "true" ]; then
-            desc="Borrador: se revisa al marcarlo listo"
+            desc="Draft: reviewed once it is marked ready"
           elif [ "$ACTION" = "synchronize" ]; then
-            desc="Commits sin revisar: pon la etiqueta claude-review"
+            desc="Unreviewed commits: add the claude-review label"
           else
-            desc="Review en curso"
+            desc="Review in progress"
           fi
           gh api --method POST "repos/$REPO/statuses/$SHA" \
             -f state=pending -f context="Claude review" -f description="$desc" > /dev/null
 
   verify:
-    name: Verificar (Claude, solo lectura)
+    name: Verify (Claude, read-only)
     if: >-
       github.event.pull_request.head.repo.full_name == github.repository &&
       !github.event.pull_request.draft &&
@@ -78,33 +78,33 @@ jobs:
       skip_model: ${{ steps.collect.outputs.skip_model }}
       verdict: ${{ steps.claude.outputs.structured_output }}
     steps:
-      - name: Código del PR
+      - name: PR code
         uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
         with:
           ref: ${{ github.event.pull_request.head.sha }}
           persist-credentials: false
-      # Después del checkout del PR, para que este no lo borre. Nada del PR se ejecuta en este job.
-      - name: Scripts y prompt de la review, siempre los de main
+      # After the PR checkout, so that the PR checkout does not delete it. Nothing from the PR runs in this job.
+      - name: Review scripts and prompt, always from main
         uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
         with:
           ref: ${{ github.event.repository.default_branch }}
           path: .review-trusted
           sparse-checkout: scripts/claude-review
           persist-credentials: false
-      - name: ¿Está el pipeline en main?
+      - name: Is the review pipeline on main?
         id: trusted
         run: |
           if [ -f .review-trusted/scripts/claude-review/collect.mjs ]; then
             echo "available=true" >> "$GITHUB_OUTPUT"
           else
-            echo "::notice::El pipeline de review aún no está en main; este PR no se revisa."
+            echo "::notice::The review pipeline is not on main yet; this PR is not reviewed."
             echo "available=false" >> "$GITHUB_OUTPUT"
           fi
       - uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020 # v4.4.0
         if: steps.trusted.outputs.available == 'true'
         with:
           node-version: 22
-      - name: Contexto para Claude (diffs, hilos y descripción)
+      - name: Context for Claude (diffs, threads and description)
         id: collect
         if: steps.trusted.outputs.available == 'true'
         run: node .review-trusted/scripts/claude-review/collect.mjs
@@ -113,7 +113,7 @@ jobs:
           PR_NUMBER: ${{ github.event.pull_request.number }}
           HEAD_SHA: ${{ github.event.pull_request.head.sha }}
           OUT_DIR: .review-context
-      - name: Claude revisa
+      - name: Claude reviews
         id: claude
         if: steps.collect.outputs.skip_model == 'false'
         uses: anthropics/claude-code-action@4411a9e9b0283becf4b924f7bce360fd7756c78c # v1.0.290
@@ -121,8 +121,8 @@ jobs:
           claude_code_oauth_token: ${{ secrets.CLAUDE_CODE_OAUTH_TOKEN }}
           github_token: ${{ github.token }}
           prompt: ${{ steps.collect.outputs.prompt }}
-          # `--permission-mode default` deniega todo lo que no esté permitido (la action usaría el
-          # modo auto). Task/Agent lanzan subagentes, que heredan estas mismas reglas.
+          # `--permission-mode default` denies everything that is not allowed (the action would use the
+          # auto mode). Task/Agent launch subagents, which inherit these same rules.
           claude_args: >-
             --permission-mode default
             --allowedTools "Read,Grep,Glob,Task,Agent"
@@ -130,22 +130,25 @@ jobs:
             --json-schema '{"type":"object","additionalProperties":false,"required":["summary","threads","findings"],"properties":{"summary":{"type":"string"},"threads":{"type":"array","items":{"type":"object","additionalProperties":false,"required":["thread_id","status","note"],"properties":{"thread_id":{"type":"string"},"status":{"type":"string","enum":["fixed","not_fixed","obsolete","dismissed"]},"note":{"type":"string"}}}},"findings":{"type":"array","maxItems":15,"items":{"type":"object","additionalProperties":false,"required":["path","line","severity","category","title","body"],"properties":{"path":{"type":"string"},"line":{"type":"integer","minimum":1},"severity":{"type":"string","enum":["high","medium","low"]},"category":{"type":"string","enum":["bug","security","rules"]},"title":{"type":"string"},"body":{"type":"string"}}}}}}'
 
   apply:
-    name: Aplicar el veredicto
+    name: Apply the verdict
     needs: verify
-    # También cuando verify falla: apply lo avisa en el PR, pone el estado en error y quita la etiqueta.
+    # Also when verify fails: apply reports it on the PR, sets the status to error and removes the label.
     if: ${{ !cancelled() && needs.verify.result != 'skipped' }}
     runs-on: ubuntu-latest
     timeout-minutes: 10
     concurrency:
       group: claude-review-apply-${{ github.event.pull_request.number }}
       cancel-in-progress: false
+    # contents: write is only for the GraphQL resolveReviewThread mutation: with pull-requests: write
+    # alone GitHub answers "Resource not accessible by integration". This job never runs PR code
+    # and checks out main without persisting credentials.
     permissions:
-      contents: read
+      contents: write
       pull-requests: write
       issues: write
       statuses: write
     steps:
-      # Solo main: el código que escribe en GitHub nunca viene del PR.
+      # Only main: the code that writes to GitHub never comes from the PR.
       - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
         with:
           ref: ${{ github.event.repository.default_branch }}
@@ -154,18 +157,18 @@ jobs:
       - uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020 # v4.4.0
         with:
           node-version: 22
-      - name: Publicar el veredicto
+      - name: Publish the verdict
         env:
           GITHUB_TOKEN: ${{ github.token }}
           PR_NUMBER: ${{ github.event.pull_request.number }}
           REVIEWED_SHA: ${{ needs.verify.outputs.head_sha || github.event.pull_request.head.sha }}
           VERIFY_RESULT: ${{ needs.verify.result }}
           SKIP_MODEL: ${{ needs.verify.outputs.skip_model }}
-          # Por variable de entorno, nunca interpolado en el script.
+          # Passed through an environment variable, never interpolated into the script.
           VERDICT_JSON: ${{ needs.verify.outputs.verdict }}
         run: |
           if [ ! -f scripts/claude-review/apply.mjs ]; then
-            echo "::notice::El pipeline de review aún no está en main; no hay nada que aplicar."
+            echo "::notice::The review pipeline is not on main yet; there is nothing to apply."
             exit 0
           fi
           node scripts/claude-review/apply.mjs
