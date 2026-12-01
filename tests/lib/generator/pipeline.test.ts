@@ -4,8 +4,8 @@ import os from 'node:os';
 import path from 'node:path';
 import { getModel, getProviderApiKey } from '../../../src/lib/providers';
 import { researchTopic } from '../../../src/lib/generator/research';
-import { runGeneration } from '../../../src/lib/generator/pipeline';
-import { markdownToSpeechText } from '../../../src/lib/generator/speech';
+import { MAX_TTS_PARTS, runGeneration } from '../../../src/lib/generator/pipeline';
+import { markdownToSpeechText, splitIntoParts } from '../../../src/lib/generator/speech';
 import { synthesizePart } from '../../../src/lib/generator/tts';
 import {
   translateToGerman,
@@ -83,11 +83,15 @@ function spanishMd(): string {
   return `# Hardware y modelos locales\n## Una semana de avances\n\n${section(1)}\n\n${section(2)}\n`;
 }
 
-/** German sentences: enough to produce more than 11 audio parts. */
-const GERMAN_SENTENCES = Array.from(
-  { length: 450 },
-  (_, i) => `Satz ${i + 1}: Die Regierung meldet am Montag neue Zahlen aus Berlin für das Jahr 2026.`,
-);
+/** German sentences. The speech splitter turns them into parts of about 2,000 to 2,500 characters. */
+function germanSentences(count: number): string[] {
+  return Array.from(
+    { length: count },
+    (_, i) => `Satz ${i + 1}: Die Regierung meldet am Montag neue Zahlen aus Berlin für das Jahr 2026.`,
+  );
+}
+
+const GERMAN_SENTENCES = germanSentences(120);
 
 const grammar: GrammarItem[] = [
   { example: GERMAN_SENTENCES[0], explanation: 'Oración con dos puntos.' },
@@ -95,17 +99,22 @@ const grammar: GrammarItem[] = [
   { example: GERMAN_SENTENCES[2], explanation: 'Preposición con acusativo.' },
 ];
 
-const germanMd = [
-  '# Lokale Modelle und Hardware',
-  '## Eine Woche im Überblick',
-  '',
-  '### Erster Abschnitt',
-  '',
-  ...GERMAN_SENTENCES.flatMap((sentence) => [sentence, '']),
-  '## 📐 GRAMMATIK DEUTSCH',
-  '',
-  ...grammar.map((item, i) => `${i + 1}. "${item.example}"\n   → ${item.explanation}\n`),
-].join('\n');
+/** German article with the given sentences in one section, then the grammar section. */
+function germanMarkdown(sentences: readonly string[]): string {
+  return [
+    '# Lokale Modelle und Hardware',
+    '## Eine Woche im Überblick',
+    '',
+    '### Erster Abschnitt',
+    '',
+    ...sentences.flatMap((sentence) => [sentence, '']),
+    '## 📐 GRAMMATIK DEUTSCH',
+    '',
+    ...grammar.map((item, i) => `${i + 1}. "${item.example}"\n   → ${item.explanation}\n`),
+  ].join('\n');
+}
+
+const germanMd = germanMarkdown(GERMAN_SENTENCES);
 
 /** Writes the files that synthesizePart writes for one part. */
 function fakeSynthesis({ audioPath, cuesPath, text }: { audioPath: string; cuesPath: string; text: string }): void {
@@ -165,7 +174,7 @@ describe('runGeneration', () => {
     expect(result.sessionDate).toBe(SESSION_DATE);
     expect(result.sessionTopic).toBe('llm-hardware');
     const parts = result.files.filter((file) => /-part\d+\.ogg$/.test(file));
-    expect(parts.length).toBeGreaterThanOrEqual(11);
+    expect(parts.length).toBeGreaterThanOrEqual(2);
 
     const names = feedNames();
     expect(names.some((name) => name.startsWith('.tmp-'))).toBe(false);
@@ -190,7 +199,7 @@ describe('runGeneration', () => {
     });
   });
 
-  it('scanSessions finds the session with its parts in numeric order and loadAudioCues reads the alignment', async () => {
+  it('scanSessions finds the session with its parts in order and loadAudioCues reads the alignment', async () => {
     const { input } = makeInput();
     const result = await runGeneration(input);
     const partCount = result.files.filter((file) => /-part\d+\.ogg$/.test(file)).length;
@@ -338,6 +347,39 @@ describe('runGeneration', () => {
     expect(feedNames()).toEqual([]);
   });
 
+  it('fails before any audio request when the German text needs more than MAX_TTS_PARTS parts', async () => {
+    vi.mocked(translateToGerman).mockResolvedValue({ markdown: germanMarkdown(germanSentences(260)), grammar });
+    const { input, steps } = makeInput();
+
+    const failure = await runGeneration(input).catch((err: unknown) => err);
+    const found = /el texto alemán es demasiado largo para el audio \((\d+) partes, máximo 8\)$/.exec(
+      failure instanceof Error ? failure.message : '',
+    );
+    expect(found).not.toBeNull();
+    expect(Number(found?.[1])).toBeGreaterThan(MAX_TTS_PARTS);
+    expect(MAX_TTS_PARTS).toBe(8);
+    expect(synthesizePart).not.toHaveBeenCalled();
+    expect(feedNames()).toEqual([]);
+    expect(steps).toEqual(['research', 'write', 'translate', 'files']);
+  });
+
+  it('accepts a German text that needs exactly MAX_TTS_PARTS parts', async () => {
+    // Finds a sentence count whose speech splits into exactly MAX_TTS_PARTS parts (the splitter's bounds are the pipeline's).
+    let count = 0;
+    for (let n = 150; n < 400 && count === 0; n += 1) {
+      const parts = splitIntoParts(markdownToSpeechText(germanMarkdown(germanSentences(n))), { min: 2000, max: 2500 });
+      if (parts.length === MAX_TTS_PARTS) count = n;
+    }
+    expect(count).toBeGreaterThan(0);
+    vi.mocked(translateToGerman).mockResolvedValue({ markdown: germanMarkdown(germanSentences(count)), grammar });
+    const { input } = makeInput();
+
+    const result = await runGeneration(input);
+
+    expect(result.files.filter((file) => /-part\d+\.ogg$/.test(file))).toHaveLength(MAX_TTS_PARTS);
+    expect(synthesizePart).toHaveBeenCalledTimes(MAX_TTS_PARTS);
+  });
+
   it('a cancellation before starting does nothing to the feed', async () => {
     const controller = new AbortController();
     controller.abort();
@@ -376,7 +418,7 @@ describe('runGeneration', () => {
     await runGeneration(input);
 
     const calls = vi.mocked(synthesizePart).mock.calls.map((call) => call[0]);
-    expect(calls.length).toBeGreaterThanOrEqual(11);
+    expect(calls.length).toBeGreaterThanOrEqual(2);
     for (const call of calls) {
       expect(call.model).toBe('google/gemini-3.8-flash-tts');
       expect(call.voice).toBe('Puck');

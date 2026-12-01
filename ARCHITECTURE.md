@@ -402,16 +402,16 @@ flowchart TD
     subgraph INV ["Research (research.ts)"]
         E{"Google Search?<br/>google mode, or auto with a Google key and (Google model or no Tavily)"}
         F["researchWithGoogle<br/>Google Search and URL Context"]
-        G["researchTopic: generateText loop<br/>with tools, up to 8 steps"]
+        G["researchTopic: generateText loop<br/>with tools, up to 8 steps, at most 6 searches and 8 reads"]
         H["searchNews: Tavily"]
         I["searchNews: SearXNG"]
         J["searchNews: Bing News RSS"]
         K["searchNews: Google News RSS"]
-        L["readArticle: readPage<br/>Tavily Extract first"]
+        L["readArticle: only URLs that searchNews returned<br/>at most 3 at once, 60,000 characters in all<br/>Tavily Extract first"]
         M["fetchArticle<br/>direct download with SSRF guard"]
     end
     N["writer.ts<br/>base text in ES or EN and DE translation in validated JSON, max 2 attempts"]
-    O["speech.ts splitIntoParts and tts.ts synthesizePart<br/>for each part of 2,000 to 2,500 characters"]
+    O["speech.ts splitIntoParts and tts.ts synthesizePart<br/>parts of 2,000 to 2,500 characters, at most 8 parts"]
     P{"align.ts alignSentences<br/>confidence OK?"}
     Q["Retry the whole part<br/>and if it still does not line up, one request per sentence"]
     R["encodeMp3 with ffmpeg 48k and buildCues<br/>writes .tmp-runId-... to the feed"]
@@ -489,6 +489,7 @@ sequenceDiagram
         Res->>Ext: Google Search with URL Context
     else standard mode, or Google failed in auto
         loop up to 8 steps
+            Note over Res: readArticle only takes URLs of this run's searchNews results, at most 6 searches, 8 reads and 3 at once
             Res->>LLM: generateText with searchNews and readArticle tools
             LLM->>Res: tool call searchNews
             Res->>Ext: Tavily, then SearXNG, then Bing RSS, then Google News RSS
@@ -504,6 +505,7 @@ sequenceDiagram
     Pipe->>DB: onStep files
     Pipe->>Feed: writes .tmp-runId-... for the .md files
     Pipe->>DB: onStep audio
+    Note over Pipe: more than 8 parts fails the run before the first TTS request
     loop for each part
         Pipe->>TTS: synthesizePart
         TTS->>TTSAPI: requestPcm for the whole part, backoff on 429
@@ -1062,7 +1064,7 @@ flowchart LR
   R[("generation_runs<br/>status, step, log, error")]
   P2(["2 · Research<br/>Google grounding or tool loop"])
   P3(["3 · Search<br/>Tavily, SearXNG, Bing RSS, Google News RSS"])
-  P4(["4 · Reading articles<br/>Tavily Extract or GET with SSRF guard"])
+  P4(["4 · Reading articles<br/>only search results, Tavily Extract or GET with SSRF guard"])
   P5(["5 · Writing in ES or EN"])
   P6(["6 · Translation to DE and grammar"])
   LLM["Chosen chat provider"]
@@ -1082,11 +1084,11 @@ flowchart LR
   P3 -->|"query → external"| SRCH
   SRCH -->|"results"| P3
   P3 -->|"up to 8 results"| P2
-  P2 -->|"URL chosen by the model"| P4
+  P2 -->|"URL chosen by the model, if a search returned it"| P4
   P4 -->|"URL → external"| SRCH
   P4 -->|"GET if Tavily returns no text"| WEB
   WEB -->|"HTML, max 2 MB"| P4
-  P4 -->|"article text, max 6,000 characters"| P2
+  P4 -->|"article text, max 6,000 characters, 60,000 in all"| P2
   P2 -->|"notes and sources"| P5
   P5 -->|"topic, notes, sources → external"| LLM
   LLM -->|"reference article"| P5
@@ -1096,14 +1098,14 @@ flowchart LR
   P2 -->|"queries, domains read, errors"| R
 ```
 
-Until the file phase, everything lives in memory: notes, articles and texts. What persists at this stage is the `generation_runs` row. Its `log` stores the queries, the domains read and the errors as they are; the `error` column is redacted (`toShortError`), but only strips environment-variable values and patterns such as `Bearer` or `sk-`. The topic, its instructions, the queries to search engines and the URLs the model decides to read are sent to third parties.
+Until the file phase, everything lives in memory: notes, articles and texts. What persists at this stage is the `generation_runs` row. Its `log` stores the queries, the domains read and the errors as they are; the `error` column is redacted (`toShortError`), but only strips environment-variable values and patterns such as `Bearer` or `sk-`. The topic, its instructions, the queries to search engines and the URLs the model decides to read are sent to third parties. Only URLs that a `searchNews` result of the same run returned are read, and the caps in `research.ts` bound how many calls go out.
 
 ### Generated content: audio and publication
 
 ```mermaid
 flowchart LR
   IN(["From the previous phase<br/>reference, DE, grammar, notes"])
-  P7(["7 · Speech text<br/>without grammar, parts of 2,000 to 2,500"])
+  P7(["7 · Speech text<br/>without grammar, parts of 2,000 to 2,500, at most 8"])
   P8(["8 · Synthesis per part<br/>alignment and retries"])
   TTS["OpenRouter audio/speech or direct Gemini"]
   P9(["9 · PCM to MP3 48k with ffmpeg<br/>and .cues.json"])

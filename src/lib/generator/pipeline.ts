@@ -34,6 +34,8 @@ import { countWords, translateToGerman, writeReferenceArticle, writeSpanish } fr
 
 const PART_MIN_CHARS = 2000;
 const PART_MAX_CHARS = 2500;
+/** Most audio parts a run synthesizes, one TTS request each (AGENTS.md security rule 8). */
+export const MAX_TTS_PARTS = 8;
 const RUN_ID_RE = /^[A-Za-z0-9-]{1,80}$/;
 
 const STEP_LABEL: Record<GenerationStep, string> = {
@@ -201,6 +203,11 @@ export async function runGeneration(input: RunGenerationInput): Promise<RunGener
       max: PART_MAX_CHARS,
     });
     if (parts.length === 0) throw new Error('el texto alemán no tiene contenido que leer');
+    if (parts.length > MAX_TTS_PARTS) {
+      throw new Error(
+        `el texto alemán es demasiado largo para el audio (${parts.length} partes, máximo ${MAX_TTS_PARTS})`,
+      );
+    }
     const audioFiles = parts.map((_, i) => `${base}-part${i + 1}.ogg`);
     const cuesFiles = parts.map((_, i) => `${base}-part${i + 1}.cues.json`);
 
