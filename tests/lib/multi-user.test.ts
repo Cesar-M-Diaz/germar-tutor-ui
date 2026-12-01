@@ -3,8 +3,8 @@ import Database from 'better-sqlite3';
 import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
-import { getAuth0Settings, getAuthMode } from '../../src/lib/auth/config';
-import { buildAuth0LogoutUrl, isAuth0EmailAllowed, verifyAuth0IdTokenClaims } from '../../src/lib/auth/auth0';
+import { getAuth0Settings, getAuthMode, isEmailAllowed } from '../../src/lib/auth/config';
+import { buildAuth0LogoutUrl, verifyAuth0IdTokenClaims } from '../../src/lib/auth/auth0';
 import { DEFAULT_USER_ID, resolveUserIdForEmail } from '../../src/lib/auth/user';
 import { getAllowedAudioDir, getUserOutputDir } from '../../src/lib/config';
 import { getDb, openDatabase, resetDb } from '../../src/lib/database';
@@ -73,6 +73,7 @@ describe('Auth0 config, claims and access rules', () => {
       iss: 'https://mi-tenant.eu.auth0.com/',
       aud: 'cid-123',
       exp: Math.floor(now / 1000) + 300,
+      sub: 'google-oauth2|112233',
       email: 'User@Example.com',
       email_verified: true,
       name: 'Ada',
@@ -80,6 +81,7 @@ describe('Auth0 config, claims and access rules', () => {
     };
     expect(verifyAuth0IdTokenClaims(validClaims, 'mi-tenant.eu.auth0.com', 'cid-123', now)).toEqual({
       email: 'user@example.com',
+      sub: 'google-oauth2|112233',
       emailVerified: true,
       name: 'Ada',
       picture: 'https://cdn.example/p.png',
@@ -91,12 +93,18 @@ describe('Auth0 config, claims and access rules', () => {
     expect(() =>
       verifyAuth0IdTokenClaims({ ...validClaims, exp: Math.floor(now / 1000) - 1 }, 'mi-tenant.eu.auth0.com', 'cid-123', now),
     ).toThrow('exchange');
+    // The subject is what OWNER_SUB pins: an ID token without one is not accepted.
+    expect(() =>
+      verifyAuth0IdTokenClaims({ ...validClaims, sub: undefined }, 'mi-tenant.eu.auth0.com', 'cid-123', now),
+    ).toThrow('exchange');
   });
 
-  it('enforces public signup vs allowlist and builds Auth0 logout URL', () => {
-    expect(isAuth0EmailAllowed('anyone@test.com', { allowPublicSignup: true, allowedEmails: [], ownerEmail: null })).toBe(true);
-    expect(isAuth0EmailAllowed('anyone@test.com', { allowPublicSignup: false, allowedEmails: [], ownerEmail: 'owner@test.com' })).toBe(false);
-    expect(isAuth0EmailAllowed('owner@test.com', { allowPublicSignup: false, allowedEmails: [], ownerEmail: 'owner@test.com' })).toBe(true);
+  it('applies the access policy: public signup, the allowlist and the owner', () => {
+    expect(isEmailAllowed('anyone@test.com', { ALLOW_PUBLIC_SIGNUP: '1' })).toBe(true);
+    expect(isEmailAllowed('anyone@test.com', { OWNER_EMAIL: 'owner@test.com' })).toBe(false);
+    expect(isEmailAllowed('owner@test.com', { OWNER_EMAIL: 'owner@test.com' })).toBe(true);
+    expect(isEmailAllowed('Amiga@Test.com', { ALLOWED_EMAILS: ' amiga@test.com ,otra@test.com' })).toBe(true);
+    expect(isEmailAllowed('', { ALLOW_PUBLIC_SIGNUP: '1' })).toBe(false);
     expect(buildAuth0LogoutUrl({ domain: 'mi-tenant.eu.auth0.com', clientId: 'cid-123' }, 'https://v-void.com/login')).toBe(
       'https://mi-tenant.eu.auth0.com/v2/logout?client_id=cid-123&returnTo=https%3A%2F%2Fv-void.com%2Flogin',
     );
@@ -151,7 +159,7 @@ describe('SQLite v4 → v5 migration preserves owner rows and unlocks composite 
 
     const db = openDatabase(dbPath);
     try {
-      expect(db.pragma('user_version', { simple: true })).toBe(6);
+      expect(db.pragma('user_version', { simple: true })).toBe(7);
       expect(getAllWords(db, DEFAULT_USER_ID).map((w) => w.word)).toEqual(['Haus']);
       expect(getAllWords(db, 'alice@example.com')).toEqual([]);
       expect(getGenerationSettings(db, DEFAULT_USER_ID).level).toBe('C1');
@@ -267,6 +275,8 @@ describe('Per-user vocabulary, stats, private feeds and scheduler', () => {
     const count = runSchedulerTick({
       getDb: () => db,
       now: () => new Date('2026-11-28T10:00:00Z'),
+      // Alice is on the allowlist, so only the time zone decides here.
+      env: { OWNER_EMAIL: 'owner@example.com', ALLOWED_EMAILS: 'alice@example.com' },
       enqueue: ((input: { topicId: string; userId?: string }) => {
         enqueued.push(input);
         return {} as never;

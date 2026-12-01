@@ -9,12 +9,16 @@ import {
   startGoogleLogin,
 } from '../../lib/auth/google';
 import { methodNotAllowed } from '../../lib/api';
+import { requireAuthMode } from '../../lib/auth/routeMode';
 
 /**
  * GET /auth/google?next=/path — saves state and code_verifier in short-lived cookies
  * and redirects to Google. `next` is only saved if it is a safe internal path.
+ * It exists only in 'google' mode (404 otherwise).
  */
 export const GET: APIRoute = ({ request, cookies }) => {
+  const denied = requireAuthMode('google');
+  if (denied) return denied;
   const settings = getGoogleSettings(process.env);
   if (!settings) return new Response(null, { status: 302, headers: { Location: '/login' } });
 

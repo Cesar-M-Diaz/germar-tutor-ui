@@ -4,7 +4,7 @@ Guidance for agents working in this repo.
 
 ## What this is
 
-Astro SSR app for a **German-learning feed**. The feed (bilingual `.md` + audio `.ogg` + `.cues.json`) lives on disk; historically a separate system (hermes) produced it, and now **the app can generate it itself** (`/generation`: research → Spanish text → German translation → Gemini TTS audio + cues, scheduled per topic/weekday). It is deployed to Fly.io as a single-user app behind Google sign-in (see `DEPLOY.md`). The feed lives at `$FEED_OUTPUT_DIR` (default `~/.hermes/cron/output/german-news-feed`); point elsewhere (e.g. `tests/fixtures/output/`) when developing without hermes.
+Astro SSR app for a **German-learning feed**. The feed (bilingual `.md` + audio `.ogg` + `.cues.json`) lives on disk; historically a separate system (hermes) produced it, and now **the app can generate it itself** (`/generation`: research → Spanish text → German translation → Gemini TTS audio + cues, scheduled per topic/weekday). It is deployed to Fly.io as a single-user app behind sign-in (Auth0 or Google, see `DEPLOY.md`). The feed lives at `$FEED_OUTPUT_DIR` (default `~/.hermes/cron/output/german-news-feed`); point elsewhere (e.g. `tests/fixtures/output/`) when developing without hermes.
 
 On top of the feed reader, the app is a full study environment: bilingual reader, AI chat tutor, vocabulary notebook (SQLite), spaced-repetition practice, shadowing, and daily-activity tracking.
 
@@ -49,7 +49,7 @@ Diagrams of the system, generation pipeline, auth, data model and data flows: [`
 - `src/types/session.ts` — `Session`, plus `Cue`/`AudioCues` for shadowing alignment.
 
 ### Data layer (SQLite)
-- `src/lib/database.ts` — `getDb()` singleton + `SCHEMA_SQL`. Schema evolution via `PRAGMA user_version` (v1: SRS columns; v2: cloze_sentence; v3: practice_log table; v4: app tables — `auth_sessions`, `provider_credentials`, `app_settings`, `generation_topics`, `generation_runs`, all created by `APP_TABLES_SQL`; v5: `user_id` isolation (`migrateToV5`); v6: `ai_usage`, the daily AI call counts per user and bucket, `CREATE TABLE IF NOT EXISTS`). Indexes run after migrations. File-backed DBs use WAL.
+- `src/lib/database.ts` — `getDb()` singleton + `SCHEMA_SQL`. Schema evolution via `PRAGMA user_version` (v1: SRS columns; v2: cloze_sentence; v3: practice_log table; v4: app tables — `auth_sessions`, `provider_credentials`, `app_settings`, `generation_topics`, `generation_runs`, all created by `APP_TABLES_SQL`; v5: `user_id` isolation (`migrateToV5`); v6: `ai_usage`, the daily AI call counts per user and bucket, `CREATE TABLE IF NOT EXISTS`; v7: `auth_sessions.sub`, the identity-provider subject, `ADD COLUMN` guarded by `hasColumn`). Indexes run after migrations. File-backed DBs use WAL.
 - `src/lib/rateLimit.ts` — per-user AI quotas. `consumeAiQuota(db, userId, bucket)` counts one call in a sliding 60-second window (memory) and a UTC-day cap (`ai_usage`), with the limits in `AI_LIMITS`. A refused call consumes nothing; `aiLimitResponse` builds the 429 with `Retry-After`. Routes call it after input validation and right before the provider call.
 - `src/lib/vocabulary.ts` — CRUD + `getDueWords`, `reviewWord` (SM-2), `getWordById`. **Both `insertWord` and `reviewWord` log activity** via `recordActivity`.
 - `src/lib/srs.ts` — pure SM-2 `applyReview`. Intervals derive from the **previous interval**, never from the repetition count: good = 1 → 6 → round(prev × ease) (1→6→15→38 at ease 2.5); hard = max(prev+1, round(prev × 1.2)) so it always grows; easy = good × 1.3; "again" resets to ~10 min.
@@ -58,10 +58,14 @@ Diagrams of the system, generation pipeline, auth, data model and data flows: [`
 - `src/lib/chat.ts` — system prompt builder. `src/lib/providers.ts` — multi-provider config from `providers.config.json` + model caching; `reasoningSerialization` per provider (generic `openaiCompatible` vs OpenRouter nested `reasoning: { effort }`) and `buildReasoningProviderOptions` map a reasoning effort to `providerOptions`.
 
 ### Auth (`src/middleware.ts`, `src/lib/auth/`)
-- Mode from `getAuthMode` (`src/lib/auth/config.ts`): **google** (GOOGLE_CLIENT_ID + GOOGLE_CLIENT_SECRET; only `ALLOWED_EMAILS` get in; empty list = nobody) → **basic** (`APP_PASSWORD`, pure `checkAuth`) → **none** (dev only).
-- **Fails closed in production**: `NODE_ENV=production` with mode `none` (e.g. a forgotten Google secret) answers 503 everywhere except `/api/health`. Never weaken this.
-- Google flow (`arctic`): `/auth/google` (state + PKCE cookies, sanitized `next`) → `/auth/google/callback` (constant-time state check, ID-token claims `iss/aud/exp/email_verified`, allowlist) → session. `/auth/logout` is POST-only.
-- Sessions (`src/lib/auth/sessions.ts`): 256-bit random token in the `germar_session` cookie (HttpOnly, SameSite=Lax, Secure on https/production), only its sha256 in `auth_sessions`, 30-day sliding expiry. `context.locals.user` is typed in `src/env.d.ts`.
+- Mode from `getAuthMode` (`src/lib/auth/config.ts`), in priority order: **auth0** (AUTH0_DOMAIN + AUTH0_CLIENT_ID + AUTH0_CLIENT_SECRET) → **google** (GOOGLE_CLIENT_ID + GOOGLE_CLIENT_SECRET) → **basic** (`APP_PASSWORD`, pure `checkAuth`) → **none** (dev only).
+- **One access policy** (`isEmailAllowed` and `accessDenial` in `config.ts`, the only place that decides): the owner (`OWNER_EMAIL`, or the first `ALLOWED_EMAILS` entry), `ALLOWED_EMAILS`, or any account with a verified email when `ALLOW_PUBLIC_SIGNUP=1`. Both sign-in callbacks apply it, the middleware applies it on **every request** (a session it refuses is deleted and its cookie cleared: pages redirect to `/login`, `/api/*` answers 401), and the scheduler applies it before enqueueing a user's topics (a refused user is skipped and logged once).
+- **Owner pinned to the IdP subject**: with `OWNER_SUB` set (Auth0 `auth0|…` / `google-oauth2|…`, or the Google `sub`), the owner email signs in only with that subject (otherwise `/login?error=owner_mismatch`, logged), and only a session whose `auth_sessions.sub` matches gets the owner context. Without `OWNER_SUB` the owner is recognised by email alone, and production logs a one-time warning. Every callback refuses an unverified email (`email_verified !== true`) before the policy.
+- **Mode-gated routes** (`src/lib/auth/routeMode.ts`): `/auth/auth0*` answers 404 outside auth0 mode and `/auth/google*` outside google mode, before any cookie is read or the IdP is called.
+- **Fails closed in production**: production is the build (`import.meta.env.PROD`) **or** `NODE_ENV=production` (`isProduction`); mode `none` in production (e.g. a forgotten secret) answers 503 everywhere except `/api/health`. Secure cookies use the same check. Never weaken this.
+- Sign-in flows (`arctic`, PKCE S256): `/auth/google` → `/auth/google/callback`, and `/auth/auth0` → `/auth/auth0/callback`. The callbacks check state in constant time, the ID-token claims `iss/aud/exp/sub/email_verified`, then the policy. `/auth/logout` is POST-only.
+- `requestUser(locals)` (`src/lib/auth/user.ts`): the session user, or in **auth0** and **google** an **anonymous** context (`userId: 'anonymous'`, `isOwner: false`, owns no data). Only **basic** and **none** fall back to the owner (`default`), so public pages show no data without a session.
+- Sessions (`src/lib/auth/sessions.ts`): 256-bit random token in the `germar_session` cookie (HttpOnly, SameSite=Lax, Secure on https or production), only its sha256 in `auth_sessions` (email, name, picture, `sub`), 30-day sliding expiry. `context.locals.user` is typed in `src/env.d.ts`.
 - Public paths: `/login`, `/auth/*`, `/api/health`, favicons, `/theme-init.js`, `/_astro/*`. Pages without a session redirect to `/login?next=…`; `/api/*` returns 401 JSON.
 - Security headers on every response (nosniff, Referrer-Policy, X-Frame-Options DENY) plus a **CSP** from `astro.config.mjs` (`security.csp`, build/preview only — Astro hashes its scripts). Consequences: no inline `<script>` (the theme bootstrap is `public/theme-init.js`) and no SSR-rendered `style=""` attributes (blocked; React-set styles after hydration are fine — e.g. the practice progress bar is a native `<progress>`).
 - Request bodies are capped at 1 MiB (`bodySizeLimit` in `astro.config.mjs`; the adapter default was 1 GiB, buffered in memory). Do not raise it without a per-route reason.
@@ -123,7 +127,7 @@ Diagrams of the system, generation pipeline, auth, data model and data flows: [`
 - `/comprehension` — listening comprehension (3 modes).
 - `/generation` — topics (name, instructions, weekdays), "Generar ahora", live run history (with "Cancelar" on queued and running runs), generation settings (model, voice, time, timezone, level).
 - `/settings` — AI keys (encrypted): OpenCode Go, OpenRouter and Tavily, with "Probar conexión".
-- `/login` — Google sign-in.
+- `/login` — sign-in (Auth0 or Google, whichever mode is active).
 - `/admin` — feed janitor: detects and permanently deletes aborted hermes runs and accumulated junk. Reached from a muted `Admin` link in the header.
 - `/404`.
 

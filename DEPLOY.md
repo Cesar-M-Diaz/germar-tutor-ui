@@ -57,14 +57,27 @@ fly secrets set --stage -a germar-tutor \
 | Variable | Required | Purpose |
 |---|---|---|
 | `SECRETS_KEY` | Yes | 32-byte base64 key that encrypts the API keys saved in `/settings` (OpenRouter, OpenCode Go, Tavily). **It must always stay the same: if you change it, the keys already saved can no longer be decrypted** and you will have to enter them again in `/settings`. |
-| `GOOGLE_CLIENT_ID`, `GOOGLE_CLIENT_SECRET` | Yes | Google login (section 4). |
-| `ALLOWED_EMAILS` | Yes | Emails allowed in, comma-separated. With an empty list, nobody gets in. |
+| `GOOGLE_CLIENT_ID`, `GOOGLE_CLIENT_SECRET` | Yes, unless Auth0 is used | Google login (section 4). |
+| `AUTH0_DOMAIN`, `AUTH0_CLIENT_ID`, `AUTH0_CLIENT_SECRET` | No | Auth0 login. When all three are set, Auth0 is used instead of Google. Its redirect URI is `${APP_URL}/auth/auth0/callback`. |
+| `ALLOWED_EMAILS` | Yes | Emails allowed in, comma-separated. With an empty list, nobody gets in (unless `OWNER_EMAIL` or `ALLOW_PUBLIC_SIGNUP=1` is set). |
+| `OWNER_EMAIL` | Recommended | The owner's email: it keeps the root feed and the data of the single-user install. Without it, the first entry of `ALLOWED_EMAILS` is the owner. |
+| `OWNER_SUB` | Recommended | Pins the owner to one identity-provider account, so the owner's email alone cannot sign in as the owner. See "Pinning the owner" below. |
+| `ALLOW_PUBLIC_SIGNUP` | No | `1` lets any account with a verified email in; its data is kept apart per user. |
 | `APP_URL` | Yes | Public URL with no trailing slash. It is used to build Google's redirect URI. |
 | `OPENROUTER_API_KEY` | No | Gemini TTS for the audio and the OpenRouter models. **Without it there is no audio**: set it here or save it in `/settings`. |
 | `TAVILY_API_KEY` | No | News search and extraction for generation. It can also be saved in `/settings`. Without it, SearXNG is used (if you configure it) or the RSS feeds. |
 | `OPENCODE_GO_API_KEY` | No | OpenCode Go key. It can also be saved in `/settings`. The others from `providers.config.json` are added the same way. |
 
 `--stage` stores the secrets without deploying. The first `fly deploy` applies them.
+
+#### Pinning the owner (`OWNER_SUB`)
+
+Without `OWNER_SUB`, whoever signs in with the owner's email is the owner. With it, the owner's email signs in only with that one account, and any other account keeps its own isolated data. To find the value:
+
+1. In the Auth0 dashboard, open **User Management → Users**, select your user and copy its **User ID**, for example `auth0|65a1…` or `google-oauth2|112233445566778899`. With Google sign-in alone (no Auth0), it is the `sub` of your Google account, a number.
+2. Store it and deploy: `fly secrets set -a germar-tutor OWNER_SUB='<User ID>'` (this also restarts the app).
+
+Sessions created before this setting carry no subject, so the owner signs in once more after the change. If the owner account later switches its login method, its User ID changes: update `OWNER_SUB`, or the owner is refused with "Esta cuenta no está autorizada.".
 
 ### 2.3 First deploy
 

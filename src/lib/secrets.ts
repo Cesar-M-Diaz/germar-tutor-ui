@@ -1,4 +1,5 @@
 import { createCipheriv, createDecipheriv, createHash, randomBytes } from 'node:crypto';
+import { isProduction } from './auth/config';
 
 /**
  * Encryption at rest of secrets (provider API keys) with AES-256-GCM.
@@ -30,7 +31,8 @@ function deriveKey(secret: string): Buffer {
 function getKey(): Buffer {
   const configured = process.env.SECRETS_KEY?.trim();
   if (configured) return deriveKey(configured);
-  if (process.env.NODE_ENV === 'production') {
+  // The build flag or NODE_ENV: a production build without NODE_ENV must not fall back to the dev key.
+  if (isProduction()) {
     throw new Error('SECRETS_KEY no está configurada');
   }
   if (!warnedDevFallback) {

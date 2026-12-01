@@ -214,12 +214,22 @@ function runMigrations(db: DatabaseType): void {
     `);
   }
 
-  db.pragma(`user_version = ${Math.max(version, 6)}`);
+  if (version < 7) {
+    // Identity-provider subject of each sign-in session, which OWNER_SUB pins the owner to.
+    // Nullable: sessions created before this version have none (they never count as the owner
+    // while OWNER_SUB is set). The guard keeps it idempotent.
+    if (!hasColumn(db, 'auth_sessions', 'sub')) {
+      db.exec('ALTER TABLE auth_sessions ADD COLUMN sub TEXT');
+    }
+  }
+
+  db.pragma(`user_version = ${Math.max(version, 7)}`);
 }
 
 /**
  * v4/v5 — app tables, with isolation by `user_id`.
- * - auth_sessions: login sessions (Auth0 or Google). `id` is the token's sha256 (hex).
+ * - auth_sessions: login sessions (Auth0 or Google). `id` is the token's sha256 (hex); `sub` is the
+ *   identity-provider subject (added by v7, nullable).
  * - provider_credentials: encrypted API keys per `(user_id, provider_id)`.
  * - app_settings: settings per `(user_id, key)`.
  * - generation_topics: topics per user (`UNIQUE (user_id, slug)`).
@@ -231,6 +241,7 @@ CREATE TABLE IF NOT EXISTS auth_sessions (
   email TEXT NOT NULL,
   name TEXT,
   picture TEXT,
+  sub TEXT,
   created_at INTEGER NOT NULL,
   expires_at INTEGER NOT NULL
 );

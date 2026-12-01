@@ -1,13 +1,13 @@
 /**
  * Sign-in with Auth0: OAuth 2.0 / OIDC with PKCE S256 (arctic) and access rules.
- * Supports open signup (`ALLOW_PUBLIC_SIGNUP=1`) or an email list (`ALLOWED_EMAILS`).
+ * Access follows the shared policy (accessDenial in config.ts): open signup
+ * (`ALLOW_PUBLIC_SIGNUP=1`), an email list (`ALLOWED_EMAILS`) and the owner.
  */
 import { Auth0, decodeIdToken, generateCodeVerifier, generateState } from 'arctic';
 import type { APIContext } from 'astro';
-import { authCookieAttributes, type Auth0Settings } from './config';
+import { accessDenial, authCookieAttributes, type Auth0Settings, type Env, MAX_SUB_LENGTH } from './config';
 import {
   type AuthErrorCode,
-  isEmailAllowed,
   NEXT_COOKIE,
   oauthCookieOptions,
   stateMatches,
@@ -29,11 +29,13 @@ export class Auth0AuthError extends Error {
 
 export interface Auth0Identity {
   email: string;
+  /** Auth0 subject (ID token `sub`), e.g. `google-oauth2|…` or `auth0|…`. */
+  sub: string;
   name: string | null;
   picture: string | null;
 }
 
-export interface Auth0LoginConfig extends Auth0Settings {
+export interface Auth0LoginConfig extends Pick<Auth0Settings, 'domain' | 'clientId' | 'clientSecret'> {
   redirectUri: string;
 }
 
@@ -63,9 +65,9 @@ export function verifyAuth0IdTokenClaims(
   domain: string,
   clientId: string,
   nowMs: number = Date.now(),
-): { email: string; emailVerified: boolean; name: string | null; picture: string | null } {
+): { email: string; sub: string; emailVerified: boolean; name: string | null; picture: string | null } {
   const expectedIssuer = `https://${domain}/`;
-  const { iss, aud, azp, exp, email } = claims;
+  const { iss, aud, azp, exp, email, sub } = claims;
   if (typeof iss !== 'string' || iss.toLowerCase() !== expectedIssuer.toLowerCase()) {
     throw new Auth0AuthError('exchange');
   }
@@ -75,30 +77,27 @@ export function verifyAuth0IdTokenClaims(
     throw new Auth0AuthError('exchange');
   }
   if (typeof email !== 'string' || email.trim() === '') throw new Auth0AuthError('exchange');
+  if (typeof sub !== 'string' || sub.length === 0 || sub.length > MAX_SUB_LENGTH) {
+    throw new Auth0AuthError('exchange');
+  }
   return {
     email: email.trim().toLowerCase(),
+    sub,
     emailVerified: claims.email_verified === true,
     name: nonEmptyString(claims.name) ?? nonEmptyString(claims.nickname),
     picture: nonEmptyString(claims.picture),
   };
 }
 
-/** Decides whether the email has access under the open-signup / allowlist / owner policy. */
-export function isAuth0EmailAllowed(
-  email: string,
-  config: Pick<Auth0Settings, 'allowPublicSignup' | 'allowedEmails' | 'ownerEmail'>,
-): boolean {
-  if (config.allowPublicSignup) return true;
-  const normalized = email.trim().toLowerCase();
-  if (config.ownerEmail && normalized === config.ownerEmail) return true;
-  return isEmailAllowed(normalized, config.allowedEmails);
-}
-
-/** Step 2: exchanges the code with PKCE and returns the verified identity. */
+/**
+ * Step 2: exchanges the code with PKCE and returns the verified identity. An unverified email
+ * is refused before the access policy (accessDenial) is asked.
+ */
 export async function completeAuth0Login(
   config: Auth0LoginConfig,
   input: { code: string; codeVerifier: string },
   nowMs: number = Date.now(),
+  env: Env = process.env,
 ): Promise<Auth0Identity> {
   const auth0 = new Auth0(config.domain, config.clientId, config.clientSecret, config.redirectUri);
   let claims: Record<string, unknown>;
@@ -110,8 +109,9 @@ export async function completeAuth0Login(
   }
   const identity = verifyAuth0IdTokenClaims(claims, config.domain, config.clientId, nowMs);
   if (!identity.emailVerified) throw new Auth0AuthError('unverified');
-  if (!isAuth0EmailAllowed(identity.email, config)) throw new Auth0AuthError('not_allowed');
-  return { email: identity.email, name: identity.name, picture: identity.picture };
+  const denial = accessDenial(identity, env);
+  if (denial) throw new Auth0AuthError(denial);
+  return { email: identity.email, sub: identity.sub, name: identity.name, picture: identity.picture };
 }
 
 /** Auth0 logout URL, which also clears the tenant's SSO session. */

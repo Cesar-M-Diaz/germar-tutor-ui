@@ -65,6 +65,15 @@ describe('createSession', () => {
     expect(db.prepare('SELECT name, picture FROM auth_sessions').get()).toEqual({ name: null, picture: null });
   });
 
+  it('stores the identity-provider subject, or null when it is not provided', () => {
+    createSession(db, { ...USER, sub: 'google-oauth2|112233' }, T0);
+    createSession(db, USER, T0);
+    expect(db.prepare('SELECT sub FROM auth_sessions ORDER BY sub IS NULL, sub').all()).toEqual([
+      { sub: 'google-oauth2|112233' },
+      { sub: null },
+    ]);
+  });
+
   it('deletes expired sessions when it creates a new one', () => {
     createSession(db, USER, T0);
     createSession(db, USER, T0 + 31 * DAY);
@@ -75,7 +84,12 @@ describe('createSession', () => {
 describe('validateSession', () => {
   it('returns the user with renewed false for a fresh session', () => {
     const token = createSession(db, USER, T0);
-    expect(validateSession(db, token, T0 + DAY)).toEqual({ user: USER, renewed: false });
+    expect(validateSession(db, token, T0 + DAY)).toEqual({ user: { ...USER, sub: null }, renewed: false });
+  });
+
+  it('returns the subject the session was created with', () => {
+    const token = createSession(db, { ...USER, sub: 'auth0|65a1' }, T0);
+    expect(validateSession(db, token, T0 + DAY)).toEqual({ user: { ...USER, sub: 'auth0|65a1' }, renewed: false });
   });
 
   it('rejects missing, malformed and unknown tokens without throwing', () => {
@@ -100,14 +114,14 @@ describe('validateSession', () => {
   it('renews the session when less than 15 days remain', () => {
     const token = createSession(db, USER, T0);
     const now = T0 + 16 * DAY; // 14 days left
-    expect(validateSession(db, token, now)).toEqual({ user: USER, renewed: true });
+    expect(validateSession(db, token, now)).toEqual({ user: { ...USER, sub: null }, renewed: true });
     expect(db.prepare('SELECT expires_at FROM auth_sessions').get()).toEqual({ expires_at: now + SESSION_TTL_MS });
   });
 
   it('does not renew while 15 days or more remain', () => {
     const token = createSession(db, USER, T0);
     const now = T0 + 14 * DAY; // 16 days left
-    expect(validateSession(db, token, now)).toEqual({ user: USER, renewed: false });
+    expect(validateSession(db, token, now)).toEqual({ user: { ...USER, sub: null }, renewed: false });
     expect(db.prepare('SELECT expires_at FROM auth_sessions').get()).toEqual({ expires_at: T0 + 30 * DAY });
   });
 

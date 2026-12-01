@@ -1,5 +1,7 @@
 import type { Database as DatabaseType } from 'better-sqlite3';
 import type { GenerationSettings, GenerationTopic, Weekday } from '../../types/generation';
+import { type Env, isEmailAllowed } from '../auth/config';
+import { isOwnerUser } from '../auth/user';
 import { getDb } from '../database';
 import { getGenerationSettings, sessionDateFor } from './settings';
 import { listTopics, listTopicUserIds } from './topics';
@@ -70,6 +72,25 @@ export interface SchedulerTickDeps {
   getDb?: () => DatabaseType;
   now?: () => Date;
   enqueue?: typeof enqueueRun;
+  /** Environment for the access policy (process.env by default). */
+  env?: Env;
+}
+
+/** userIds whose skip has already been logged in this process (the log is not repeated every minute). */
+const skippedUserIds = new Set<string>();
+
+/**
+ * The owner always keeps their topics. Any other user has an email as userId, so their
+ * topics run only while the access policy admits that email (removed from ALLOWED_EMAILS
+ * or public signup switched off: their due topics are skipped, nothing is thrown).
+ */
+function userMayGenerate(userId: string, env: Env): boolean {
+  if (isOwnerUser(userId) || isEmailAllowed(userId, env)) return true;
+  if (!skippedUserIds.has(userId)) {
+    skippedUserIds.add(userId);
+    console.warn('[scheduler] skipped the topics of a user who is no longer allowed by the access policy');
+  }
+  return false;
 }
 
 /** One scheduler cycle: enqueues each user's due topics. Returns how many it enqueued. */
@@ -77,9 +98,11 @@ export function runSchedulerTick(deps: SchedulerTickDeps = {}): number {
   const db = (deps.getDb ?? getDb)();
   const now = deps.now ? deps.now() : new Date();
   const enqueue = deps.enqueue ?? enqueueRun;
+  const env = deps.env ?? process.env;
 
   let queued = 0;
   for (const userId of listTopicUserIds(db)) {
+    if (!userMayGenerate(userId, env)) continue;
     const settings = getGenerationSettings(db, userId);
     const sessionDate = sessionDateFor(now, settings.timezone);
     const due = computeDueTopics({

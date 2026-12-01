@@ -19,10 +19,19 @@ export const RENEW_BELOW_MS = 15 * DAY_MS;
 /** 32 bytes in base64url, unpadded: 43 characters. */
 const TOKEN_PATTERN = /^[A-Za-z0-9_-]{43}$/;
 
+/** Who signed in. `sub` is the identity provider's subject (null for sessions created before migration v7). */
 export interface SessionUser {
   email: string;
   name: string | null;
   picture: string | null;
+  sub: string | null;
+}
+
+export interface NewSessionUser {
+  email: string;
+  name?: string | null;
+  picture?: string | null;
+  sub?: string | null;
 }
 
 export interface ValidSession {
@@ -35,6 +44,7 @@ interface SessionRow {
   email: string;
   name: string | null;
   picture: string | null;
+  sub: string | null;
   expires_at: number;
 }
 
@@ -44,16 +54,20 @@ export function hashSessionToken(token: string): string {
 }
 
 /** Creates a session and returns the token for the cookie (the only place it exists in plain text). */
-export function createSession(
-  db: DatabaseType,
-  user: { email: string; name?: string | null; picture?: string | null },
-  now: number = Date.now(),
-): string {
+export function createSession(db: DatabaseType, user: NewSessionUser, now: number = Date.now()): string {
   deleteExpiredSessions(db, now);
   const token = randomBytes(32).toString('base64url');
   db.prepare(
-    'INSERT INTO auth_sessions (id, email, name, picture, created_at, expires_at) VALUES (?, ?, ?, ?, ?, ?)',
-  ).run(hashSessionToken(token), user.email, user.name ?? null, user.picture ?? null, now, now + SESSION_TTL_MS);
+    'INSERT INTO auth_sessions (id, email, name, picture, sub, created_at, expires_at) VALUES (?, ?, ?, ?, ?, ?, ?)',
+  ).run(
+    hashSessionToken(token),
+    user.email,
+    user.name ?? null,
+    user.picture ?? null,
+    user.sub ?? null,
+    now,
+    now + SESSION_TTL_MS,
+  );
   return token;
 }
 
@@ -66,7 +80,7 @@ export function validateSession(
   if (!token || !TOKEN_PATTERN.test(token)) return null;
   const id = hashSessionToken(token);
   const row = db
-    .prepare('SELECT email, name, picture, expires_at FROM auth_sessions WHERE id = ?')
+    .prepare('SELECT email, name, picture, sub, expires_at FROM auth_sessions WHERE id = ?')
     .get(id) as SessionRow | undefined;
   if (!row) return null;
   if (row.expires_at <= now) {
@@ -77,7 +91,10 @@ export function validateSession(
   if (renewed) {
     db.prepare('UPDATE auth_sessions SET expires_at = ? WHERE id = ?').run(now + SESSION_TTL_MS, id);
   }
-  return { user: { email: row.email, name: row.name, picture: row.picture }, renewed };
+  return {
+    user: { email: row.email, name: row.name, picture: row.picture, sub: row.sub },
+    renewed,
+  };
 }
 
 /** Ends a session (logout). An unknown or missing token does nothing. */

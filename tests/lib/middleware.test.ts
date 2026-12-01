@@ -2,8 +2,14 @@ import { describe, it, expect, beforeEach, afterEach, vi } from 'vitest';
 import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
-import { checkAuth, onRequest } from '../../src/middleware';
-import { getAppUrl, getAuthMode, getRedirectUri, parseAllowedEmails } from '../../src/lib/auth/config';
+import { checkAuth, isMisconfiguredProduction, onRequest } from '../../src/middleware';
+import {
+  getAppUrl,
+  getAuthMode,
+  getRedirectUri,
+  isSecureCookies,
+  parseAllowedEmails,
+} from '../../src/lib/auth/config';
 import { SESSION_COOKIE, createSession } from '../../src/lib/auth/sessions';
 import { getDb, resetDb } from '../../src/lib/database';
 
@@ -17,6 +23,9 @@ const AUTH_ENV = [
   'GOOGLE_CLIENT_ID',
   'GOOGLE_CLIENT_SECRET',
   'ALLOWED_EMAILS',
+  'ALLOW_PUBLIC_SIGNUP',
+  'OWNER_EMAIL',
+  'OWNER_SUB',
   'APP_URL',
   'DATA_DIR',
 ];
@@ -374,6 +383,121 @@ describe('google mode', () => {
   });
 });
 
+describe('access policy on every request (google mode)', () => {
+  let tempDir: string;
+
+  beforeEach(() => {
+    tempDir = fs.mkdtempSync(path.join(os.tmpdir(), 'middleware-policy-'));
+    process.env.DATA_DIR = tempDir;
+    process.env.GOOGLE_CLIENT_ID = 'test-client-id';
+    process.env.GOOGLE_CLIENT_SECRET = 'test-secret';
+    process.env.ALLOWED_EMAILS = USER.email;
+    process.env.APP_URL = 'https://tutor.example.com';
+    vi.spyOn(console, 'warn').mockImplementation(() => {});
+    resetDb();
+  });
+
+  afterEach(() => {
+    resetDb();
+    fs.rmSync(tempDir, { recursive: true, force: true });
+  });
+
+  function countSessions(): number {
+    return (getDb().prepare('SELECT COUNT(*) AS c FROM auth_sessions').get() as { c: number }).c;
+  }
+
+  it('ends the session of an account removed from ALLOWED_EMAILS: the page redirects and the row is deleted', async () => {
+    const token = createSession(getDb(), USER);
+    process.env.ALLOWED_EMAILS = 'otra@example.com'; // USER is no longer listed, nor the owner
+    const next = vi.fn(ok);
+    const context = googleContext('/vocab', cookieJar({ [SESSION_COOKIE]: token }));
+    const res = (await onRequest(context, next as any)) as Response;
+    expect(res.status).toBe(302);
+    expect(res.headers.get('Location')).toMatch(/^\/login\?next=/);
+    expect(next).not.toHaveBeenCalled();
+    expect(context.locals.user).toBeUndefined();
+    expect(countSessions()).toBe(0);
+    expect(context.cookies.deletes.map((d: { name: string }) => d.name)).toEqual([SESSION_COOKIE]);
+    expect(console.warn).toHaveBeenCalledWith(
+      '[auth] session ended: the account is no longer allowed by the access policy',
+    );
+  });
+
+  it('answers 401 to the API for the same account, and the session stays ended', async () => {
+    const token = createSession(getDb(), USER);
+    process.env.ALLOWED_EMAILS = 'otra@example.com';
+    const context = googleContext('/api/vocabulary', cookieJar({ [SESSION_COOKIE]: token }));
+    const res = (await onRequest(context, vi.fn(ok) as any)) as Response;
+    expect(res.status).toBe(401);
+    expect(countSessions()).toBe(0);
+    // A second request with the same cookie finds no session and is answered the same way.
+    const again = (await onRequest(
+      googleContext('/api/vocabulary', cookieJar({ [SESSION_COOKIE]: token })),
+      vi.fn(ok) as any,
+    )) as Response;
+    expect(again.status).toBe(401);
+  });
+
+  it('keeps the session of an account that is still listed (not the owner)', async () => {
+    process.env.ALLOWED_EMAILS = `owner@example.com, ${USER.email}`;
+    const token = createSession(getDb(), USER);
+    const context = googleContext('/vocab', cookieJar({ [SESSION_COOKIE]: token }));
+    const res = (await onRequest(context, vi.fn(ok) as any)) as Response;
+    expect(res.status).toBe(200);
+    expect(context.locals.user).toEqual({ ...USER, userId: USER.email, isOwner: false });
+    expect(countSessions()).toBe(1);
+  });
+
+  it('keeps a verified account that is not listed while public signup is on, and ends it when signup is closed', async () => {
+    process.env.ALLOWED_EMAILS = '';
+    process.env.ALLOW_PUBLIC_SIGNUP = '1';
+    const token = createSession(getDb(), USER);
+    const kept = (await onRequest(
+      googleContext('/vocab', cookieJar({ [SESSION_COOKIE]: token })),
+      vi.fn(ok) as any,
+    )) as Response;
+    expect(kept.status).toBe(200);
+
+    process.env.ALLOW_PUBLIC_SIGNUP = '0';
+    const closed = (await onRequest(
+      googleContext('/vocab', cookieJar({ [SESSION_COOKIE]: token })),
+      vi.fn(ok) as any,
+    )) as Response;
+    expect(closed.status).toBe(302);
+    expect(countSessions()).toBe(0);
+  });
+
+  it('gives the owner context only to a session with the pinned subject (OWNER_SUB)', async () => {
+    process.env.OWNER_SUB = 'google-oauth2|dueno';
+    const token = createSession(getDb(), { ...USER, sub: 'google-oauth2|dueno' });
+    const context = googleContext('/vocab', cookieJar({ [SESSION_COOKIE]: token }));
+    const res = (await onRequest(context, vi.fn(ok) as any)) as Response;
+    expect(res.status).toBe(200);
+    expect(context.locals.user).toEqual({ ...USER, userId: 'default', isOwner: true });
+  });
+
+  it('ends an owner-email session without the pinned subject, such as one created before OWNER_SUB was set', async () => {
+    process.env.OWNER_SUB = 'google-oauth2|dueno';
+    const token = createSession(getDb(), USER); // sub NULL
+    const context = googleContext('/api/vocabulary', cookieJar({ [SESSION_COOKIE]: token }));
+    const res = (await onRequest(context, vi.fn(ok) as any)) as Response;
+    expect(res.status).toBe(401);
+    expect(context.locals.user).toBeUndefined();
+    expect(countSessions()).toBe(0);
+  });
+
+  it('keeps another listed account signed in when OWNER_SUB is set (only the owner email is pinned)', async () => {
+    process.env.OWNER_SUB = 'google-oauth2|dueno';
+    process.env.ALLOWED_EMAILS = `owner@example.com, ${USER.email}`;
+    process.env.OWNER_EMAIL = 'owner@example.com';
+    const token = createSession(getDb(), USER); // sub NULL, not the owner
+    const context = googleContext('/vocab', cookieJar({ [SESSION_COOKIE]: token }));
+    const res = (await onRequest(context, vi.fn(ok) as any)) as Response;
+    expect(res.status).toBe(200);
+    expect(context.locals.user).toEqual({ ...USER, userId: USER.email, isOwner: false });
+  });
+});
+
 describe('getAuthMode', () => {
   it('is none without any auth variables', () => {
     expect(getAuthMode({})).toBe('none');
@@ -484,6 +608,24 @@ describe('fail closed in production', () => {
     process.env.APP_PASSWORD = SECRET;
     const res = (await onRequest({ request: req() } as any, vi.fn(ok) as any)) as Response;
     expect(res.status).toBe(401);
+  });
+
+  it('fails closed for a production build even when NODE_ENV is missing at runtime', () => {
+    // The build flag stands in for import.meta.env.PROD (it is false under vitest).
+    expect(isMisconfiguredProduction({}, true)).toBe(true);
+    expect(isMisconfiguredProduction({ NODE_ENV: 'development' }, true)).toBe(true);
+    expect(isMisconfiguredProduction({ NODE_ENV: 'production' }, false)).toBe(true);
+    expect(isMisconfiguredProduction({}, false)).toBe(false);
+    expect(isMisconfiguredProduction({ NODE_ENV: 'development' }, false)).toBe(false);
+    // Configured access (basic here) is never blocked, whatever the build says.
+    expect(isMisconfiguredProduction({ APP_PASSWORD: SECRET }, true)).toBe(false);
+  });
+
+  it('keeps the Secure cookie in a production build without NODE_ENV', () => {
+    expect(isSecureCookies('http://localhost:4321', {}, true)).toBe(true);
+    expect(isSecureCookies('http://localhost:4321', {}, false)).toBe(false);
+    expect(isSecureCookies('http://localhost:4321', { NODE_ENV: 'production' }, false)).toBe(true);
+    expect(isSecureCookies('https://tutor.example.com', {}, false)).toBe(true);
   });
 
   it('stays open in development (local use without any auth)', async () => {
