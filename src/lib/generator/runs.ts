@@ -17,6 +17,10 @@ export const RUN_LOG_MAX_CHARS = 20_000;
 /** A log line never exceeds this length (prevents a single line from wiping the log). */
 const LOG_LINE_MAX_CHARS = 2000;
 export const INTERRUPTED_RUN_ERROR = 'Interrumpido (reinicio del servidor)';
+/** Error of a run the user cancelled (queued or in progress). */
+export const RUN_CANCELLED_ERROR = 'Cancelado';
+/** Error of a run that passed its deadline (MAX_RUN_MS in queue.ts). */
+export const RUN_TIMEOUT_ERROR = 'Tiempo máximo superado (20 min)';
 
 /** A scheduled run of that topic already exists for that date (partial unique index). */
 export class AlreadyScheduledError extends Error {
@@ -157,6 +161,27 @@ export function finishRun(db: DatabaseType, id: string, input: FinishRunInput): 
     finishedAt: Date.now(),
   });
   return result.changes > 0;
+}
+
+/** One run of the user, or null when it does not exist or belongs to another user. */
+export function getRun(db: DatabaseType, id: string, userId: string): GenerationRun | null {
+  const row = db
+    .prepare(`SELECT ${RUN_COLUMNS} FROM generation_runs WHERE id = ? AND user_id = ?`)
+    .get(id, userId);
+  return (row as GenerationRun | undefined) ?? null;
+}
+
+/**
+ * Manual runs the user created for a session date, whatever their status: failed and
+ * cancelled ones count too, since they were still requested. Scheduled runs do not count.
+ */
+export function countManualRunsOn(db: DatabaseType, sessionDate: string, userId: string): number {
+  const row = db
+    .prepare(
+      `SELECT COUNT(*) AS n FROM generation_runs WHERE user_id = ? AND trigger = 'manual' AND session_date = ?`,
+    )
+    .get(userId, sessionDate) as { n: number };
+  return row.n;
 }
 
 /** The user's most recent runs first (limit defaults to 20). */

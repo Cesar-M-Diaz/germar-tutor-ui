@@ -274,6 +274,6 @@ describe('Per-user vocabulary, stats, private feeds and scheduler', () => {
     });
 
     expect(count).toBe(1);
-    expect(enqueued).toEqual([{ topicId: ownerTopic.id, trigger: 'schedule' }]);
+    expect(enqueued).toEqual([{ topicId: ownerTopic.id, trigger: 'schedule', userId: DEFAULT_USER_ID }]);
   });
 });

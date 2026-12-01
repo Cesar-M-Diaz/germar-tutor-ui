@@ -112,6 +112,14 @@ export async function listRuns(limit = 20): Promise<GenerationRun[]> {
   return data.runs ?? [];
 }
 
+/**
+ * Cancels a queued or running generation. Throws GenerationApiError 404 (not found) or
+ * 409 (already finished), with the server's message.
+ */
+export async function cancelRun(runId: string): Promise<void> {
+  await send('POST', `/runs/${encodeURIComponent(runId)}/cancel`);
+}
+
 export async function getSettings(): Promise<GenerationSettings> {
   const res = await send('GET', '/settings');
   return (await res.json()) as GenerationSettings;

@@ -6,10 +6,15 @@ import {
   type GenerationTopic,
   type RunGenerationResult,
 } from '../../../src/types/generation';
+import { DEFAULT_USER_ID } from '../../../src/lib/auth/user';
 import { openDatabase } from '../../../src/lib/database';
 import { createTopic, deleteTopic } from '../../../src/lib/generator/topics';
 import {
   createQueue,
+  DailyManualLimitError,
+  MAX_MANUAL_RUNS_PER_DAY,
+  pickNextJob,
+  RunQueueFullError,
   TopicBusyError,
   TopicNotFoundError,
   toShortError,
@@ -19,6 +24,7 @@ import {
   AlreadyScheduledError,
   appendRunLog,
   capRunLog,
+  countManualRunsOn,
   createRun,
   finishRun,
   formatLogLine,
@@ -408,5 +414,192 @@ describe('runs', () => {
     const manual = createRun(db, { topic: topicRef(historia), trigger: 'manual', sessionDate: '2026-06-15' });
     finishRun(db, manual.id, { status: 'error', error: 'fallo' });
     expect(getScheduledTopicIds(db, '2026-06-15').has(historia.id)).toBe(false);
+  });
+
+  it('counts a user\'s manual runs of a session day, whatever their status, and no scheduled ones', () => {
+    createRun(db, { topic: topicRef(), trigger: 'manual', sessionDate: '2026-06-15' });
+    const failed = createRun(db, { topic: topicRef(), trigger: 'manual', sessionDate: '2026-06-15' });
+    finishRun(db, failed.id, { status: 'error', error: 'fallo' });
+    createRun(db, { topic: topicRef(historia), trigger: 'schedule', sessionDate: '2026-06-15' });
+    createRun(db, { topic: topicRef(), trigger: 'manual', sessionDate: '2026-06-14' });
+    createRun(db, { topic: topicRef(), trigger: 'manual', sessionDate: '2026-06-15', userId: 'alice@example.com' });
+
+    expect(countManualRunsOn(db, '2026-06-15', DEFAULT_USER_ID)).toBe(2);
+    expect(countManualRunsOn(db, '2026-06-15', 'alice@example.com')).toBe(1);
+  });
+});
+
+describe('pickNextJob', () => {
+  type Job = { userId: string; label: string };
+  const isOwner = (userId: string) => userId === DEFAULT_USER_ID;
+  const job = (userId: string, label: string): Job => ({ userId, label });
+
+  /** Labels in the order the queue would run the jobs (each pick is recorded as served). */
+  function order(pending: Job[]): string[] {
+    const waiting = [...pending];
+    const served = new Map<string, number>();
+    const labels: string[] = [];
+    while (waiting.length > 0) {
+      const [next] = waiting.splice(pickNextJob(waiting, served, isOwner), 1);
+      served.set(next.userId, labels.length + 1);
+      labels.push(next.label);
+    }
+    return labels;
+  }
+
+  it('returns -1 when nothing is pending', () => {
+    expect(pickNextJob([], new Map(), isOwner)).toBe(-1);
+  });
+
+  it('serves the owner first, and the owner\'s oldest job', () => {
+    const pending = [job('alice', 'a1'), job('bob', 'b1'), job(DEFAULT_USER_ID, 'o1'), job(DEFAULT_USER_ID, 'o2')];
+
+    expect(pickNextJob(pending, new Map([[DEFAULT_USER_ID, 9]]), isOwner)).toBe(2);
+    expect(order(pending)).toEqual(['o1', 'o2', 'a1', 'b1']);
+  });
+
+  it('gives the turn to the user served least recently, and runs that user\'s oldest job', () => {
+    const pending = [job('alice', 'a1'), job('alice', 'a2'), job('bob', 'b1')];
+
+    expect(pending[pickNextJob(pending, new Map([['alice', 4], ['bob', 2]]), isOwner)].label).toBe('b1');
+    // Nobody served yet: the job that arrived first goes.
+    expect(pending[pickNextJob(pending, new Map(), isOwner)].label).toBe('a1');
+  });
+
+  it('keeps FIFO order within one user', () => {
+    expect(order([job('alice', 'a1'), job('alice', 'a2'), job('alice', 'a3')])).toEqual(['a1', 'a2', 'a3']);
+  });
+
+  it('alternates between users when one of them has a backlog', () => {
+    const pending = [job('alice', 'a1'), job('alice', 'a2'), job('alice', 'a3'), job('bob', 'b1'), job('bob', 'b2')];
+
+    expect(order(pending)).toEqual(['a1', 'b1', 'a2', 'b2', 'a3']);
+  });
+});
+
+describe('fair order, per-user caps and the run deadline', () => {
+  const ALICE = 'alice@example.com';
+
+  it('runs the owner\'s queued run before the queued runs of other users', async () => {
+    const aliceFirst = createTopic(db, { name: 'Alicia uno', days: [1] }, ALICE);
+    const aliceSecond = createTopic(db, { name: 'Alicia dos', days: [1] }, ALICE);
+    const started: string[] = [];
+    const queue = makeQueue(async (input) => {
+      started.push(input.topic.name);
+      return RESULT;
+    });
+
+    queue.enqueueRun({ topicId: aliceFirst.id, trigger: 'manual', userId: ALICE });
+    queue.enqueueRun({ topicId: aliceSecond.id, trigger: 'manual', userId: ALICE });
+    queue.enqueueRun({ topicId: ia.id, trigger: 'manual' });
+    await queue.whenIdle();
+
+    expect(started).toEqual(['Alicia uno', ia.name, 'Alicia dos']);
+  });
+
+  it('refuses a fourth run of one user until a slot frees, without affecting other users', async () => {
+    const gate = deferred<RunGenerationResult>();
+    const queue = makeQueue(() => gate.promise);
+    const ciencia = createTopic(db, { name: 'Ciencia', days: [1] });
+    const arte = createTopic(db, { name: 'Arte', days: [1] });
+    const aliceTopic = createTopic(db, { name: 'Alicia', days: [1] }, ALICE);
+
+    const running = queue.enqueueRun({ topicId: ia.id, trigger: 'manual' });
+    const queued = queue.enqueueRun({ topicId: historia.id, trigger: 'manual' });
+    queue.enqueueRun({ topicId: ciencia.id, trigger: 'manual' });
+
+    expect(() => queue.enqueueRun({ topicId: arte.id, trigger: 'manual' })).toThrow(RunQueueFullError);
+    expect(() => queue.enqueueRun({ topicId: arte.id, trigger: 'schedule' })).toThrow(RunQueueFullError);
+    expect(getRunningRun(db, arte.id)).toBeNull();
+    expect(() => queue.enqueueRun({ topicId: aliceTopic.id, trigger: 'manual', userId: ALICE })).not.toThrow();
+
+    // Cancelling a queued run frees its slot at once.
+    expect(queue.cancelRun(queued.id)).toBe(true);
+    expect(() => queue.enqueueRun({ topicId: arte.id, trigger: 'manual' })).not.toThrow();
+
+    gate.resolve(RESULT);
+    await queue.whenIdle();
+    expect(getRun(running.id).status).toBe('success');
+  });
+
+  it('refuses a manual run after the daily maximum, while scheduled runs still go through', async () => {
+    for (let i = 0; i < MAX_MANUAL_RUNS_PER_DAY; i += 1) {
+      const run = createRun(db, { topic: topicRef(), trigger: 'manual', sessionDate: '2026-06-15' });
+      finishRun(db, run.id, { status: 'error', error: 'fallo' });
+    }
+    const queue = makeQueue(async () => RESULT);
+
+    expect(() => queue.enqueueRun({ topicId: historia.id, trigger: 'manual' })).toThrow(DailyManualLimitError);
+    expect(() => queue.enqueueRun({ topicId: historia.id, trigger: 'schedule' })).not.toThrow();
+    await queue.whenIdle();
+  });
+
+  it('ends a run that passes its deadline as an error with the timeout message, and aborts it', async () => {
+    const runner = vi.fn<GenerationRunner>(
+      (input) =>
+        new Promise<RunGenerationResult>((_resolve, reject) => {
+          input.signal?.addEventListener('abort', () => reject(new Error('aborted')));
+        }),
+    );
+    const queue = createQueue({ getDb: () => db, runner, now: () => NOW, logger: silentLogger, maxRunMs: 20 });
+
+    const run = queue.enqueueRun({ topicId: ia.id, trigger: 'manual' });
+    await queue.whenIdle();
+
+    expect(getRun(run.id)).toMatchObject({ status: 'error', error: 'Tiempo máximo superado (20 min)', step: null });
+    expect(runner.mock.calls[0][0].signal?.aborted).toBe(true);
+  });
+
+  it('starts the next run after one that timed out', async () => {
+    const runner = vi.fn<GenerationRunner>((input) =>
+      input.topic.name === ia.name
+        ? new Promise<RunGenerationResult>((_resolve, reject) => {
+            input.signal?.addEventListener('abort', () => reject(new Error('aborted')));
+          })
+        : Promise.resolve(RESULT),
+    );
+    const queue = createQueue({ getDb: () => db, runner, now: () => NOW, logger: silentLogger, maxRunMs: 20 });
+
+    const slow = queue.enqueueRun({ topicId: ia.id, trigger: 'manual' });
+    const next = queue.enqueueRun({ topicId: historia.id, trigger: 'manual' });
+    await queue.whenIdle();
+
+    expect(getRun(slow.id)).toMatchObject({ status: 'error', error: 'Tiempo máximo superado (20 min)' });
+    expect(getRun(next.id)).toMatchObject({ status: 'success' });
+  });
+
+  it('records a user cancel as Cancelado even when the deadline is far away', async () => {
+    const runner = vi.fn<GenerationRunner>(
+      (input) =>
+        new Promise<RunGenerationResult>((_resolve, reject) => {
+          input.signal?.addEventListener('abort', () => reject(new Error('aborted')));
+        }),
+    );
+    const queue = createQueue({ getDb: () => db, runner, now: () => NOW, logger: silentLogger, maxRunMs: 60_000 });
+
+    const run = queue.enqueueRun({ topicId: ia.id, trigger: 'manual' });
+    await vi.waitFor(() => expect(runner).toHaveBeenCalledTimes(1));
+    expect(queue.cancelRun(run.id)).toBe(true);
+    await queue.whenIdle();
+
+    expect(getRun(run.id)).toMatchObject({ status: 'error', error: 'Cancelado' });
+  });
+
+  it('arms the deadline timer when the run starts and clears it when the run ends', async () => {
+    vi.useFakeTimers();
+    try {
+      const gate = deferred<RunGenerationResult>();
+      const queue = createQueue({ getDb: () => db, runner: () => gate.promise, now: () => NOW, logger: silentLogger });
+
+      const run = queue.enqueueRun({ topicId: ia.id, trigger: 'manual' });
+      expect(vi.getTimerCount()).toBe(1);
+
+      gate.resolve(RESULT);
+      await queue.whenIdle();
+      expect(getRun(run.id).status).toBe('success');
+      expect(vi.getTimerCount()).toBe(0);
+    } finally {
+      vi.useRealTimers();
+    }
   });
 });

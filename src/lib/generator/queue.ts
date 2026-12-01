@@ -5,20 +5,33 @@ import type {
   RunGenerationInput,
   RunGenerationResult,
 } from '../../types/generation';
-import { DEFAULT_USER_ID } from '../auth/user';
+import { DEFAULT_USER_ID, isOwnerUser } from '../auth/user';
 import { getDb } from '../database';
 import { getUserPreferences } from '../preferences';
 import { getTopic } from './topics';
 import { getGenerationSettings, sessionDateFor } from './settings';
 import {
   appendRunLog,
+  countManualRunsOn,
   createRun,
   finishRun,
   getRunningRun,
   recoverInterruptedRuns,
+  RUN_CANCELLED_ERROR,
+  RUN_TIMEOUT_ERROR,
   setRunStep,
   type FinishRunInput,
 } from './runs';
+
+/** Runs one user may have queued or running at the same time (RunQueueFullError beyond it). */
+export const MAX_ACTIVE_RUNS_PER_USER = 3;
+/**
+ * Manual runs one user may request per session day, failed or cancelled ones included
+ * (DailyManualLimitError beyond it). Scheduled runs do not count.
+ */
+export const MAX_MANUAL_RUNS_PER_DAY = 10;
+/** A run is aborted this long after it starts (queued time does not count). */
+export const MAX_RUN_MS = 20 * 60_000;
 
 /** The topic does not exist (or was deleted). The API responds 404. */
 export class TopicNotFoundError extends Error {
@@ -42,6 +55,39 @@ export class TopicBusyError extends Error {
   }
 }
 
+/** The user already has MAX_ACTIVE_RUNS_PER_USER runs queued or running. The API responds 429. */
+export class RunQueueFullError extends Error {
+  readonly limit: number;
+
+  constructor(limit: number) {
+    super(`A user can have at most ${limit} runs queued or running`);
+    this.name = 'RunQueueFullError';
+    this.limit = limit;
+  }
+}
+
+/** The user already requested MAX_MANUAL_RUNS_PER_DAY manual runs today. The API responds 429. */
+export class DailyManualLimitError extends Error {
+  readonly limit: number;
+
+  constructor(limit: number) {
+    super(`A user can request at most ${limit} manual runs per day`);
+    this.name = 'DailyManualLimitError';
+    this.limit = limit;
+  }
+}
+
+/** Abort reason of a run that passed its deadline, so the deadline is told apart from a user cancel. */
+export class RunDeadlineError extends Error {
+  readonly maxRunMs: number;
+
+  constructor(maxRunMs: number) {
+    super(`The run exceeded its ${maxRunMs} ms deadline`);
+    this.name = 'RunDeadlineError';
+    this.maxRunMs = maxRunMs;
+  }
+}
+
 export type GenerationRunner = (input: RunGenerationInput) => Promise<RunGenerationResult>;
 
 export interface EnqueueRunInput {
@@ -60,10 +106,18 @@ export interface GenerationQueueOptions {
   runner: GenerationRunner;
   now?: () => Date;
   logger?: GenerationLogger;
+  /** Deadline of one run, counted from its start (defaults to MAX_RUN_MS; tests inject a short one). */
+  maxRunMs?: number;
+  /** Owners are served before other users (defaults to isOwnerUser). */
+  isOwner?: (userId: string) => boolean;
 }
 
 export interface GenerationQueue {
-  /** Creates the run (status 'running', step NULL) and processes it in the background. */
+  /**
+   * Creates the run (status 'running', step NULL) and processes it in the background.
+   * Throws, without creating anything: TopicNotFoundError, TopicBusyError (manual runs),
+   * DailyManualLimitError (manual runs) or RunQueueFullError.
+   */
   enqueueRun(input: EnqueueRunInput): GenerationRun;
   /** Removes a pending run or aborts the one in progress. False if it is not in the queue. */
   cancelRun(runId: string): boolean;
@@ -96,6 +150,29 @@ export function toShortError(err: unknown): string {
   return text.length > SHORT_ERROR_MAX_CHARS ? `${text.slice(0, SHORT_ERROR_MAX_CHARS - 1)}…` : text;
 }
 
+/**
+ * Index in `pending` (arrival order) of the job to run next, or -1 when nothing is pending.
+ * The owner's oldest job goes first. Otherwise the user served least recently takes the
+ * turn, and that user's oldest job runs. `lastServed` maps a user to the sequence number of
+ * their last served job; a user missing from it was never served, so counts as least recent.
+ * Ties go to the job that arrived first.
+ */
+export function pickNextJob<T extends { userId: string }>(
+  pending: readonly T[],
+  lastServed: ReadonlyMap<string, number>,
+  isOwner: (userId: string) => boolean,
+): number {
+  if (pending.length === 0) return -1;
+  const ownerJob = pending.findIndex((job) => isOwner(job.userId));
+  if (ownerJob !== -1) return ownerJob;
+  let best = 0;
+  for (let index = 1; index < pending.length; index += 1) {
+    const bestServed = lastServed.get(pending[best].userId) ?? 0;
+    if ((lastServed.get(pending[index].userId) ?? 0) < bestServed) best = index;
+  }
+  return best;
+}
+
 interface Job {
   runId: string;
   userId: string;
@@ -104,15 +181,26 @@ interface Job {
   controller: AbortController;
 }
 
+/** Error recorded for a run whose signal was aborted: the deadline, or else a user cancel. */
+function abortedRunError(job: Job): string {
+  return job.controller.signal.reason instanceof RunDeadlineError ? RUN_TIMEOUT_ERROR : RUN_CANCELLED_ERROR;
+}
+
 /**
- * FIFO queue with one run at a time. Runs are processed in the background; the
- * caller receives the run immediately. An error in one run never stops the queue.
+ * Queue with one run at a time. The caller receives the run at once; it is processed in
+ * the background, and the next run is picked by pickNextJob (owner first, then turns
+ * between users). Each user has at most MAX_ACTIVE_RUNS_PER_USER runs queued or running.
+ * Each run has a deadline of maxRunMs from its start. An error in one run never stops the queue.
  */
 export function createQueue(options: GenerationQueueOptions): GenerationQueue {
   const { getDb, runner } = options;
   const now = options.now ?? (() => new Date());
   const logger: GenerationLogger = options.logger ?? console;
+  const maxRunMs = options.maxRunMs ?? MAX_RUN_MS;
+  const isOwner = options.isOwner ?? isOwnerUser;
   const pending: Job[] = [];
+  const lastServed = new Map<string, number>();
+  let servedCount = 0;
   let active: Job | null = null;
   let draining: Promise<void> | null = null;
 
@@ -134,6 +222,12 @@ export function createQueue(options: GenerationQueueOptions): GenerationQueue {
 
   async function runJob(job: Job): Promise<void> {
     active = job;
+    // The deadline starts with the run and is cleared when the run ends, whatever the outcome.
+    const deadline = setTimeout(() => {
+      logger.info(`[generator] run ${job.runId} reached its ${maxRunMs} ms deadline and is aborted`);
+      job.controller.abort(new RunDeadlineError(maxRunMs));
+    }, maxRunMs);
+    deadline.unref();
     try {
       const db = getDb();
       const topic = getTopic(db, job.topicId, job.userId);
@@ -160,26 +254,45 @@ export function createQueue(options: GenerationQueueOptions): GenerationQueue {
       });
 
       if (job.controller.signal.aborted) {
-        recordFinish(job.runId, { status: 'error', error: 'Cancelado' });
+        recordFinish(job.runId, { status: 'error', error: abortedRunError(job) });
         return;
       }
       recordFinish(job.runId, { status: 'success', sessionTopic: result.sessionTopic });
       logger.info(`[generator] "${topic.name}" finished as ${result.sessionTopic}`);
     } catch (err) {
       if (job.controller.signal.aborted) {
-        recordFinish(job.runId, { status: 'error', error: 'Cancelado' });
+        recordFinish(job.runId, { status: 'error', error: abortedRunError(job) });
       } else {
         logger.error(`[generator] run ${job.runId} failed`, err);
         recordFinish(job.runId, { status: 'error', error: toShortError(err) });
       }
     } finally {
+      clearTimeout(deadline);
       active = null;
     }
   }
 
+  /** Takes the next job (see pickNextJob) and records that its user was served. */
+  function takeNext(): Job | undefined {
+    const index = pickNextJob(pending, lastServed, isOwner);
+    if (index === -1) return undefined;
+    const [job] = pending.splice(index, 1);
+    servedCount += 1;
+    lastServed.set(job.userId, servedCount);
+    return job;
+  }
+
+  /** Runs of the user that are queued or in progress (the per-user cap counts them). */
+  function activeRunsOf(userId: string): number {
+    let count = active?.userId === userId ? 1 : 0;
+    for (const job of pending) {
+      if (job.userId === userId) count += 1;
+    }
+    return count;
+  }
+
   async function drain(): Promise<void> {
-    while (pending.length > 0) {
-      const job = pending.shift() as Job;
+    for (let job = takeNext(); job; job = takeNext()) {
       await runJob(job);
     }
   }
@@ -202,6 +315,13 @@ export function createQueue(options: GenerationQueueOptions): GenerationQueue {
 
     const settings = getGenerationSettings(db, userId);
     const sessionDate = sessionDateFor(now(), settings.timezone);
+    if (trigger === 'manual' && countManualRunsOn(db, sessionDate, userId) >= MAX_MANUAL_RUNS_PER_DAY) {
+      throw new DailyManualLimitError(MAX_MANUAL_RUNS_PER_DAY);
+    }
+    if (activeRunsOf(userId) >= MAX_ACTIVE_RUNS_PER_USER) {
+      throw new RunQueueFullError(MAX_ACTIVE_RUNS_PER_USER);
+    }
+
     const run = createRun(db, { topic, trigger, sessionDate, userId });
     pending.push({ runId: run.id, userId, topicId, sessionDate, controller: new AbortController() });
     kick();
@@ -213,11 +333,12 @@ export function createQueue(options: GenerationQueueOptions): GenerationQueue {
     if (queuedAt !== -1) {
       const [job] = pending.splice(queuedAt, 1);
       job.controller.abort();
-      recordFinish(runId, { status: 'error', error: 'Cancelado' });
+      recordFinish(runId, { status: 'error', error: RUN_CANCELLED_ERROR });
       return true;
     }
     const current = active;
     if (current && current.runId === runId) {
+      // The run is recorded as finished when the pipeline notices the abort.
       current.controller.abort();
       return true;
     }

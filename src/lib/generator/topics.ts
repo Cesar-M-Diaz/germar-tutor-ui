@@ -6,6 +6,8 @@ import { DEFAULT_USER_ID } from '../auth/user';
 /** Maximum lengths (Unicode characters) of the name and the instructions. */
 export const TOPIC_NAME_MAX = 80;
 export const TOPIC_INSTRUCTIONS_MAX = 2000;
+/** Topics one user may create (the API responds 409 beyond it). */
+export const MAX_TOPICS_PER_USER = 20;
 
 /** Charset that sessions.ts requires for the feed file names. */
 export const SLUG_PATTERN = /^[a-z0-9-]{1,60}$/;
@@ -23,6 +25,17 @@ export class TopicValidationError extends Error {
     super(message);
     this.name = 'TopicValidationError';
     this.field = field;
+  }
+}
+
+/** The user already has MAX_TOPICS_PER_USER topics. The API responds 409. */
+export class TopicLimitError extends Error {
+  readonly limit: number;
+
+  constructor(limit: number) {
+    super(`A user can have at most ${limit} topics`);
+    this.name = 'TopicLimitError';
+    this.limit = limit;
   }
 }
 
@@ -178,10 +191,18 @@ export function getTopic(
   return row ? toTopic(row) : null;
 }
 
+function countTopics(db: DatabaseType, userId: string): number {
+  const row = db.prepare('SELECT COUNT(*) AS n FROM generation_topics WHERE user_id = ?').get(userId) as {
+    n: number;
+  };
+  return row.n;
+}
+
 /**
  * Creates a topic for the user. `name` and `days` are required; `instructions` defaults
  * to '' and `enabled` to true when omitted. The slug is fixed here and does not change
- * when the topic is renamed. Throws TopicValidationError if any field is invalid.
+ * when the topic is renamed. Throws TopicValidationError if any field is invalid, and
+ * TopicLimitError when the user already has MAX_TOPICS_PER_USER topics.
  */
 export function createTopic(
   db: DatabaseType,
@@ -192,6 +213,7 @@ export function createTopic(
   const instructions = parseInstructions(input.instructions);
   const days = parseDays(input.days);
   const enabled = input.enabled === undefined ? true : parseEnabled(input.enabled);
+  if (countTopics(db, userId) >= MAX_TOPICS_PER_USER) throw new TopicLimitError(MAX_TOPICS_PER_USER);
   const now = Date.now();
   const topic: GenerationTopic = {
     id: uuidv4(),
