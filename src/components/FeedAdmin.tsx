@@ -31,7 +31,7 @@ import { paginate } from '../lib/pagination';
 
 interface Props {
   initialReport: FeedReport;
-  /** Idioma base de la interfaz; por defecto español. */
+  /** Base language of the UI; defaults to Spanish. */
   lang?: BaseLanguage;
 }
 
@@ -50,9 +50,9 @@ const CRITICAL_ISSUES: ReadonlySet<IssueCode> = new Set(['no-text', 'no-audio'])
 const PAGE_SIZE = 10;
 
 /**
- * Microcopy y etiquetas de las filas de restos que el diccionario compartido
- * (src/lib/i18n.ts, otro carril) aún no expone. Bilingüe para no dejar la
- * página de mantenimiento a medias.
+ * Microcopy and labels for the leftover rows that the shared dictionary
+ * (src/lib/i18n.ts, another workstream) does not expose yet. Bilingual so the
+ * maintenance page is not left half-done.
  */
 const COPY: Record<
   BaseLanguage,

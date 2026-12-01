@@ -1,10 +1,10 @@
-# Rediseño del panel de IA — Implementation Plan
+# Redesign of the AI panel — Implementation Plan
 
 > **For agentic workers:** REQUIRED SUB-SKILL: Use superpowers:subagent-driven-development (recommended) or superpowers:executing-plans to implement this plan task-by-task. Steps use checkbox (`- [ ]`) syntax for tracking.
 
-**Goal:** Mover el control del asistente de IA al header global, convertir el drawer en un panel lateral que empuje el contenido, y corregir el despliegue del selector de modelo.
+**Goal:** Move the AI assistant control to the global header, turn the drawer into a side panel that pushes the content, and fix the direction in which the model selector dropdown opens.
 
-**Architecture:** Se crea un componente React padre `SessionLayout` que centraliza el estado de drawer, provider y modelo. Este componente se monta en la página `[topic].astro` y renderiza el lector bilingüe y el panel lateral. El header se modifica para incluir `StudyHeaderControls`, que contiene el selector de modelo y el botón del asistente. El `ModelSelector` se ajusta para abrir hacia abajo.
+**Architecture:** A parent React component `SessionLayout` is created that centralizes the state of the drawer, provider and model. This component is mounted in the `[topic].astro` page and renders the bilingual reader and the side panel. The header is modified to include `StudyHeaderControls`, which contains the model selector and the assistant button. The `ModelSelector` is adjusted to open downward.
 
 **Tech Stack:** Astro 6 SSR, React 19 islands, Tailwind CSS v4, TypeScript.
 
@@ -14,13 +14,13 @@
 
 | File | Responsibility |
 |------|----------------|
-| `src/components/SessionLayout.tsx` | Nuevo. Estado global del drawer/provider/modelo. Renderiza lector + panel lateral. |
-| `src/components/StudyHeaderControls.tsx` | Nuevo. Botón del asistente + `ModelSelector` para el header. |
-| `src/components/StudySession.tsx` | Modificar. Ya no renderiza botón ni selector; recibe callbacks y estado por props. |
-| `src/components/StudyDrawer.tsx` | Modificar. Deja de ser overlay fijo; es panel lateral flex con `h-full`. |
-| `src/components/ModelSelector.tsx` | Modificar. Dropdown abre hacia abajo (`top-full mt-1`). |
-| `src/layouts/Layout.astro` | Modificar. Incluye `StudyHeaderControls` solo en la página de sesión vía propiedad `showStudyControls`. |
-| `src/pages/session/[date]/[topic].astro` | Modificar. Usa `SessionLayout` en lugar de montar `StudySession` directamente. |
+| `src/components/SessionLayout.tsx` | New. Global state of the drawer/provider/model. Renders reader + side panel. |
+| `src/components/StudyHeaderControls.tsx` | New. Assistant button + `ModelSelector` for the header. |
+| `src/components/StudySession.tsx` | Modify. No longer renders the button or the selector; receives callbacks and state via props. |
+| `src/components/StudyDrawer.tsx` | Modify. No longer a fixed overlay; it is a flex side panel with `h-full`. |
+| `src/components/ModelSelector.tsx` | Modify. Dropdown opens downward (`top-full mt-1`). |
+| `src/layouts/Layout.astro` | Modify. Includes `StudyHeaderControls` only on the session page, via the `showStudyControls` prop. |
+| `src/pages/session/[date]/[topic].astro` | Modify. Uses `SessionLayout` instead of mounting `StudySession` directly. |
 
 ---
 
@@ -867,11 +867,11 @@ git commit -m "feat: move AI controls to header and convert drawer to side panel
 
 ## Spec coverage check
 
-- Botón y selector en header → Task 2, Task 8.
-- Panel lateral en lugar de overlay → Task 4, Task 8.
-- Contenedor flex de sesión → Task 1/Task 8.
-- Selector abre hacia abajo → Task 5.
-- Audio no compite con drawer → Task 4.
+- Button and model selector in header → Task 2, Task 8.
+- Side panel instead of overlay → Task 4, Task 8.
+- Session flex container → Task 1/Task 8.
+- Model selector opens downward → Task 5.
+- Audio does not compete with the drawer → Task 4.
 
 ## Placeholder scan
 

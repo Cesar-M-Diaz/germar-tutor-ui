@@ -5,13 +5,13 @@ import { formatShortWeekday, formatWeekday, t } from '../lib/i18n';
 
 interface Props {
   initialStats: Stats;
-  /** Idioma base de la interfaz; por defecto español para no romper llamadas antiguas. */
+  /** Base language of the UI; defaults to Spanish so older callers keep working. */
   lang?: BaseLanguage;
 }
 
 /**
- * Dos etiquetas que el diccionario compartido (src/lib/i18n.ts, otro carril) aún
- * no expone. Se mantienen bilingües aquí para que la telemetría no quede a medias.
+ * Two labels that the shared dictionary (src/lib/i18n.ts, another workstream)
+ * does not expose yet. Kept bilingual here so the telemetry is not left half-done.
  */
 const COPY: Record<BaseLanguage, { panel: string; reviews: string }> = {
   es: { panel: 'Estadísticas', reviews: 'Repasos' },
@@ -31,14 +31,14 @@ function localDayKey(d: Date): string {
 }
 
 /**
- * Semana en curso (lunes → domingo) cruzada con la actividad de los últimos 7
- * días. Los días futuros aún no tienen datos: se pintan apagados.
+ * Current week (Monday → Sunday) crossed with the last 7 days of activity.
+ * Future days have no data yet, so they are drawn dimmed.
  */
 function buildWeekGrid(last7: DayActivity[], now: number): WeekCell[] {
   const byDay = new Map(last7.map((d) => [d.day, d]));
   const today = new Date(now);
   const todayKey = localDayKey(today);
-  const offset = (today.getDay() + 6) % 7; // 0 = lunes
+  const offset = (today.getDay() + 6) % 7; // 0 = Monday
   const monday = new Date(today);
   monday.setDate(today.getDate() - offset);
 
@@ -67,7 +67,7 @@ export function StatsPanel({ initialStats, lang = 'es' }: Props) {
     if (res.ok) setStats(await res.json());
   }, []);
 
-  // Refresca cuando el PracticeDeck completa un repaso (evento custom).
+  // Refreshes when the PracticeDeck completes a review (custom event).
   useEffect(() => {
     const handler = () => refresh();
     window.addEventListener('practice:activity', handler);
@@ -91,7 +91,7 @@ export function StatsPanel({ initialStats, lang = 'es' }: Props) {
       </header>
 
       <div className="p-4 sm:p-5">
-        {/* Racha */}
+        {/* Streak */}
         <div className="flex items-baseline justify-between gap-2">
           <span className="font-mono text-[10px] uppercase tracking-[0.16em] text-[var(--bh-muted)]">
             {t(lang, 'practice.streak')}
@@ -113,7 +113,7 @@ export function StatsPanel({ initialStats, lang = 'es' }: Props) {
           </span>
         </div>
 
-        {/* Matriz LED de la semana en curso (lunes → domingo). */}
+        {/* LED matrix of the current week (Monday → Sunday). */}
         <div className="mt-6">
           <div className="grid grid-cols-7 gap-1" role="list">
             {week.map((cell) => {
@@ -147,7 +147,7 @@ export function StatsPanel({ initialStats, lang = 'es' }: Props) {
           </div>
         </div>
 
-        {/* Totales */}
+        {/* Totals */}
         <dl className="mt-6 grid grid-cols-2 gap-3 border-t border-[var(--bh-border)] pt-4">
           <div>
             <dt className="font-mono text-[10px] uppercase tracking-[0.14em] text-[var(--bh-muted)]">

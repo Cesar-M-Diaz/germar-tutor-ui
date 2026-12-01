@@ -1,22 +1,22 @@
-## Qué cambia
+## What changes
 
-<!-- Qué hace este PR y por qué, en pocas líneas. -->
+<!-- What this PR does and why, in a few lines. -->
 
-## Diagrama
+## Diagram
 
 <!--
-Obligatorio (AGENTS.md → Pull requests): un diagrama Mermaid de lo que modifica este PR.
-Muestra solo las piezas que toca y cómo se conectan, y marca lo nuevo o cambiado.
-Escríbelo debajo, fuera de este comentario: un diagrama dentro de un comentario no cuenta para el check.
-Ejemplos: los diagramas de ARCHITECTURE.md. Sintaxis: https://mermaid.js.org/syntax/flowchart.html
-PRs triviales (erratas, subir dependencias): en lugar del diagrama, etiqueta `sin-diagrama`.
+Required (AGENTS.md → Pull requests): a Mermaid diagram of what this PR changes.
+It shows only the pieces it touches and how they connect, and marks what is new or changed.
+Write it below, outside this comment: a diagram inside a comment does not count for the check.
+Examples: the diagrams in ARCHITECTURE.md. Syntax: https://mermaid.js.org/syntax/flowchart.html
+Trivial PRs (typos, dependency bumps): add the `no-diagram` label instead of a diagram.
 -->
 
-## Arquitectura
+## Architecture
 
-- [ ] No cambia la arquitectura
-- [ ] Cambia la arquitectura (módulos, flujos, esquema de DB, auth, servicios externos, deploy) y actualiza `ARCHITECTURE.md`
+- [ ] This PR does not change the architecture
+- [ ] This PR changes the architecture (modules, flows, DB schema, auth, external services, deploy) and updates `ARCHITECTURE.md`
 
-## Cómo se probó
+## How it was tested
 
-<!-- npm test, npx astro check, e2e, QA manual… -->
+<!-- npm test, npx astro check, e2e, manual QA… -->

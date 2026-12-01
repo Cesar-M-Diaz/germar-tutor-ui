@@ -13,8 +13,8 @@ export interface ProviderConfig {
   /** Declares the reasoning serialization format; defaults to `openaiCompatible`. */
   reasoningSerialization?: ReasoningSerialization;
   /**
-   * Cabecera que exige el proveedor con un ID de sesión estable por conversación
-   * (p. ej. OpenCode Go: `x-opencode-session`). Sin ella responde 400.
+   * Header the provider requires, with a stable session ID per conversation
+   * (e.g. OpenCode Go: `x-opencode-session`). Without it, it responds 400.
    */
   sessionHeader?: string;
 }
@@ -24,7 +24,7 @@ export interface ProvidersConfigFile {
   defaultProvider: string;
 }
 
-/** De dónde sale la key efectiva: la guardada desde la UI (BD) gana sobre la variable de entorno. */
+/** Where the effective key comes from: the one saved from the UI (DB) takes precedence over the environment variable. */
 export type KeySource = 'db' | 'env';
 
 export interface AvailableProvider {
@@ -33,15 +33,15 @@ export interface AvailableProvider {
   source: KeySource;
 }
 
-/** Qué es una entrada del catálogo de Ajustes: un proveedor de IA o un servicio no LLM (p. ej. búsqueda web). */
+/** What a Settings catalog entry is: an AI provider or a non-LLM service (e.g. web search). */
 export type SettingsEntryKind = 'provider' | 'service';
 
-/** Entrada del catálogo de Ajustes. Nunca incluye la key, solo su pista (últimos 4 caracteres). */
+/** Settings catalog entry. Never includes the key, only its hint (last 4 characters). */
 export interface ProviderSettingsEntry {
   id: string;
   name: string;
   kind: SettingsEntryKind;
-  /** Para qué se usa, en una frase; null si no hay nada que añadir. */
+  /** What it is used for, in one sentence; null if there is nothing to add. */
   description: string | null;
   configurable: boolean;
   hasKey: boolean;
@@ -50,14 +50,14 @@ export interface ProviderSettingsEntry {
   updatedAt: number | null;
 }
 
-/** Fila de provider_credentials sin el secreto cifrado. */
+/** A provider_credentials row without the encrypted secret. */
 export interface ProviderCredentialSummary {
   provider_id: string;
   key_hint: string | null;
   updated_at: number;
 }
 
-/** Categoría sanitizada de un fallo al probar un proveedor (nunca el cuerpo crudo). */
+/** Sanitized category of a failure when testing a provider (never the raw body). */
 export type ProviderErrorCategory = 'auth' | 'rate_limit' | 'network' | 'no_models' | 'unknown';
 
 export interface ProviderTestResult {

@@ -10,7 +10,7 @@ import { getDb, resetDb } from '../../src/lib/database';
 const SECRET = 'secreto';
 const DAY = 24 * 60 * 60 * 1000;
 const USER = { email: 'alumno@example.com', name: 'Alumno Ejemplo', picture: 'https://lh3.example.com/a.png' };
-/** Variables que controlan el acceso: se limpian antes y después de cada test. */
+/** Variables that control access: cleared before and after each test. */
 const AUTH_ENV = [
   'APP_PASSWORD',
   'APP_USER',
@@ -35,7 +35,7 @@ function reqTo(pathAndQuery: string): Request {
 
 const ok = () => Promise.resolve(new Response('contenido', { status: 200 }));
 
-/** Cookies de Astro mínimas (get/set/delete) que registran las escrituras. */
+/** Minimal Astro cookies (get/set/delete) that record the writes. */
 function cookieJar(initial: Record<string, string> = {}) {
   const values = new Map(Object.entries(initial));
   const sets: { name: string; value: string; options: Record<string, unknown> }[] = [];
@@ -57,7 +57,7 @@ function cookieJar(initial: Record<string, string> = {}) {
   };
 }
 
-/** Contexto mínimo del middleware en modo 'google': request, cookies y locals. */
+/** Minimal middleware context in 'google' mode: request, cookies and locals. */
 function googleContext(pathAndQuery: string, cookies = cookieJar()) {
   return { request: reqTo(pathAndQuery), cookies, locals: {} as Record<string, unknown> } as any;
 }
@@ -163,7 +163,7 @@ describe('onRequest', () => {
 });
 
 describe('exposure warning (no APP_PASSWORD)', () => {
-  // El aviso es de una sola vez por proceso: cada test carga un módulo fresco.
+  // The warning is shown only once per process: each test loads a fresh module.
   async function freshOnRequest() {
     vi.resetModules();
     const mod = await import('../../src/middleware');
@@ -244,7 +244,7 @@ describe('google mode', () => {
 
   it('lets Vite dev paths through outside production only', async () => {
     const next = vi.fn(ok);
-    // vitest usa NODE_ENV=test, que cuenta como desarrollo.
+    // vitest uses NODE_ENV=test, which counts as development.
     for (const pathname of ['/@vite/client', '/src/components/x.tsx']) {
       const res = (await onRequest(googleContext(pathname), next as any)) as Response;
       expect(res.status).toBe(200);
@@ -292,7 +292,7 @@ describe('google mode', () => {
     const res = (await onRequest(context, next as any)) as Response;
     expect(res.status).toBe(200);
     expect(next).toHaveBeenCalledOnce();
-    // El usuario llega a locals para que la ruta pueda persistir sus preferencias.
+    // The user reaches locals so the route can persist their preferences.
     expect(context.locals.user).toEqual({ ...USER, userId: 'default', isOwner: true });
     expect(context.cookies.sets).toHaveLength(0);
   });
@@ -306,7 +306,7 @@ describe('google mode', () => {
   });
 
   it('re-sets the cookie when the session was renewed', async () => {
-    // Creada hace 16 días: quedan 14, por debajo del umbral de 15, así que se renueva.
+    // Created 16 days ago: 14 days left, below the threshold of 15, so it is renewed.
     const token = createSession(getDb(), USER, Date.now() - 16 * DAY);
     const context = googleContext('/vocab', cookieJar({ [SESSION_COOKIE]: token }));
     const res = (await onRequest(context, vi.fn(ok) as any)) as Response;
@@ -319,7 +319,7 @@ describe('google mode', () => {
   });
 
   it('rejects an expired session cookie and clears it', async () => {
-    // Creada hace 31 días: caducó hace un día.
+    // Created 31 days ago: it expired a day ago.
     const token = createSession(getDb(), USER, Date.now() - 31 * DAY);
     const context = googleContext('/vocab', cookieJar({ [SESSION_COOKIE]: token }));
     const res = (await onRequest(context, vi.fn(ok) as any)) as Response;
@@ -452,7 +452,7 @@ describe('fail closed in production', () => {
       '/admin',
       '/api/admin/feed',
       '/settings',
-      // La ruta de idioma es pública, pero en producción sin auth sigue fallando cerrada.
+      // The language route is public, but in production without auth it still fails closed.
       '/api/preferences',
     ]) {
       const next = vi.fn(ok);

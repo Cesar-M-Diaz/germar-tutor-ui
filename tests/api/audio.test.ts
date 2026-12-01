@@ -6,7 +6,7 @@ import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 
 const FIXTURE_DIR = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '../fixtures/output');
-/** Feed aislado (no escaneado por scanSessions) para el caso de archivo vacío. */
+/** Isolated feed (not scanned by scanSessions) for the empty-file case. */
 const EMPTY_DIR = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '../fixtures/empty-output');
 const AUDIO_FILE = path.join(FIXTURE_DIR, '2026-06-12-llm-hardware-part1.ogg');
 const AUDIO_SIZE = fs.statSync(AUDIO_FILE).size;
@@ -152,19 +152,19 @@ describe('GET /api/audio/[date]/[topic]/[part]', () => {
   });
 
   it('treats traversal-looking params as literal filename (404, no escape)', async () => {
-    // `..` en params se convierte en parte del nombre (..-..-part1.ogg), que
-    // queda dentro del feed dir y simplemente no existe. Astro evita que un `/`
-    // llegue al param vía routing.
+    // `..` in params becomes part of the file name (..-..-part1.ogg), which
+    // stays inside the feed dir and simply does not exist. Astro prevents a `/`
+    // from reaching the param via routing.
     const response = await getAudio({}, { date: '..', topic: '..', part: 'part1' });
     expect(response.status).toBe(404);
   });
 
   it('returns 403 when a param escapes the allowed dir', async () => {
-    // Ejercita la guarda directamente: si un `/` llegara al param (por ejemplo
-    // en un despliegue con routing distinto), path.resolve saldría del feed dir.
-    // El prefijo `date-` convierte el primer `..` en segmento literal y el
-    // sufijo `-part1.ogg` absorbe el último, así que hacen falta cuatro `..`
-    // consecutivos para que path.resolve escape del dir.
+    // Exercises the guard directly: if a `/` reached the param (for example
+    // in a deployment with different routing), path.resolve would leave the feed dir.
+    // The `date-` prefix turns the first `..` into a literal segment, and the
+    // suffix `-part1.ogg` absorbs the last one, so four `..` in a row are needed
+    // for path.resolve to escape the dir.
     const response = await getAudio({}, { date: '2026-06-12', topic: '../../../../', part: 'part1' });
     expect(response.status).toBe(403);
   });
@@ -178,8 +178,8 @@ describe('GET /api/audio/[date]/[topic]/[part]', () => {
   });
 });
 
-describe('GET /api/audio: tipo de contenido según los bytes reales', () => {
-  // Todos los casos miden lo mismo y comparten relleno, así que solo cambia la cabecera.
+describe('GET /api/audio: content type based on the actual bytes', () => {
+  // All cases measure the same and share padding, so only the header changes.
   const SIZE = 2004;
   const DATE = '2026-06-13';
   const TOPIC = 'sniff';
@@ -222,7 +222,7 @@ describe('GET /api/audio: tipo de contenido según los bytes reales', () => {
     }
   }
 
-  /** Devuelve solo el Content-Type y descarta el cuerpo para no dejar streams abiertos. */
+  /** Returns only the Content-Type and discards the body so no streams are left open. */
   async function typeOf(part: string): Promise<string | null> {
     const response = await fetchPart(part);
     await response.body?.cancel();

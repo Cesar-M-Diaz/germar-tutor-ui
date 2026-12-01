@@ -1,7 +1,7 @@
 /**
- * Archivos del feed para una sesión generada: nombres, resolución de colisiones de
- * slug, escritura temporal, confirmación atómica (renombrado) y `.last-session.json`.
- * Todo el I/O es síncrono y acotado al directorio del feed.
+ * Feed files for a generated session: names, slug collision resolution, temporary
+ * writes, atomic confirmation (renaming) and `.last-session.json`. All I/O is
+ * synchronous and confined to the feed directory.
  */
 import fs from 'node:fs';
 import path from 'node:path';
@@ -10,24 +10,24 @@ import type { BaseLanguage } from '../preferences';
 import type { GrammarItem } from './writer';
 
 export const SESSION_DATE_RE = /^\d{4}-\d{2}-\d{2}$/;
-/** Charset de slug del contrato (src/types/generation.ts). */
+/** Slug charset of the contract (src/types/generation.ts). */
 export const SESSION_SLUG_RE = /^[a-z0-9-]{1,60}$/;
 export const LAST_SESSION_FILE = '.last-session.json';
 
 const DAYS_ES = ['domingo', 'lunes', 'martes', 'miércoles', 'jueves', 'viernes', 'sábado'];
 
-/** Día de la semana en español para una fecha YYYY-MM-DD (independiente de la zona horaria). */
+/** Spanish day-of-the-week name for a YYYY-MM-DD date (independent of the time zone). */
 export function dayOfWeekEs(sessionDate: string): string {
   const day = new Date(`${sessionDate}T12:00:00Z`).getUTCDay();
   return DAYS_ES[day] ?? DAYS_ES[0];
 }
 
-/** Nombre temporal de un archivo final para una ejecución: `.tmp-<runId>-<final>`. */
+/** Temporary name of a final file for one run: `.tmp-<runId>-<final>`. */
 export function tempName(runId: string, finalName: string): string {
   return `.tmp-${runId}-${finalName}`;
 }
 
-/** Lista los nombres del directorio (vacío si no existe). */
+/** Lists the names in the directory (empty if it does not exist). */
 export function listFeedFiles(outputDir: string): string[] {
   return fs.existsSync(outputDir) ? fs.readdirSync(outputDir) : [];
 }
@@ -37,9 +37,9 @@ function escapeRegExp(text: string): string {
 }
 
 /**
- * ¿Ya hay archivos de esta sesión (`<date>-<slug>-…`), finales o temporales de otra
- * ejecución? Cuenta también los partN y el research: un audio huérfano de un intento
- * anterior mezclaría sus partes con la nueva sesión.
+ * Are there already files for this session (`<date>-<slug>-…`), final or temporary
+ * from another run? Also counts the partN and research files: an orphan audio from an
+ * earlier attempt would mix its parts into the new session.
  */
 export function isSlugTaken(names: readonly string[], sessionDate: string, slug: string): boolean {
   const pattern = new RegExp(
@@ -48,7 +48,7 @@ export function isSlugTaken(names: readonly string[], sessionDate: string, slug:
   return names.some((name) => pattern.test(name));
 }
 
-/** Devuelve el slug base o `<slug>-2`, `<slug>-3`… según lo que ya exista. */
+/** Returns the base slug or `<slug>-2`, `<slug>-3`… depending on what already exists. */
 export function resolveSessionSlug(names: readonly string[], sessionDate: string, baseSlug: string): string {
   let candidate = baseSlug;
   let n = 2;
@@ -59,29 +59,30 @@ export function resolveSessionSlug(names: readonly string[], sessionDate: string
   return candidate;
 }
 
-/** Escribe un temporal nuevo (falla si ya existe: nunca pisa a otro intento). */
+/** Writes a new temporary file (fails if it already exists: it never overwrites another attempt). */
 export function writeTempText(outputDir: string, temp: string, content: string): void {
   fs.writeFileSync(path.join(outputDir, temp), content, { encoding: 'utf-8', flag: 'wx' });
 }
 
-/** Escribe el temporal de `.last-session.json` (se confirma con commitFiles, con overwrite). */
+/** Writes the temporary `.last-session.json` (confirmed with commitFiles, with overwrite). */
 export function writeLastSessionTemp(outputDir: string, temp: string, lastSession: LastSessionJson): void {
   writeTempText(outputDir, temp, `${JSON.stringify(lastSession, null, 2)}\n`);
 }
 
 export interface CommitEntry {
-  /** Nombre temporal (dentro de outputDir). */
+  /** Temporary name (inside outputDir). */
   tmp: string;
-  /** Nombre final (dentro de outputDir). */
+  /** Final name (inside outputDir). */
   final: string;
-  /** Solo para `.last-session.json`, que sí puede existir y se reemplaza. */
+  /** Only for `.last-session.json`, which may exist and is replaced. */
   overwrite?: boolean;
 }
 
 /**
- * Renombra los temporales a sus nombres finales en el orden dado (el llamador pone los
- * `.md` al final: el lector agrupa las sesiones por esos archivos). Si algo falla, deshace
- * lo ya renombrado (restaurando el contenido previo de los `overwrite`) y relanza.
+ * Renames the temporary files to their final names in the given order (the caller puts
+ * the `.md` files last: the reader groups sessions by those files). If anything fails,
+ * it undoes what was already renamed (restoring the previous content of the `overwrite`
+ * entries) and rethrows.
  */
 export function commitFiles(outputDir: string, entries: readonly CommitEntry[]): void {
   for (const entry of entries) {
@@ -107,14 +108,14 @@ export function commitFiles(outputDir: string, entries: readonly CommitEntry[]):
         if (item.backup) fs.writeFileSync(item.finalPath, item.backup);
         else fs.rmSync(item.finalPath, { force: true });
       } catch {
-        // Mejor esfuerzo: el error original es el que importa.
+        // Best effort: the original error is the one that matters.
       }
     }
     throw err;
   }
 }
 
-/** Borra los temporales de una ejecución (prefijo `.tmp-<runId>-`). */
+/** Deletes the temporary files of one run (prefix `.tmp-<runId>-`). */
 export function removeTempFiles(outputDir: string, runId: string): void {
   const prefix = `.tmp-${runId}-`;
   for (const name of listFeedFiles(outputDir)) {
@@ -122,7 +123,7 @@ export function removeTempFiles(outputDir: string, runId: string): void {
   }
 }
 
-/** Título de un Markdown: su primera línea `# …`, o `fallback`. */
+/** Title of a Markdown file: its first `# …` line, or `fallback`. */
 export function extractTitle(markdown: string, fallback: string): string {
   const match = /^#[ \t]+(.+)$/m.exec(markdown);
   return match ? match[1].trim() : fallback;
@@ -132,33 +133,33 @@ export interface LastSessionInput {
   sessionDate: string;
   topicName: string;
   /**
-   * Idioma base de la sesión ('es' por defecto). Con 'en' se declaran además
-   * `title_en` y `text_files.en`; las claves heredadas `title_es`/`text_files.es`
-   * se rellenan con el texto inglés para no romper el contrato.
+   * Base language of the session ('es' by default). With 'en', `title_en` and
+   * `text_files.en` are also declared; the inherited `title_es`/`text_files.es` keys
+   * are filled with the English text so the contract is not broken.
    */
   baseLanguage?: BaseLanguage;
-  /** Título del texto de referencia (`-es.md` o `-en.md` según baseLanguage). */
+  /** Title of the reference text (`-es.md` or `-en.md`, depending on baseLanguage). */
   titleEs: string;
   titleDe: string;
-  /** Título del texto inglés, solo cuando la sesión se generó con idioma base 'en'. */
+  /** Title of the English text, only when the session was generated with base language 'en'. */
   titleEn?: string;
   grammar: GrammarItem[];
   wordCount: number;
   level: string;
   textEs: string;
   textDe: string;
-  /** Archivo `-en.md`, solo cuando la sesión se generó con idioma base 'en'. */
+  /** The `-en.md` file, only when the session was generated with base language 'en'. */
   textEn?: string;
   researchFile: string;
   audioFiles: string[];
   outputDir: string;
 }
 
-/** Contenido de `.last-session.json` con las mismas claves que el generado por hermes. */
+/** Content of `.last-session.json`, with the same keys as the one generated by hermes. */
 export function buildLastSession(input: LastSessionInput): LastSessionJson {
   const baseLanguage = input.baseLanguage ?? 'es';
-  // Con idioma base 'en' se declaran title_en/text_files.en; si el llamador no los pasa,
-  // se derivan del texto de referencia (que en ese caso es el inglés).
+  // With base language 'en', title_en/text_files.en are declared; if the caller does not
+  // pass them, they are derived from the reference text (which is English in that case).
   const titleEn = input.titleEn ?? (baseLanguage === 'en' ? input.titleEs : undefined);
   const textEn = input.textEn ?? (baseLanguage === 'en' ? input.textEs : undefined);
 
@@ -167,8 +168,8 @@ export function buildLastSession(input: LastSessionInput): LastSessionJson {
     day_of_week: dayOfWeekEs(input.sessionDate),
     scheduled_topic: input.topicName,
     actual_topic: input.topicName,
-    // El contrato heredado exige title_es/text_files.es: en sesiones con idioma base 'en'
-    // el pipeline pasa ahí los datos ingleses, y además se declaran title_en/text_files.en.
+    // The inherited contract requires title_es/text_files.es: in sessions with base language 'en'
+    // the pipeline passes the English data there, and title_en/text_files.en are also declared.
     title_es: input.titleEs,
     ...(titleEn ? { title_en: titleEn } : {}),
     title_de: input.titleDe,

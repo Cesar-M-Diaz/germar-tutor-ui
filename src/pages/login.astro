@@ -9,7 +9,7 @@ import { t } from '../lib/i18n';
 import type { BaseLanguage } from '../lib/preferences';
 import { resolveRequestLanguage } from '../lib/preferences';
 
-/** Mensajes para ?error=…: los códigos los fija el callback; cualquier otro valor no muestra nada. */
+/** Messages for ?error=…: the callback sets the codes; any other value shows nothing. */
 const ERROR_MESSAGES: Record<BaseLanguage, Map<string, string>> = {
   es: new Map<string, string>([
     ['state', 'La sesión de inicio de sesión caducó o no es válida. Vuelve a intentarlo.'],
@@ -26,8 +26,8 @@ const ERROR_MESSAGES: Record<BaseLanguage, Map<string, string>> = {
 };
 
 /**
- * Copia propia de la landing: las etiquetas de telemetría no viven en src/lib/i18n.ts,
- * así que la página mantiene aquí su pequeño diccionario bilingüe.
+ * Own copy of the landing: the telemetry labels do not live in src/lib/i18n.ts,
+ * so the page keeps its small bilingual dictionary here.
  */
 const COPY: Record<
   BaseLanguage,
@@ -62,7 +62,7 @@ const COPY: Record<
   },
 };
 
-// /login es público: el idioma se resuelve solo con la cookie germar_lang.
+// /login is public: the language is resolved from the germar_lang cookie only.
 const lang = resolveRequestLanguage({ cookies: Astro.cookies });
 const copy = COPY[lang];
 
@@ -71,7 +71,7 @@ const authMode = getAuthMode(process.env);
 const auth0Enabled = authMode === 'auth0';
 const googleEnabled = authMode === 'google';
 const signupAllowed = auth0Enabled && Boolean(getAuth0Settings(process.env)?.allowPublicSignup);
-// «Solo entran las cuentas autorizadas» solo es verdad con el registro cerrado.
+// The footer text «Solo entran las cuentas autorizadas» ("only authorized accounts get in") is only true with signup closed.
 const accessRestricted = (auth0Enabled || googleEnabled) && !isPublicSignupAllowed(process.env);
 const next = sanitizeNextPath(Astro.url.searchParams.get('next'));
 const nextQuery = next ? `next=${encodeURIComponent(next)}` : '';
@@ -88,9 +88,9 @@ const googleLoginHref = nextQuery ? `/auth/google?${nextQuery}` : '/auth/google'
 >
   <div class="relative min-h-screen overflow-hidden bh-grid-bg">
     <!--
-      Pieza Three.js: icosaedro de alambre vermilion detrás de todo el contenido.
-      Se atenúa (no se oculta) para que el texto siga nítido sobre la retícula; el
-      parallax del puntero sigue activo.
+      Three.js piece: a vermilion wireframe icosahedron behind all the content.
+      It is dimmed (not hidden) so the text stays crisp over the grid; the
+      pointer parallax stays active.
     -->
     <div class="pointer-events-none absolute inset-0 z-0 opacity-40 light:opacity-30">
       <BauhausCanvas client:idle />

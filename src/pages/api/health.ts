@@ -5,22 +5,22 @@ import { getOutputDir } from '../../lib/config';
 import { methodNotAllowed } from '../../lib/api';
 
 /**
- * Health check para Fly.io (`[[http_service.checks]]` en fly.toml) y monitorización.
+ * Health check for Fly.io (`[[http_service.checks]]` in fly.toml) and monitoring.
  *
- * - 200 mientras la base SQLite responda. Que falte la carpeta del feed NO es un
- *   fallo: en un despliegue nuevo el feed llega después (scripts/migrate-feed-to-fly.sh)
- *   y un 503 haría que el proxy dejara de enrutar tráfico a la máquina.
- * - 503 si la base no abre o no responde.
+ * - 200 while the SQLite database responds. A missing feed folder is NOT a
+ *   failure: on a new deployment the feed arrives later (scripts/migrate-feed-to-fly.sh)
+ *   and a 503 would make the proxy stop routing traffic to the machine.
+ * - 503 if the database does not open or does not respond.
  *
- * No devuelve rutas ni mensajes de error. Es pública (sin login) porque Fly la
- * sondea sin credenciales.
+ * It returns no routes or error messages. It is public (no login) because Fly
+ * probes it without credentials.
  */
 
 function checkDb(): boolean {
   try {
     return getDb().prepare('SELECT 1').get() !== undefined;
   } catch (err) {
-    // Solo al log del servidor: la respuesta no expone el detalle.
+    // Only to the server log: the response does not expose the detail.
     console.error('[health] database check failed:', err);
     return false;
   }

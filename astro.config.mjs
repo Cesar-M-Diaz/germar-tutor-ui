@@ -8,23 +8,23 @@ export default defineConfig({
   output: 'server',
   adapter: node({
     mode: 'standalone',
-    // Tope del cuerpo de cualquier petición. Sin él, el adaptador acepta hasta 1 GiB y lo
-    // carga entero en memoria: un PUT anónimo de cientos de MB a una ruta pública tumbaba la
-    // máquina de 256 MB. 1 MiB cubre de sobra el mayor cuerpo legítimo (el chat, que además
-    // envía solo texto y tiene su propio tope de caracteres).
+    // Cap on the body of any request. Without it, the adapter accepts up to 1 GiB and loads the
+    // whole thing into memory: an anonymous PUT of hundreds of MB to a public route took down the
+    // 256 MB machine. 1 MiB is more than enough for the largest legitimate body (the chat, which
+    // also sends only text and has its own character cap).
     bodySizeLimit: 1024 * 1024,
   }),
   integrations: [react()],
-  // Content Security Policy (solo en build/preview; Astro la desactiva en `astro dev`).
-  // Astro añade hashes para sus scripts y estilos, así que un script inyectado (p. ej. en
-  // HTML generado por la IA) no se ejecuta, y connect-src/img-src impiden exfiltrar
-  // datos a otros dominios. Los atributos style renderizados en el servidor quedan
-  // bloqueados: no los uses en SSR (React los aplica vía CSSOM tras hidratar, eso sí vale).
+  // Content Security Policy (build/preview only; Astro turns it off in `astro dev`).
+  // Astro adds hashes for its scripts and styles, so an injected script (e.g. in HTML generated
+  // by the AI) does not run, and connect-src/img-src prevent exfiltrating data to other domains.
+  // Server-rendered style attributes are blocked: do not use them in SSR (React applies them via
+  // CSSOM after hydration, which is fine).
   security: {
-    // Astro 6 ignora X-Forwarded-Proto/Host tras el proxy TLS de Fly.io salvo
-    // que los dominios estén declarados aquí; sin esto `url.origin` cae a
-    // `http://localhost:8080` y `checkOrigin` responde 403 a POST sin body
-    // (p. ej. "Generar ahora", DELETE o el formulario de logout).
+    // Astro 6 ignores X-Forwarded-Proto/Host behind Fly.io's TLS proxy unless the domains are
+    // declared here; without this, `url.origin` falls back to `http://localhost:8080` and
+    // `checkOrigin` answers 403 to POST requests without a body (e.g. "Generar ahora", DELETE or
+    // the logout form).
     allowedDomains: [
       { protocol: 'https', hostname: 'v-void.com' },
       { protocol: 'https', hostname: 'www.v-void.com' },
@@ -35,40 +35,39 @@ export default defineConfig({
     csp: {
       directives: [
         "default-src 'self'",
-        // Fotos de perfil de Google, GitHub y Auth0/Gravatar en la cabecera.
+        // Profile photos from Google, GitHub and Auth0/Gravatar in the header.
         "img-src 'self' data: https://*.googleusercontent.com https://s.gravatar.com https://avatars.githubusercontent.com https://cdn.auth0.com",
         "media-src 'self'",
         "connect-src 'self'",
         "font-src 'self'",
         "object-src 'none'",
         "base-uri 'self'",
-        // Permite la redirección 302 tras POST /auth/logout hacia /v2/logout de Auth0.
+        // Allows the 302 redirect after POST /auth/logout to Auth0's /v2/logout.
         "form-action 'self' https://*.auth0.com",
       ],
     },
   },
-  // Desactiva la barra/overlay de Astro en el navegador. Sólo afecta a
-  // `astro dev` (no al build de producción) y mantiene HMR intacto.
+  // Disables Astro's dev toolbar/overlay in the browser. It only affects
+  // `astro dev` (not the production build) and keeps HMR intact.
   devToolbar: { enabled: false },
   vite: {
     plugins: [tailwindcss()],
-    // El build de Vite también optimiza deps (Vite >= 5.1) y pisaría la caché
-    // de un `astro dev` corriendo en paralelo, mezclando builds dev/prod de
-    // React (jsxDEV ausente, react-dom dev con NODE_ENV=production). Astro
-    // fija NODE_ENV=development en dev y production en build: caché separada
-    // por modo, el dev cache queda intacto al construir.
+    // The Vite build also pre-bundles deps (Vite >= 5.1) and would overwrite the cache of an
+    // `astro dev` running in parallel, mixing dev/prod React builds (jsxDEV missing, react-dom
+    // dev with NODE_ENV=production). Astro sets NODE_ENV=development in dev and production in
+    // build: separate cache per mode, so the dev cache stays intact when building.
     cacheDir:
       process.env.NODE_ENV === 'production'
         ? 'node_modules/.vite-build'
         : 'node_modules/.vite',
     build: {
-      // Evita que Vite incruste subconjuntos pequeños de .woff2 como data: URIs
-      // (bloqueados por la CSP estricta `font-src 'self'`).
+      // Keeps Vite from inlining small .woff2 subsets as data: URIs (blocked by the
+      // strict `font-src 'self'` CSP).
       assetsInlineLimit: (filePath) => (filePath.endsWith('.woff2') ? false : undefined),
     },
     server: {
-      // Permite tunnels efímeros (ngrok, cloudflared) en desarrollo. Astro
-      // solo aplica esto con `astro dev`, nunca en el build de producción.
+      // Allows ephemeral tunnels (ngrok, cloudflared) in development. Astro
+      // only applies this with `astro dev`, never in the production build.
       allowedHosts: true,
     },
   },

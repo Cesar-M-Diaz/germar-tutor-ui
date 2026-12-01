@@ -11,10 +11,10 @@ import { parseBaseLanguage, resolveRequestLanguage } from '../../lib/preferences
 import { isNonEmptyString, isRecord, jsonError, methodNotAllowed } from '../../lib/api';
 import { sanitizeChatMessages } from '../../lib/chatMessages';
 
-/** Tope de tokens de salida por respuesta: acota el coste y la duración de cada petición. */
+/** Output token cap per response: bounds the cost and duration of each request. */
 const MAX_OUTPUT_TOKENS = 8192;
 
-/** ID de chat que envía useChat como `id`: formato de generateId() y apto para cabeceras HTTP. */
+/** Chat ID that useChat sends as `id`: generateId() format, safe for HTTP headers. */
 const CHAT_ID_PATTERN = /^[A-Za-z0-9_-]{1,128}$/;
 
 export const POST: APIRoute = async ({ request, locals, cookies }) => {
@@ -38,7 +38,7 @@ export const POST: APIRoute = async ({ request, locals, cookies }) => {
   ) {
     return jsonError(400, 'Missing required fields: messages, providerId, modelId, sessionDate, sessionTopic');
   }
-  // Historial saneado: solo texto de usuario y asistente, con topes de tamaño (ver chatMessages.ts).
+  // Sanitized history: only user and assistant text, with size caps (see chatMessages.ts).
   const sanitized = sanitizeChatMessages(messages);
   if (!sanitized.ok) return jsonError(sanitized.status, sanitized.error);
 
@@ -61,7 +61,7 @@ export const POST: APIRoute = async ({ request, locals, cookies }) => {
   if (!session) {
     return jsonError(404, `Session not found: ${sessionDate}/${sessionTopic}`);
   }
-  // Idioma base: el del cuerpo (validado) o el del usuario (preferencias → cookie → 'es').
+  // Base language: the one from the body (validated) or the user's (preferences → cookie → 'es').
   const baseLanguage = parseBaseLanguage(body.baseLanguage) ?? resolveRequestLanguage({
     cookies,
     ...(locals?.user ? { db: getDb(), userId, isAuthenticated: true } : {}),
@@ -73,7 +73,7 @@ export const POST: APIRoute = async ({ request, locals, cookies }) => {
     baseLanguage,
   });
 
-  // El chat de useChat es una conversación: su ID viaja al proveedor como ID de sesión.
+  // The useChat chat is a conversation: its ID travels to the provider as the session ID.
   const sessionId = typeof id === 'string' && CHAT_ID_PATTERN.test(id) ? id : randomUUID();
 
   let model;
@@ -90,10 +90,10 @@ export const POST: APIRoute = async ({ request, locals, cookies }) => {
       model,
       system: systemPrompt,
       messages: modelMessages,
-      // Si el navegador cancela (stop o cierre), también se aborta la petición upstream.
+      // If the browser cancels (stop or close), the upstream request is aborted too.
       abortSignal: request.signal,
       maxOutputTokens: MAX_OUTPUT_TOKENS,
-      // Un solo reintento ante fallos transitorios del proveedor.
+      // A single retry on transient provider failures.
       maxRetries: 1,
       ...(isReasoningEffort(reasoningEffort)
         ? { providerOptions: buildReasoningProviderOptions(providerId, reasoningEffort) }

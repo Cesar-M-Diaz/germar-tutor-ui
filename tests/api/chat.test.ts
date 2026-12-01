@@ -4,7 +4,7 @@ import { fileURLToPath } from 'node:url';
 
 const FIXTURE_DIR = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '../fixtures/output');
 
-// Mockeamos streamText/convertToModelMessages para no llamar a un modelo real.
+// Mock streamText/convertToModelMessages so no real model is called.
 vi.mock('ai', () => ({
   streamText: vi.fn(),
   convertToModelMessages: vi.fn(async (m: unknown) => m),

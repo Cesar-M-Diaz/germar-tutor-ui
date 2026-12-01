@@ -2,11 +2,11 @@ export interface Session {
   date: string;
   topic: string;
   /**
-   * Título del texto de referencia. Se mantiene el nombre histórico 'titleEs' aunque la
-   * sesión solo tenga inglés: nunca queda vacío (cae a titleEn, titleDe o el topic).
+   * Title of the reference text. The historical name 'titleEs' is kept even when the
+   * session only has English: it is never empty (it falls back to titleEn, titleDe or the topic).
    */
   titleEs: string;
-  /** Título del texto inglés (`-en.md`), si la sesión tiene versión en inglés. */
+  /** Title of the English text (`-en.md`), if the session has an English version. */
   titleEn?: string;
   titleDe: string;
   wordCount?: number;
@@ -16,21 +16,21 @@ export interface Session {
     en: string | null;
     de: string | null;
   };
-  /** Idiomas base que existen en disco para esta sesión ('es' y/o 'en'). */
+  /** Base languages that exist on disk for this session ('es' and/or 'en'). */
   availableBaseLanguages?: ('es' | 'en')[];
   researchFile: string | null;
   audioFiles: string[];
   outputDir: string;
 }
 
-/** Una pista de alineación oración↔tiempo dentro de un audio. */
+/** An alignment cue (sentence ↔ time) within an audio file. */
 export interface Cue {
   offset: number;
   duration: number;
   text: string;
 }
 
-/** Sidecar de cues para una parte de audio (formato del .cues.json de hermes). */
+/** Cues sidecar for one audio part (the .cues.json format from hermes). */
 export interface AudioCues {
   voice: string;
   text: string;
@@ -43,7 +43,7 @@ export interface LastSessionJson {
   scheduled_topic: string;
   actual_topic: string;
   title_es: string;
-  /** Título del texto inglés, cuando la sesión se generó con idioma base 'en'. */
+  /** Title of the English text, when the session was generated with base language 'en'. */
   title_en?: string;
   title_de: string;
   grammar_structures: unknown[];

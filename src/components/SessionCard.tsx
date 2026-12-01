@@ -4,17 +4,17 @@ import { t } from '../lib/i18n';
 
 interface Props {
   session: Session;
-  /** Idioma de la interfaz; por defecto 'es' (compatibilidad con llamadas antiguas). */
+  /** UI language; defaults to 'es' (compatibility with older callers). */
   lang?: BaseLanguage;
 }
 
-/** Abreviaturas fijas: evitar toLocaleDateString, que puede diferir entre SSR y cliente. */
+/** Fixed abbreviations instead of toLocaleDateString, which can differ between SSR and the client. */
 const MONTHS: Record<BaseLanguage, readonly string[]> = {
   es: ['ene', 'feb', 'mar', 'abr', 'may', 'jun', 'jul', 'ago', 'sep', 'oct', 'nov', 'dic'],
   en: ['Jan', 'Feb', 'Mar', 'Apr', 'May', 'Jun', 'Jul', 'Aug', 'Sep', 'Oct', 'Nov', 'Dec'],
 };
 
-/** dd mmm yyyy determinista (sin depender de la zona horaria del servidor). */
+/** Deterministic dd mmm yyyy (independent of the server's time zone). */
 function formatDate(lang: BaseLanguage, iso: string): string {
   const [year, month, day] = iso.split('-').map(Number);
   if (!year || !month || !day) return iso;
@@ -22,7 +22,7 @@ function formatDate(lang: BaseLanguage, iso: string): string {
   return `${String(day).padStart(2, '0')} ${monthLabel} ${year}`;
 }
 
-/** Etiqueta DE·ES / DE·EN / DE·ES/EN según los textos de referencia que existen en disco. */
+/** DE·ES / DE·EN / DE·ES/EN label, depending on which reference texts exist on disk. */
 function languageBadge(session: Session): string {
   const available =
     session.availableBaseLanguages && session.availableBaseLanguages.length > 0
@@ -35,8 +35,8 @@ function languageBadge(session: Session): string {
 }
 
 /**
- * Tarjeta del feed: tema + fecha en mono, título en el idioma base del usuario,
- * subtítulo alemán y telemetría (idiomas, palabras, audio) en el pie.
+ * Feed card: topic + date in mono, title in the user's base language, German
+ * subtitle, and telemetry (languages, words, audio) in the footer.
  */
 export function SessionCard({ session, lang = 'es' }: Props) {
   const primaryTitle =

@@ -3,19 +3,19 @@ import { v4 as uuidv4 } from 'uuid';
 import type { GenerationTopic, Weekday } from '../../types/generation';
 import { DEFAULT_USER_ID } from '../auth/user';
 
-/** Longitudes máximas (caracteres Unicode) del nombre y de las instrucciones. */
+/** Maximum lengths (Unicode characters) of the name and the instructions. */
 export const TOPIC_NAME_MAX = 80;
 export const TOPIC_INSTRUCTIONS_MAX = 2000;
 
-/** Charset que exige sessions.ts para los nombres de archivo del feed. */
+/** Charset that sessions.ts requires for the feed file names. */
 export const SLUG_PATTERN = /^[a-z0-9-]{1,60}$/;
 const SLUG_MAX = 60;
 const SLUG_FALLBACK = 'tema';
 
-/** Letras que NFKD no descompone a ASCII. */
+/** Letters that NFKD does not decompose to ASCII. */
 const SLUG_LETTERS: Record<string, string> = { ß: 'ss', æ: 'ae', œ: 'oe', ø: 'o', ł: 'l', đ: 'd' };
 
-/** Error de validación de un campo del tema (la API responde 400 con `field`). */
+/** Validation error for a topic field (the API responds 400 with `field`). */
 export class TopicValidationError extends Error {
   readonly field: string;
 
@@ -26,7 +26,7 @@ export class TopicValidationError extends Error {
   }
 }
 
-/** Campos tal como llegan del cliente: no se confía en el tipo, se valida aquí. */
+/** Fields exactly as they arrive from the client: the type is not trusted, so they are validated here. */
 export interface TopicFields {
   name?: unknown;
   instructions?: unknown;
@@ -46,8 +46,8 @@ interface TopicRow {
 }
 
 /**
- * Slug para los archivos del feed: sin acentos, minúsculas, [a-z0-9-], máximo 60.
- * "Größe & Ñandú 🎉" → "grosse-nandu". Sin nada útil → "tema".
+ * Slug for the feed files: no accents, lowercase, [a-z0-9-], at most 60 characters.
+ * "Größe & Ñandú 🎉" → "grosse-nandu". Nothing usable → "tema".
  */
 export function slugify(name: string): string {
   const folded = name
@@ -63,7 +63,7 @@ export function slugify(name: string): string {
   return slug || SLUG_FALLBACK;
 }
 
-/** Primer slug libre para el usuario: `base`, luego `base-2`, `base-3`… recortando `base` a 60 chars. */
+/** First free slug for the user: `base`, then `base-2`, `base-3`… trimming `base` to 60 chars. */
 function uniqueSlug(db: DatabaseType, base: string, userId: string): string {
   const taken = db.prepare('SELECT 1 FROM generation_topics WHERE user_id = ? AND slug = ?');
   let candidate = base;
@@ -105,7 +105,7 @@ function parseInstructions(value: unknown): string {
   return instructions;
 }
 
-/** Array de días únicos 0–6 (0 = domingo), ordenado. Vacío = el tema no se programa. */
+/** Sorted array of unique days 0–6 (0 = Sunday). Empty = the topic is not scheduled. */
 export function parseDays(value: unknown): Weekday[] {
   if (!Array.isArray(value)) {
     throw new TopicValidationError('days', 'days must be an array of weekdays (0 = Sunday … 6 = Saturday)');
@@ -130,7 +130,7 @@ function parseEnabled(value: unknown): boolean {
   return value;
 }
 
-/** Lectura tolerante de la columna JSON: un valor corrupto cuenta como sin días. */
+/** Tolerant read of the JSON column: a corrupt value counts as no days. */
 function readDays(raw: string): Weekday[] {
   try {
     return parseDays(JSON.parse(raw));
@@ -159,7 +159,7 @@ export function listTopics(db: DatabaseType, userId: string = DEFAULT_USER_ID): 
   return rows.map(toTopic);
 }
 
-/** Usuarios que tienen al menos un tema habilitado (para el scheduler multi-usuario). */
+/** Users who have at least one enabled topic (for the multi-user scheduler). */
 export function listTopicUserIds(db: DatabaseType): string[] {
   const rows = db
     .prepare('SELECT DISTINCT user_id FROM generation_topics WHERE enabled = 1 ORDER BY user_id ASC')
@@ -179,9 +179,9 @@ export function getTopic(
 }
 
 /**
- * Alta de un tema para el usuario. `name` y `days` son obligatorios; `instructions` vale '' y
- * `enabled` true si se omiten. El slug se fija aquí y no cambia al renombrar.
- * Lanza TopicValidationError si algún campo no es válido.
+ * Creates a topic for the user. `name` and `days` are required; `instructions` defaults
+ * to '' and `enabled` to true when omitted. The slug is fixed here and does not change
+ * when the topic is renamed. Throws TopicValidationError if any field is invalid.
  */
 export function createTopic(
   db: DatabaseType,
@@ -223,8 +223,8 @@ export function createTopic(
 }
 
 /**
- * Edita name / instructions / days / enabled (el resto de campos se ignora; el
- * slug es inmutable). Devuelve el tema actualizado o null si no existe para el usuario.
+ * Edits name / instructions / days / enabled (any other field is ignored; the slug is
+ * immutable). Returns the updated topic, or null if it does not exist for the user.
  */
 export function updateTopic(
   db: DatabaseType,
@@ -252,8 +252,8 @@ export function updateTopic(
 }
 
 /**
- * Borra un tema del usuario. Sus runs conservan `topic_name` y pierden el vínculo
- * (`topic_id` = NULL). Devuelve false si no existía.
+ * Deletes a topic of the user. Its runs keep `topic_name` and lose the link
+ * (`topic_id` = NULL). Returns false if it did not exist.
  */
 export function deleteTopic(db: DatabaseType, id: string, userId: string = DEFAULT_USER_ID): boolean {
   return db.transaction((): boolean => {

@@ -10,8 +10,8 @@ import { createQueue } from '../../../src/lib/generator/queue';
 import { AlreadyScheduledError, listRuns } from '../../../src/lib/generator/runs';
 import { createTopic } from '../../../src/lib/generator/topics';
 
-// Calendario de 2026: 2026-06-15 es lunes; 2026-03-29 y 2026-10-25 son domingos
-// (cambio de hora en Europa/Berlín).
+// Calendar for 2026: 2026-06-15 is a Monday; 2026-03-29 and 2026-10-25 are Sundays
+// (daylight-saving change in Europe/Berlin).
 const BERLIN: GenerationSettings = { ...DEFAULT_GENERATION_SETTINGS, timezone: 'Europe/Berlin', runAt: '07:00' };
 const UTC: GenerationSettings = { ...BERLIN, timezone: 'UTC' };
 
@@ -42,27 +42,27 @@ function dueIds(
 
 describe('computeDueTopics', () => {
   it('is not due before runAt', () => {
-    // 06:59 del lunes en Berlín (CEST).
+    // 06:59 on Monday in Berlin (CEST).
     expect(dueIds('2026-06-15T04:59:00Z')).toEqual([]);
   });
 
   it('is due from runAt on, on a selected weekday', () => {
-    // 07:00 del lunes en Berlín.
+    // 07:00 on Monday in Berlin.
     expect(dueIds('2026-06-15T05:00:00Z')).toEqual(['ia']);
   });
 
   it('catches up later the same day when the machine was down at runAt', () => {
-    // 22:00 del lunes en Berlín, sin run programado todavía.
+    // 22:00 on Monday in Berlin, with no scheduled run yet.
     expect(dueIds('2026-06-15T20:00:00Z')).toEqual(['ia']);
   });
 
   it('never runs on weekdays that are not selected', () => {
-    // Martes 09:00 en Berlín con el tema solo los lunes.
+    // Tuesday 09:00 in Berlin, with the topic on Mondays only.
     expect(dueIds('2026-06-16T07:00:00Z')).toEqual([]);
   });
 
   it('never back-fills a previous day', () => {
-    // Martes 07:30 en Berlín: el lunes no se recupera.
+    // Tuesday 07:30 in Berlin: Monday is not caught up.
     expect(dueIds('2026-06-16T05:30:00Z', { topics: [topic('ia', { days: [1] })] })).toEqual([]);
   });
 
@@ -84,7 +84,7 @@ describe('computeDueTopics', () => {
   });
 
   it('decides the weekday in the settings timezone (Berlin already Tuesday, UTC still Monday)', () => {
-    // 2026-06-15T22:30Z = martes 00:30 en Berlín, lunes 22:30 en UTC.
+    // 2026-06-15T22:30Z = Tuesday 00:30 in Berlin, Monday 22:30 in UTC.
     const topics = [topic('lunes', { days: [1] }), topic('martes', { days: [2] })];
     const berlinMidnight: GenerationSettings = { ...BERLIN, runAt: '00:00' };
     const utcMidnight: GenerationSettings = { ...UTC, runAt: '00:00' };
@@ -94,27 +94,27 @@ describe('computeDueTopics', () => {
   });
 
   it('compares runAt with the local clock of the timezone', () => {
-    // 05:30Z = 07:30 en Berlín, pero 05:30 en UTC (aún no es runAt).
+    // 05:30Z = 07:30 in Berlin, but 05:30 in UTC (not yet runAt).
     expect(dueIds('2026-06-15T05:30:00Z', { settings: BERLIN })).toEqual(['ia']);
     expect(dueIds('2026-06-15T05:30:00Z', { settings: UTC })).toEqual([]);
   });
 
   it('handles the spring DST change (2026-03-29, Sunday) in Berlin', () => {
     const sunday = [topic('dom', { days: [0] })];
-    // 04:59Z = 06:59 CEST (UTC+2): no; 05:00Z = 07:00 CEST: sí.
+    // 04:59Z = 06:59 CEST (UTC+2): no; 05:00Z = 07:00 CEST: yes.
     expect(dueIds('2026-03-29T04:59:00Z', { topics: sunday })).toEqual([]);
     expect(dueIds('2026-03-29T05:00:00Z', { topics: sunday })).toEqual(['dom']);
   });
 
   it('handles the autumn DST change (2026-10-25, Sunday) in Berlin', () => {
     const sunday = [topic('dom', { days: [0] })];
-    // 05:59Z = 06:59 CET (UTC+1): no; 06:00Z = 07:00 CET: sí.
+    // 05:59Z = 06:59 CET (UTC+1): no; 06:00Z = 07:00 CET: yes.
     expect(dueIds('2026-10-25T05:59:00Z', { topics: sunday })).toEqual([]);
     expect(dueIds('2026-10-25T06:00:00Z', { topics: sunday })).toEqual(['dom']);
   });
 
   it('works for zones far from UTC', () => {
-    // 22:30Z = 07:30 del martes en Tokio.
+    // 22:30Z = 07:30 on Tuesday in Tokyo.
     const tokyo: GenerationSettings = { ...BERLIN, timezone: 'Asia/Tokyo' };
     expect(dueIds('2026-06-15T22:30:00Z', { settings: tokyo, topics: [topic('mar', { days: [2] })] })).toEqual(['mar']);
   });
@@ -139,7 +139,7 @@ describe('runSchedulerTick', () => {
     createTopic(db, { name: 'Alfa', days: [1] });
     createTopic(db, { name: 'Beta', days: [1], enabled: false });
     createTopic(db, { name: 'Gamma', days: [2] });
-    // El runner nunca termina: los runs quedan en 'running' durante el test.
+    // The runner never finishes: the runs stay in 'running' during the test.
     const queue = createQueue({ getDb: () => db, runner: () => new Promise(() => {}), now: () => now, logger: { info: () => {}, error: () => {} } });
     const deps = { getDb: () => db, now: () => now, enqueue: queue.enqueueRun };
 

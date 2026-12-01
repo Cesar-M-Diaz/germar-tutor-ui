@@ -11,8 +11,8 @@ import {
 import { methodNotAllowed } from '../../lib/api';
 
 /**
- * GET /auth/google?next=/ruta — guarda state y code_verifier en cookies de vida corta
- * y redirige a Google. `next` solo se guarda si es una ruta interna segura.
+ * GET /auth/google?next=/path — saves state and code_verifier in short-lived cookies
+ * and redirects to Google. `next` is only saved if it is a safe internal path.
  */
 export const GET: APIRoute = ({ request, cookies }) => {
   const settings = getGoogleSettings(process.env);

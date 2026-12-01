@@ -28,12 +28,12 @@ export function Markdown({ content, className }: Props) {
       .use(html)
       .process(content)
       .then((result) => {
-        // Guard anti-stale: solo aplicar si este content sigue siendo el actual.
+        // Stale guard: only apply if this content is still the current one.
         if (cancelled || latestContentRef.current !== content) return;
         setHtmlContent(String(result));
       })
       .catch(() => {
-        // Fallback: render del texto escapado (nunca innerHTML sin escapar).
+        // Fallback: render the escaped text (never innerHTML without escaping).
         if (cancelled || latestContentRef.current !== content) return;
         setHtmlContent(escapeHtml(content));
       });

@@ -22,7 +22,7 @@ let ffmpegMissing = false;
 let dataDir = '';
 let cacheFile = '';
 
-/** ffmpeg falso: consume el PCM de stdin y devuelve un MP3 de prueba por stdout. */
+/** Fake ffmpeg: consumes the PCM from stdin and returns a test MP3 on stdout. */
 function fakeFfmpeg(command: string) {
   const child = new EventEmitter() as EventEmitter & {
     stdin: Writable;
@@ -88,47 +88,47 @@ afterEach(() => {
   fs.rmSync(dataDir, { recursive: true, force: true });
 });
 
-describe('POST /api/generation/voice-preview: validación', () => {
-  it('sin Content-Type application/json responde 415', async () => {
+describe('POST /api/generation/voice-preview: validation', () => {
+  it('answers 415 without Content-Type application/json', async () => {
     const res = await post('{"model":"x","voice":"Kore"}', 'text/plain');
     expect(res.status).toBe(415);
     expect(fetchMock).not.toHaveBeenCalled();
   });
 
-  it('un cuerpo que no es JSON responde 400', async () => {
+  it('answers 400 for a body that is not JSON', async () => {
     const res = await post('no es json');
     expect(res.status).toBe(400);
     expect(fetchMock).not.toHaveBeenCalled();
   });
 
-  it('un JSON que no es objeto responde 400', async () => {
+  it('answers 400 for JSON that is not an object', async () => {
     const res = await post([MODEL, VOICE]);
     expect(res.status).toBe(400);
   });
 
-  it('un modelo fuera de la lista responde 400', async () => {
+  it('answers 400 for a model not in the list', async () => {
     const res = await post({ model: 'openai/tts-1', voice: VOICE });
     expect(res.status).toBe(400);
     expect(await res.json()).toEqual({ error: 'Modelo de voz no válido' });
     expect(fetchMock).not.toHaveBeenCalled();
   });
 
-  it('una voz fuera de la lista responde 400', async () => {
+  it('answers 400 for a voice not in the list', async () => {
     const res = await post({ model: MODEL, voice: 'Nadie' });
     expect(res.status).toBe(400);
     expect(await res.json()).toEqual({ error: 'Voz no válida' });
     expect(fetchMock).not.toHaveBeenCalled();
   });
 
-  it('cualquier otro método responde 405 con Allow: GET, POST', async () => {
+  it('answers 405 with Allow: GET, POST for any other method', async () => {
     const res = (await ALL({} as any)) as Response;
     expect(res.status).toBe(405);
     expect(res.headers.get('Allow')).toBe('GET, POST');
   });
 });
 
-describe('POST /api/generation/voice-preview: caché y upstream', () => {
-  it('la primera vez sintetiza, responde audio/mpeg y guarda la caché en DATA_DIR', async () => {
+describe('POST /api/generation/voice-preview: cache and upstream', () => {
+  it('the first request synthesizes, answers audio/mpeg and stores the cache in DATA_DIR', async () => {
     fetchMock.mockResolvedValueOnce(pcmResponse());
 
     const res = await post({ model: MODEL, voice: VOICE });
@@ -148,7 +148,7 @@ describe('POST /api/generation/voice-preview: caché y upstream', () => {
     });
   });
 
-  it('una segunda petición sale de la caché y no llama a OpenRouter', async () => {
+  it('a second request is served from the cache and does not call OpenRouter', async () => {
     fetchMock.mockResolvedValueOnce(pcmResponse());
     await post({ model: MODEL, voice: VOICE });
 
@@ -159,7 +159,7 @@ describe('POST /api/generation/voice-preview: caché y upstream', () => {
     expect(fetchMock).toHaveBeenCalledTimes(1);
   });
 
-  it('con la caché ya escrita responde sin consultar la key ni la red', async () => {
+  it('with the cache already written, it answers without checking the key or the network', async () => {
     fs.mkdirSync(path.dirname(cacheFile), { recursive: true });
     fs.writeFileSync(cacheFile, 'CACHED-MP3');
     vi.mocked(getProviderApiKey).mockReturnValue(null);
@@ -171,7 +171,7 @@ describe('POST /api/generation/voice-preview: caché y upstream', () => {
     expect(fetchMock).not.toHaveBeenCalled();
   });
 
-  it('un fallo de OpenRouter responde 502 en español y no guarda nada en caché', async () => {
+  it('an OpenRouter failure answers 502 in Spanish and caches nothing', async () => {
     fetchMock.mockResolvedValueOnce(new Response('clave sk-or-test-key rechazada', { status: 401 }));
 
     const res = await post({ model: MODEL, voice: VOICE });
@@ -183,7 +183,7 @@ describe('POST /api/generation/voice-preview: caché y upstream', () => {
     expect(fs.existsSync(cacheFile)).toBe(false);
   });
 
-  it('sin key de OpenRouter responde 503 con el mensaje de configuración', async () => {
+  it('without an OpenRouter key it answers 503 with the configuration message', async () => {
     vi.mocked(getProviderApiKey).mockReturnValue(null);
 
     const res = await post({ model: MODEL, voice: VOICE });
@@ -193,7 +193,7 @@ describe('POST /api/generation/voice-preview: caché y upstream', () => {
     expect(fetchMock).not.toHaveBeenCalled();
   });
 
-  it('sin ffmpeg responde 502 con un mensaje claro', async () => {
+  it('without ffmpeg it answers 502 with a clear message', async () => {
     ffmpegMissing = true;
     fetchMock.mockResolvedValueOnce(pcmResponse());
 
@@ -204,20 +204,20 @@ describe('POST /api/generation/voice-preview: caché y upstream', () => {
   });
 });
 
-describe('GET /api/generation/voice-preview (para <audio src>, iOS Safari y CSP media-src self)', () => {
+describe('GET /api/generation/voice-preview (for <audio src>, iOS Safari and CSP media-src self)', () => {
   function get(query: string): Promise<Response> {
     const url = new URL(`http://localhost/api/generation/voice-preview?${query}`);
     return Promise.resolve(GET({ url, request: new Request(url) } as any));
   }
 
-  it('valida modelo y voz como el POST, sin llamar a OpenRouter', async () => {
+  it('validates model and voice like the POST, without calling OpenRouter', async () => {
     expect((await get('model=otro&voice=Kore')).status).toBe(400);
     expect((await get(`model=${encodeURIComponent(MODEL)}&voice=Nadie`)).status).toBe(400);
     expect((await get('')).status).toBe(400);
     expect(fetchMock).not.toHaveBeenCalled();
   });
 
-  it('sirve el MP3 de la caché de disco sin sintetizar otra vez', async () => {
+  it('serves the MP3 from the disk cache without synthesizing again', async () => {
     const dir = path.join(process.env.DATA_DIR as string, 'voice-previews');
     fs.mkdirSync(dir, { recursive: true });
     fs.writeFileSync(path.join(dir, `${MODEL.replace(/\//g, '-')}-${VOICE}.mp3`), FAKE_MP3);
@@ -230,7 +230,7 @@ describe('GET /api/generation/voice-preview (para <audio src>, iOS Safari y CSP 
     expect(fetchMock.mock.calls.length).toBe(calls);
   });
 
-  it('acepta provider=google en POST y GET con caché separada y rechaza proveedores inválidos', async () => {
+  it('accepts provider=google on POST and GET with a separate cache and rejects invalid providers', async () => {
     expect((await post({ provider: 'otro', model: MODEL, voice: VOICE })).status).toBe(400);
     expect((await get(`provider=otro&model=${encodeURIComponent(MODEL)}&voice=${VOICE}`)).status).toBe(400);
 
@@ -253,7 +253,7 @@ describe('GET /api/generation/voice-preview (para <audio src>, iOS Safari y CSP 
     expect(fs.existsSync(googleCache)).toBe(true);
     expect(fs.existsSync(cacheFile)).toBe(false);
 
-    // Segunda petición por GET sale de la caché de Google sin volver a llamar a la red.
+    // The second GET request is served from the Google cache without calling the network again.
     const res2 = await get(`provider=google&model=${encodeURIComponent(MODEL)}&voice=${VOICE}`);
     expect(res2.status).toBe(200);
     expect(fetchMock).toHaveBeenCalledTimes(1);

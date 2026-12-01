@@ -18,8 +18,8 @@ const lang = resolveRequestLanguage({
 });
 const sessions = scanSessions(getUserOutputDir(userId));
 
-// `lang` viaja por spread: el prop aún no está declarado en Props del Layout
-// (lo añade el carril del shell) pero se pasa ya en tiempo de ejecución.
+// `lang` travels via spread: the prop is not declared in the Layout's Props yet
+// (the shell track adds it), but it is already passed at runtime.
 const layoutProps = { title: `${t(lang, 'comprehension.title')} — German Learning Feed`, lang };
 ---
 

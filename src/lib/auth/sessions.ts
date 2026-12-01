@@ -1,7 +1,7 @@
 /**
- * Sesiones de inicio de sesión (tabla auth_sessions). La cookie lleva un token
- * aleatorio; la base guarda solo su sha256, así que un volcado de la base no sirve
- * para suplantar a nadie.
+ * Sign-in sessions (auth_sessions table). The cookie carries a random token;
+ * the database stores only its sha256, so a database dump is useless for
+ * impersonating anyone.
  */
 import { createHash, randomBytes } from 'node:crypto';
 import type { Database as DatabaseType } from 'better-sqlite3';
@@ -10,13 +10,13 @@ import { authCookieAttributes } from './config';
 export const SESSION_COOKIE = 'germar_session';
 
 const DAY_MS = 24 * 60 * 60 * 1000;
-/** Vida de una sesión; también la de su cookie. */
+/** Lifetime of a session; also that of its cookie. */
 export const SESSION_TTL_MS = 30 * DAY_MS;
 export const SESSION_MAX_AGE_SECONDS = SESSION_TTL_MS / 1000;
-/** Renovación deslizante: si quedan menos de esto, la sesión vuelve a durar 30 días. */
+/** Sliding renewal: if less than this remains, the session lasts 30 days again. */
 export const RENEW_BELOW_MS = 15 * DAY_MS;
 
-/** 32 bytes en base64url, sin relleno: 43 caracteres. */
+/** 32 bytes in base64url, unpadded: 43 characters. */
 const TOKEN_PATTERN = /^[A-Za-z0-9_-]{43}$/;
 
 export interface SessionUser {
@@ -27,7 +27,7 @@ export interface SessionUser {
 
 export interface ValidSession {
   user: SessionUser;
-  /** true si la sesión se extendió: la cookie debe reenviarse con la nueva caducidad. */
+  /** true if the session was extended: the cookie must be sent again with the new expiry. */
   renewed: boolean;
 }
 
@@ -38,12 +38,12 @@ interface SessionRow {
   expires_at: number;
 }
 
-/** Id que se guarda en la tabla: sha256 en hex del token. */
+/** Id stored in the table: the token's sha256 in hex. */
 export function hashSessionToken(token: string): string {
   return createHash('sha256').update(token, 'utf8').digest('hex');
 }
 
-/** Crea una sesión y devuelve el token para la cookie (el único lugar donde vive en claro). */
+/** Creates a session and returns the token for the cookie (the only place it exists in plain text). */
 export function createSession(
   db: DatabaseType,
   user: { email: string; name?: string | null; picture?: string | null },
@@ -57,7 +57,7 @@ export function createSession(
   return token;
 }
 
-/** Usuario de una sesión válida, o null (token ausente, malformado, desconocido o caducado). */
+/** User of a valid session, or null (token missing, malformed, unknown or expired). */
 export function validateSession(
   db: DatabaseType,
   token: string | null | undefined,
@@ -80,18 +80,18 @@ export function validateSession(
   return { user: { email: row.email, name: row.name, picture: row.picture }, renewed };
 }
 
-/** Cierra una sesión (logout). Un token desconocido o ausente no hace nada. */
+/** Ends a session (logout). An unknown or missing token does nothing. */
 export function invalidateSession(db: DatabaseType, token: string | null | undefined): void {
   if (!token) return;
   db.prepare('DELETE FROM auth_sessions WHERE id = ?').run(hashSessionToken(token));
 }
 
-/** Borra las sesiones caducadas y devuelve cuántas. */
+/** Deletes expired sessions and returns how many. */
 export function deleteExpiredSessions(db: DatabaseType, now: number = Date.now()): number {
   return db.prepare('DELETE FROM auth_sessions WHERE expires_at <= ?').run(now).changes;
 }
 
-/** Opciones de la cookie de sesión al crearla o renovarla. */
+/** Session cookie options when creating or renewing it. */
 export function sessionCookieOptions(appUrl: string | undefined) {
   return { ...authCookieAttributes(appUrl), maxAge: SESSION_MAX_AGE_SECONDS };
 }

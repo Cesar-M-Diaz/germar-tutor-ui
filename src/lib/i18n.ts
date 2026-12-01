@@ -1,16 +1,16 @@
 /**
- * Diccionario i18n de la interfaz, sin dependencias: español ('es') e inglés ('en').
+ * UI i18n dictionary, no dependencies: Spanish ('es') and English ('en').
  *
- * El idioma base del usuario decide los textos. TypeScript exige que ambos diccionarios
- * tengan EXACTAMENTE las mismas claves: 'es' define I18nKey y 'en' se tipa como
- * Record<I18nKey, string>, así que una clave que falte (o sobre) rompe el typecheck.
+ * The user's base language decides the texts. TypeScript requires both dictionaries
+ * to have EXACTLY the same keys: 'es' defines I18nKey and 'en' is typed as
+ * Record<I18nKey, string>, so a missing (or extra) key breaks the typecheck.
  *
- * Los textos admiten interpolación con marcadores {var}: t('es', 'feed.words', { count: 12 }).
+ * The texts support interpolation with {var} placeholders: t('es', 'feed.words', { count: 12 }).
  */
 import type { BaseLanguage } from './preferences';
 
 const es = {
-  // Navegación y acciones comunes.
+  // Navigation and common actions.
   'nav.feed': 'Feed',
   'nav.practice': 'Practicar',
   'nav.comprehension': 'Comprensión',
@@ -46,7 +46,7 @@ const es = {
   'common.saved': 'Guardado',
   'common.optional': 'opcional',
 
-  // Landing de /login.
+  // /login landing page.
   'login.eyebrow': 'Alemán con noticias reales',
   'login.title': 'Lee el mundo en alemán',
   'login.subtitle':
@@ -78,7 +78,7 @@ const es = {
   'feed.next': 'Siguiente',
   'feed.dueBadge': '{count} por repasar',
 
-  // Lector de sesión (/session/...).
+  // Session reader (/session/...).
   'session.back': 'Volver al feed',
   'session.modeBilingual': 'Bilingüe',
   'session.modeDeOnly': 'Solo alemán',
@@ -94,7 +94,7 @@ const es = {
   'session.noTranslation': 'Esta sesión todavía no tiene traducción.',
   'session.referenceMissing': 'Sin texto de referencia en este idioma.',
 
-  // Reproductor y shadowing.
+  // Player and shadowing.
   'audio.play': 'Reproducir',
   'audio.pause': 'Pausar',
   'audio.speed': 'Velocidad',
@@ -106,7 +106,7 @@ const es = {
   'audio.noCues': 'Esta parte no tiene alineación por frases.',
   'audio.shortcuts': 'Espacio: play/pausa · R: repetir frase',
 
-  // Práctica (/practice).
+  // Practice (/practice).
   'practice.title': 'Practicar',
   'practice.subtitle': 'Repaso espaciado de tu vocabulario.',
   'practice.streak': 'Racha',
@@ -132,7 +132,7 @@ const es = {
   'practice.progress': '{done} de {total}',
   'practice.remaining': 'Quedan {count}',
 
-  // Comprensión auditiva (/comprehension).
+  // Listening comprehension (/comprehension).
   'comprehension.title': 'Comprensión auditiva',
   'comprehension.subtitle': 'Escucha una parte y responde en alemán.',
   'comprehension.session': 'Sesión',
@@ -150,7 +150,7 @@ const es = {
   'comprehension.enterAnswer': 'Escribe tu respuesta…',
   'comprehension.feedback': 'Comentario',
 
-  // Generación (/generation).
+  // Generation (/generation).
   'generation.title': 'Generación',
   'generation.subtitle': 'Temas, programación y ejecuciones del feed.',
   'generation.newTopic': 'Nuevo tema',
@@ -194,7 +194,7 @@ const es = {
   'generation.confirmDelete': '¿Eliminar este tema y su programación?',
   'generation.sessionLevel': 'Se escribe en {language}',
 
-  // Vocabulario (/vocab).
+  // Vocabulary (/vocab).
   'vocab.title': 'Vocabulario',
   'vocab.subtitle': 'Tu cuaderno de palabras y su repaso.',
   'vocab.searchPlaceholder': 'Buscar palabra o traducción…',
@@ -208,7 +208,7 @@ const es = {
   'vocab.emptyHint': 'Selecciona una palabra en el lector para guardarla.',
   'vocab.dueToday': '{count} para hoy',
 
-  // Ajustes (/settings).
+  // Settings (/settings).
   'settings.title': 'Ajustes',
   'settings.subtitle': 'Claves de IA y servicios externos.',
   'settings.providersTitle': 'Proveedores',
@@ -228,7 +228,7 @@ const es = {
   'settings.testErrorNetwork': 'No se pudo conectar con el proveedor.',
   'settings.testErrorUnknown': 'Error desconocido al probar la clave.',
 
-  // Admin del feed (/admin).
+  // Feed admin (/admin).
   'admin.title': 'Mantenimiento del feed',
   'admin.subtitle': 'Ejecuciones incompletas, restos y sesiones del feed.',
   'admin.clean': 'El feed está limpio.',
@@ -498,12 +498,12 @@ const en: Record<I18nKey, string> = {
   'notFound.back': 'Back to the feed',
 };
 
-/** Todos los textos, por idioma. Ambos diccionarios comparten las mismas claves. */
+/** All texts, per language. Both dictionaries share the same keys. */
 export const translations: Record<BaseLanguage, Record<I18nKey, string>> = { es, en };
 
 /**
- * Texto traducido de 'key', con interpolación de {var}. Si el idioma no tuviera la
- * clave (imposible por tipos), cae al español y, en último caso, a la propia clave.
+ * Translated text for 'key', with {var} interpolation. If the language lacked the
+ * key (impossible by types), it falls back to Spanish and, as a last resort, to the key itself.
  */
 export function t(
   lang: BaseLanguage,
@@ -528,19 +528,19 @@ const SHORT_WEEKDAYS: Record<BaseLanguage, readonly string[]> = {
   en: ['Sun', 'Mon', 'Tue', 'Wed', 'Thu', 'Fri', 'Sat'],
 };
 
-/** Normaliza el día (0 = domingo … 6 = sábado) a un índice válido de 0 a 6. */
+/** Normalizes the day (0 = Sunday … 6 = Saturday) to a valid index from 0 to 6. */
 function weekdayIndex(day: number): number {
   const rounded = Math.trunc(day);
   return ((rounded % 7) + 7) % 7;
 }
 
-/** Nombre completo del día de la semana en el idioma dado. */
+/** Full weekday name in the given language. */
 export function formatWeekday(lang: BaseLanguage, day: number): string {
   const names = WEEKDAYS[lang] ?? WEEKDAYS.es;
   return names[weekdayIndex(day)];
 }
 
-/** Abreviatura del día de la semana en el idioma dado. */
+/** Abbreviated weekday name in the given language. */
 export function formatShortWeekday(lang: BaseLanguage, day: number): string {
   const names = SHORT_WEEKDAYS[lang] ?? SHORT_WEEKDAYS.es;
   return names[weekdayIndex(day)];
@@ -551,7 +551,7 @@ const LANGUAGE_NAMES: Record<BaseLanguage, Record<BaseLanguage, string>> = {
   en: { es: 'Spanish', en: 'English' },
 };
 
-/** Nombre visible de 'target' escrito en 'lang' (p. ej. languageLabel('es', 'en') = "Inglés"). */
+/** Display name of 'target' written in 'lang' (e.g. languageLabel('es', 'en') = "Inglés"). */
 export function languageLabel(lang: BaseLanguage, target: BaseLanguage): string {
   return LANGUAGE_NAMES[lang]?.[target] ?? LANGUAGE_NAMES.es[target] ?? target;
 }

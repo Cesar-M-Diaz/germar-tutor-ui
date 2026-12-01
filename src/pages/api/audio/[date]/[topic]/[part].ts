@@ -5,18 +5,18 @@ import { Readable } from 'node:stream';
 import { requestUser } from '../../../../../lib/auth/user';
 import { getUserOutputDir, getAllowedAudioDir } from '../../../../../lib/config';
 
-// Los `.ogg` del feed contienen MP3, tanto los legados de edge-tts como los del generador.
-// Chrome sniffa el contenido, pero Safari/iOS puede rechazar `audio/ogg` con bytes MP3,
-// así que el tipo se detecta de los primeros bytes (ver `sniffContentType`).
+// The feed's `.ogg` files contain MP3, both the legacy edge-tts ones and the generator's.
+// Chrome sniffs the content, but Safari/iOS may reject `audio/ogg` with MP3 bytes,
+// so the type is detected from the first bytes (see `sniffContentType`).
 const FALLBACK_CONTENT_TYPE = 'audio/ogg';
-/** WAV necesita 12 bytes: `RIFF` + tamaño + `WAVE`. */
+/** WAV needs 12 bytes: `RIFF` + size + `WAVE`. */
 const SNIFF_BYTES = 12;
-/** Tope del caché de detección: el feed crece con las sesiones, no hace falta guardar todo. */
+/** Cap on the detection cache: the feed grows with the sessions, so there is no need to keep everything. */
 const SNIFF_CACHE_MAX = 256;
-// `no-cache` (sin max-age): el navegador guarda la copia pero revalida en cada uso.
-// Con max-age=86400 reutilizaba el .ogg 24 h sin preguntar; al regenerarlo (backfill
-// de cues) el highlight del shadowing, que sigue al sidecar .cues.json (max-age=300),
-// quedaba desincronizado. La revalidación es barata: si el ETag coincide, 304 sin cuerpo.
+// `no-cache` (no max-age): the browser keeps a copy but revalidates on every use.
+// With max-age=86400 it reused the .ogg for 24 h without asking; when it is regenerated (backfill
+// of cues) the shadowing highlight, which follows the .cues.json sidecar (max-age=300),
+// went out of sync. Revalidation is cheap: if the ETag matches, it is a 304 with no body.
 const CACHE_CONTROL = 'no-cache';
 
 type RangeResult =
@@ -25,11 +25,11 @@ type RangeResult =
   | { kind: 'ignore' };
 
 /**
- * Parsea un header `Range` de un único rango `bytes=start-end`.
- * - `ok` → rango servible (end clampado al tamaño).
- * - `unsatisfiable` → 416 (start >= tamaño, start > end, o suffix 0).
- * - `ignore` → malformado o multi-rango: RFC 7233 §4.1 permite ignorarlo y
- *   responder 200 con el recurso completo (los reproductores solo envían un rango).
+ * Parses a `Range` header with a single range `bytes=start-end`.
+ * - `ok` → servable range (end clamped to the size).
+ * - `unsatisfiable` → 416 (start >= size, start > end, or suffix 0).
+ * - `ignore` → malformed or multi-range: RFC 7233 §4.1 allows ignoring it and
+ *   responding 200 with the full resource (players only send one range).
  */
 function parseRange(header: string, size: number): RangeResult {
   const match = /^bytes=(\d*)-(\d*)$/.exec(header.trim());
@@ -39,7 +39,7 @@ function parseRange(header: string, size: number): RangeResult {
   if (startRaw === '' && endRaw === '') return { kind: 'ignore' };
 
   if (startRaw === '') {
-    // Suffix range: los últimos N bytes.
+    // Suffix range: the last N bytes.
     const suffix = Number(endRaw);
     if (!Number.isSafeInteger(suffix) || suffix <= 0) return { kind: 'ignore' };
     if (suffix >= size) return { kind: 'ok', start: 0, end: size - 1 };
@@ -58,7 +58,7 @@ function etagFor(size: number, mtimeMs: number): string {
   return `"${size.toString(16)}-${Math.floor(mtimeMs).toString(16)}"`;
 }
 
-/** Comparación débil de entity-tags (RFC 7232 §2.3.2): ignora el prefijo W/. */
+/** Weak entity-tag comparison (RFC 7232 §2.3.2): ignores the W/ prefix. */
 function weakEtagEqual(a: string, b: string): boolean {
   const strip = (v: string) => v.trim().replace(/^W\//, '');
   return strip(a) === strip(b);
@@ -71,21 +71,21 @@ function startsWithBytes(head: Uint8Array, signature: Uint8Array, offset = 0): b
   return signature.every((byte, i) => head[offset + i] === byte);
 }
 
-/** Tipo MIME según la cabecera. Lo no reconocido conserva `audio/ogg` (comportamiento previo). */
+/** MIME type from the header. Anything unrecognized keeps `audio/ogg` (previous behaviour). */
 function sniffContentType(head: Uint8Array): string {
   if (startsWithBytes(head, ascii('OggS'))) return 'audio/ogg';
   if (startsWithBytes(head, ascii('ID3'))) return 'audio/mpeg';
-  // Frame sync MPEG: 11 bits a 1, es decir, 0xFF seguido de un byte con los 3 bits altos a 1.
+  // MPEG frame sync: 11 bits set to 1, i.e. 0xFF followed by a byte with its top 3 bits set to 1.
   if (head.length >= 2 && head[0] === 0xff && ((head[1] ?? 0) & 0xe0) === 0xe0) return 'audio/mpeg';
   if (startsWithBytes(head, ascii('RIFF')) && startsWithBytes(head, ascii('WAVE'), 8)) return 'audio/wav';
   return FALLBACK_CONTENT_TYPE;
 }
 
 type SniffEntry = { mtimeMs: number; size: number; contentType: string };
-/** Caché por ruta. Cada entrada solo vale para el mtime y el tamaño con los que se leyó. */
+/** Per-path cache. Each entry is only valid for the mtime and size it was read with. */
 const sniffCache = new Map<string, SniffEntry>();
 
-/** Lee solo la cabecera del fichero, nunca el cuerpo. */
+/** Reads only the file header, never the body. */
 async function sniffFile(filePath: string): Promise<string> {
   const handle = await fs.promises.open(filePath, 'r');
   try {
@@ -106,11 +106,11 @@ async function contentTypeFor(filePath: string, stat: fs.Stats): Promise<string>
   try {
     contentType = await sniffFile(filePath);
   } catch {
-    // Es un mejor esfuerzo: si la cabecera no se puede leer, se sirve con el tipo por
-    // defecto y no se cachea, así que la siguiente petición vuelve a intentarlo.
+    // Best effort: if the header cannot be read, it is served with the default type and
+    // not cached, so the next request tries again.
     return FALLBACK_CONTENT_TYPE;
   }
-  sniffCache.delete(filePath); // al reinsertar, la entrada pasa al final del orden de inserción
+  sniffCache.delete(filePath); // on reinsertion, the entry moves to the end of the insertion order
   sniffCache.set(filePath, { mtimeMs: stat.mtimeMs, size: stat.size, contentType });
   if (sniffCache.size > SNIFF_CACHE_MAX) {
     const oldest = sniffCache.keys().next();
@@ -157,21 +157,21 @@ export const GET: APIRoute = async ({ request, params, locals }) => {
   const contentType = await contentTypeFor(filePath, stat);
   const headers = baseHeaders(stat.size, stat.mtimeMs, contentType);
 
-  // Revalidación condicional: 304 si el cliente ya tiene esta versión.
+  // Conditional revalidation: 304 if the client already has this version.
   const ifNoneMatch = request.headers.get('if-none-match');
   if (ifNoneMatch) {
     const etags = ifNoneMatch.split(',').map((v) => v.trim());
-    // RFC 7232 §3.2: `*` casa con cualquier representación actual; la
-    // comparación de entity-tags debe ser débil (W/ ignorado).
+    // RFC 7232 §3.2: `*` matches any current representation; the
+    // entity-tag comparison must be weak (W/ ignored).
     if (etags.includes('*') || etags.some((v) => weakEtagEqual(v, headers.get('ETag')!))) {
       return new Response(null, { status: 304, headers });
     }
   }
 
   if (stat.size === 0) {
-    // RFC 7233 §2.1: un Range sobre una representación de longitud 0 se ignora.
-    // Sin este guard, un suffix range (bytes=-N) producía `bytes 0--1/0` y
-    // createReadStream({ start: 0, end: -1 }) lanzaba ERR_OUT_OF_RANGE.
+    // RFC 7233 §2.1: a Range over a zero-length representation is ignored.
+    // Without this guard, a suffix range (bytes=-N) produced `bytes 0--1/0` and
+    // createReadStream({ start: 0, end: -1 }) threw ERR_OUT_OF_RANGE.
     headers.set('Content-Length', '0');
     const stream = Readable.toWeb(fs.createReadStream(filePath)) as ReadableStream;
     return new Response(stream, { status: 200, headers });
@@ -194,7 +194,7 @@ export const GET: APIRoute = async ({ request, params, locals }) => {
       const stream = Readable.toWeb(fs.createReadStream(filePath, { start, end })) as ReadableStream;
       return new Response(stream, { status: 206, headers: h });
     }
-    // kind === 'ignore': servir el recurso completo (200).
+    // kind === 'ignore': serve the full resource (200).
   }
 
   headers.set('Content-Length', String(stat.size));

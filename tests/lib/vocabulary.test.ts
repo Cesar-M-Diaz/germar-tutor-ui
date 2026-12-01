@@ -193,7 +193,7 @@ describe('vocabulary CRUD', () => {
     it('reflects review progression: good×4 → learned', () => {
       const w = insertWord(db, { word: 'x', session_date: '2026-06-12', session_topic: 't' });
       let now = 10_000;
-      // Escala good/ease2.5: 1d → 6d → 15d → 38d
+      // Scale good/ease2.5: 1d → 6d → 15d → 38d
       for (let i = 0; i < 3; i++) {
         reviewWord(db, w.id, 'good', now);
         now += 100_000;

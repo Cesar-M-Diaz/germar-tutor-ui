@@ -1,73 +1,73 @@
-# Spec: Rediseño del panel de IA en la sesión de lectura
+# Spec: Redesign of the AI panel in the reading session
 
-**Fecha:** 2026-06-15  
-**Rama:** `feat/highlighting-and-ai-tutor`  
-**Autor:** opencode
+**Date:** 2026-06-15  
+**Branch:** `feat/highlighting-and-ai-tutor`  
+**Author:** opencode
 
-## Contexto
+## Context
 
-El lector bilingüe actual incluye un drawer de IA (`StudyDrawer`) que se renderiza como overlay fijo a la derecha. Esto provoca dos problemas visuales:
+The current bilingual reader includes an AI drawer (`StudyDrawer`) that renders as a fixed overlay on the right. This causes two visual problems:
 
-1. El drawer cubre parte del texto y del reproductor de audio.
-2. El selector de modelo (`ModelSelector`) está dentro del drawer y, al abrirse hacia arriba (`bottom-full`), queda parcialmente oculto detrás del borde superior del drawer.
+1. The drawer covers part of the text and the audio player.
+2. The model selector (`ModelSelector`) is inside the drawer and, because it opens upward (`bottom-full`), it is partly hidden behind the drawer's top edge.
 
-## Objetivo
+## Goal
 
-Mover el control del asistente al header global, transformar el drawer en un panel lateral que empuje el contenido, y corregir el despliegue del selector de modelo.
+Move the assistant control to the global header, turn the drawer into a side panel that pushes the content aside, and fix how the model selector opens.
 
-## Decisiones de diseño
+## Design decisions
 
-### 1. Botón y selector en el header
+### 1. Button and selector in the header
 
-- El botón "Abrir asistente de estudio" y el selector de modelo se moverán al header de `Layout.astro`.
-- El selector mostrará el modelo activo (`provider:model`) y abrirá hacia abajo, con suficiente espacio disponible.
-- Ambos controles serán un único React island (`StudyHeaderControls`) para compartir estado de provider/model/drawer.
+- The "Abrir asistente de estudio" (open study assistant) button and the model selector will move to the header of `Layout.astro`.
+- The selector will show the active model (`provider:model`) and open downward, with enough available space.
+- Both controls will be a single React island (`StudyHeaderControls`) to share the provider/model/drawer state.
 
-### 2. Panel lateral en lugar de overlay
+### 2. Side panel instead of an overlay
 
-- `StudyDrawer` dejará de usar `fixed` + overlay semitransparente.
-- Se convertirá en un panel lateral flexible (`flex-shrink-0`) dentro de un contenedor principal de la página de sesión.
-- Cuando esté abierto, el lector y el reproductor se desplazarán hacia la izquierda y reducirán su ancho.
-- Cuando esté cerrado, el lector ocupa todo el ancho disponible.
+- `StudyDrawer` will stop using `fixed` + a semi-transparent overlay.
+- It will become a flexible side panel (`flex-shrink-0`) inside the main container of the session page.
+- When open, the reader and the player will shift left and shrink in width.
+- When closed, the reader takes the full available width.
 
-### 3. Contenedor de la sesión
+### 3. Session container
 
-- La página `[date]/[topic].astro` envolverá el lector y el drawer en un `div` con `display: flex`.
-- El panel de investigación (`ResearchPanel`) y el reproductor de audio se mantendrán dentro de la columna principal.
-- El audio sigue siendo fijo en la parte inferior, pero ahora no compite con el drawer.
+- The `[date]/[topic].astro` page will wrap the reader and the drawer in a `div` with `display: flex`.
+- The research panel (`ResearchPanel`) and the audio player will stay inside the main column.
+- The audio stays fixed at the bottom, but it no longer competes with the drawer.
 
-## Componentes afectados
+## Affected components
 
-| Archivo | Cambio |
-|---------|--------|
-| `src/layouts/Layout.astro` | Incluirá `<StudyHeaderControls client:load />` antes del `ThemeToggle`. |
-| `src/components/StudyHeaderControls.tsx` | Nuevo island: botón del asistente + `ModelSelector` compartiendo estado. |
-| `src/components/StudySession.tsx` | Dejará de renderizar el botón manual y el selector; recibirá `drawerOpen` y callbacks vía props/contexto. |
-| `src/components/StudyDrawer.tsx` | Dejará de ser `fixed`/overlay; usará `h-full`, `w-[420px]`, `border-l`. |
-| `src/pages/session/[date]/[topic].astro` | Envolverá `StudySession` + `StudyDrawer` en layout flex. |
-| `src/components/ModelSelector.tsx` | Ajustar posición del dropdown para abrir hacia abajo (`top-full mt-1`). |
+| File | Change |
+|------|--------|
+| `src/layouts/Layout.astro` | Will include `<StudyHeaderControls client:load />` before the `ThemeToggle`. |
+| `src/components/StudyHeaderControls.tsx` | New island: assistant button + `ModelSelector` sharing state. |
+| `src/components/StudySession.tsx` | Will stop rendering the manual button and the selector; will receive `drawerOpen` and the callbacks via props/context. |
+| `src/components/StudyDrawer.tsx` | Will stop being `fixed`/an overlay; will use `h-full`, `w-[420px]`, `border-l`. |
+| `src/pages/session/[date]/[topic].astro` | Will wrap `StudySession` + `StudyDrawer` in a flex layout. |
+| `src/components/ModelSelector.tsx` | Adjust the dropdown position so it opens downward (`top-full mt-1`). |
 
-## Comportamiento esperado
+## Expected behavior
 
-- Al cargar la página, el chat está cerrado y el lector ocupa todo el ancho.
-- Al pulsar el botón del header, el chat se abre a la derecha y el contenido se encoge suavemente.
-- Seleccionar texto y pulsar "Traducir"/"Gramática" abre automáticamente el chat y envía el mensaje.
-- El selector de modelo se despliega completo hacia abajo desde el header, sin cortarse.
-- El reproductor de audio permanece visible y accesible en todo momento.
+- When the page loads, the chat is closed and the reader takes the full width.
+- When the header button is pressed, the chat opens on the right and the content shrinks smoothly.
+- Selecting text and pressing "Traducir" / "Gramática" (translate / grammar) automatically opens the chat and sends the message.
+- The model selector expands fully downward from the header, without being cut off.
+- The audio player stays visible and accessible at all times.
 
-## Notas técnicas
+## Technical notes
 
-- `useState` en `[topic].astro` no es posible (Astro server), por lo que se creará un componente padre React (`SessionLayout`) que contenga `StudyHeaderControls`, `StudySession` y `StudyDrawer`.
-- `SessionLayout` centraliza `drawerOpen`, `activeProvider` y `activeModel`, y los pasa como props a los hijos.
-- Alternativa: usar `nanostores` o eventos personalizados. Se prefiere un componente padre React para mantener la simplicidad.
+- `useState` cannot be used in `[topic].astro` (Astro server), so a React parent component (`SessionLayout`) will be created to contain `StudyHeaderControls`, `StudySession` and `StudyDrawer`.
+- `SessionLayout` centralizes `drawerOpen`, `activeProvider` and `activeModel`, and passes them to its children as props.
+- Alternative: use `nanostores` or custom events. A React parent component is preferred to keep things simple.
 
-## Pendientes de validación
+## Pending validation
 
-- [ ] Verificar que el selector no se corte en pantallas pequeñas.
-- [ ] Confirmar que el reproductor de audio no queda detrás del panel lateral.
-- [ ] Revisar transición suave del ancho del lector.
+- [ ] Check that the selector is not cut off on small screens.
+- [ ] Confirm that the audio player does not end up behind the side panel.
+- [ ] Review the smooth width transition of the reader.
 
-## Relacionado
+## Related
 
-- `AGENTS.md` — convenciones del proyecto.
-- `handoff.md` — contexto previo del feature de highlighting + AI tutor.
+- `AGENTS.md` — project conventions.
+- `handoff.md` — previous context for the highlighting + AI tutor feature.

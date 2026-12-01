@@ -4,10 +4,10 @@ import path from 'node:path';
 import { DEFAULT_USER_ID, isOwnerUser } from './auth/user';
 
 const DEFAULT_OUTPUT_DIR = path.join(os.homedir(), '.hermes', 'cron', 'output', 'german-news-feed');
-/** Cuota por defecto en disco para el feed privado de usuarios no propietarios (en MB). */
+/** Default disk quota for the private feed of non-owner users (in MB). */
 const DEFAULT_MAX_USER_FEED_MB = 250;
 
-/** Nombre seguro de subdirectorio por usuario: 24 hex del SHA-256 (sin correos en rutas). */
+/** Safe per-user subdirectory name: 24 hex characters of the SHA-256 (no emails in paths). */
 export function userDirKey(userId: string): string {
   return createHash('sha256').update(userId, 'utf8').digest('hex').slice(0, 24);
 }
@@ -17,9 +17,9 @@ export function getOutputDir(): string {
 }
 
 /**
- * Directorio de feed del usuario: el propietario (`default`) usa la raíz `FEED_OUTPUT_DIR`
- * para conservar sus sesiones migradas; cualquier otro usuario tiene su propio subdirectorio
- * aislado bajo `<FEED_OUTPUT_DIR>/.users/<sha256-24>`.
+ * User feed directory: the owner (`default`) uses the `FEED_OUTPUT_DIR` root
+ * to keep their migrated sessions; any other user has their own subdirectory
+ * isolated under `<FEED_OUTPUT_DIR>/.users/<sha256-24>`.
  */
 export function getUserOutputDir(userId: string = DEFAULT_USER_ID): string {
   const base = getOutputDir();
@@ -31,7 +31,7 @@ export function getAllowedAudioDir(userId: string = DEFAULT_USER_ID): string {
   return path.resolve(getUserOutputDir(userId));
 }
 
-/** Cuota máxima (bytes) del feed de un usuario no propietario (0 = sin límite). */
+/** Maximum quota (bytes) for the feed of a non-owner user (0 = no limit). */
 export function getMaxUserFeedBytes(): number {
   const raw = process.env.MAX_USER_FEED_MB?.trim();
   if (!raw) return DEFAULT_MAX_USER_FEED_MB * 1024 * 1024;

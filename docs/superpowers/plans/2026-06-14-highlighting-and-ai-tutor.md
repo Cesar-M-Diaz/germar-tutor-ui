@@ -2255,19 +2255,19 @@ Go to the home page, click on a session to open the detail page.
 
 - [ ] **Step 4: Test text selection + popover**
 
-Select a word or phrase in the German article. Verify the popover appears with "Guardar", "Traducir", "Gramática" buttons.
+Select a word or phrase in the German article. Verify the popover appears with "Guardar" (save), "Traducir" (translate), "Gramática" (grammar) buttons.
 
 - [ ] **Step 5: Test instant save**
 
-Click "Guardar". Switch to the "Palabras" tab in the drawer (open it if needed). Verify the word appears.
+Click "Guardar" (save). Switch to the "Palabras" (words) tab in the drawer (open it if needed). Verify the word appears.
 
 - [ ] **Step 6: Test translate flow**
 
-Select another word. Click "Traducir". Verify the drawer opens, the chat tab is active, and the AI streams a translation. Click "Guardar palabra" below the response. Check the "Palabras" tab shows the new entry.
+Select another word. Click "Traducir" (translate). Verify the drawer opens, the chat tab is active, and the AI streams a translation. Click "Guardar palabra" (save word) below the response. Check the "Palabras" (words) tab shows the new entry.
 
 - [ ] **Step 7: Test grammar flow**
 
-Select a phrase. Click "Gramática". Verify the AI streams a grammar explanation.
+Select a phrase. Click "Gramática" (grammar). Verify the AI streams a grammar explanation.
 
 - [ ] **Step 8: Test free-form chat**
 
@@ -2279,7 +2279,7 @@ Click the model selector. Verify it loads providers and models. Search for a mod
 
 - [ ] **Step 10: Test delete vocabulary**
 
-Go to the "Palabras" tab. Click "Eliminar" on a word. Verify it disappears.
+Go to the "Palabras" (words) tab. Click "Eliminar" (delete) on a word. Verify it disappears.
 
 - [ ] **Step 11: Test light/dark mode**
 

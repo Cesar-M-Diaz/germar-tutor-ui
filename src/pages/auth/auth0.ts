@@ -16,8 +16,8 @@ import { NEXT_COOKIE, sanitizeNextPath } from '../../lib/auth/google';
 import { methodNotAllowed } from '../../lib/api';
 
 /**
- * GET /auth/auth0?next=/ruta[&mode=signup] — guarda state y code_verifier en cookies
- * de vida corta y redirige a Auth0 Universal Login.
+ * GET /auth/auth0?next=/path[&mode=signup] — saves state and code_verifier in cookies
+ * with a short lifetime and redirects to Auth0 Universal Login.
  */
 export const GET: APIRoute = ({ request, cookies }) => {
   const settings = getAuth0Settings(process.env);

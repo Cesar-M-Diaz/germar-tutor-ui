@@ -1,10 +1,10 @@
 /**
- * Texto legible de páginas HTML en tiempo lineal.
+ * Readable text of HTML pages in linear time.
  *
- * La versión con regex anidados era cuadrática con entradas hostiles (`<!--` o `<a`
- * repetidos, `<p>` sin cerrar…): una página de 2 MB bloqueaba el único proceso del
- * servidor. Aquí cada región se recorre una vez: `indexOf`, regex con prefijo literal
- * y `lastIndex`, sin volver atrás sobre texto ya recorrido.
+ * The version with nested regexes was quadratic on hostile input (repeated `<!--` or `<a`,
+ * unclosed `<p>`…): a 2 MB page blocked the server's only process. Here each region is walked
+ * once: `indexOf`, a regex with a literal prefix and `lastIndex`, without going back over text
+ * that was already scanned.
  */
 
 export const MAX_ARTICLE_CHARS = 6000;
@@ -19,7 +19,7 @@ const NAMED_ENTITIES = new Map<string, string>([
   ['euro', '€'], ['copy', '©'], ['reg', '®'], ['middot', '·'], ['deg', '°'],
 ]);
 
-/** Decodifica entidades HTML (con nombre y numéricas) en una sola pasada. */
+/** Decodes HTML entities (named and numeric) in a single pass. */
 export function decodeEntities(text: string): string {
   return text.replace(/&(#x[0-9a-fA-F]+|#\d+|[a-zA-Z][a-zA-Z0-9]*);/g, (match, body: string) => {
     if (body.startsWith('#')) {
@@ -37,8 +37,8 @@ const NAME_STOP = /[\s\/>=]/;
 const VALUE_STOP = /[\s>]/;
 
 /**
- * `next(from)`: primera aparición de `needle` desde `from`. Recuerda su último resultado:
- * con posiciones no decrecientes cada tramo se escanea una sola vez, aunque la búsqueda falle.
+ * `next(from)`: first occurrence of `needle` from `from`. It remembers its last result:
+ * with non-decreasing positions each stretch is scanned only once, even when the search fails.
  */
 function makeFinder(text: string, needle: string): (from: number) => number {
   let scannedFrom = -1;
@@ -51,10 +51,10 @@ function makeFinder(text: string, needle: string): (from: number) => number {
   };
 }
 
-// Comentarios y elementos cuyo contenido no es texto. Mismo orden que la versión con regex:
-// primero los comentarios y luego los elementos descartados.
+// Comments and elements whose content is not text. Same order as the regex version:
+// comments first, then the dropped elements.
 
-/** Quita los comentarios. Un `<!--` sin cerrar oculta el resto del documento. */
+/** Removes the comments. An unclosed `<!--` hides the rest of the document. */
 function removeComments(html: string): string {
   const parts: string[] = [];
   let pos = 0;
@@ -77,7 +77,7 @@ const DROPPED_CLOSE = new Map<string, RegExp>(
   DROPPED_NAMES.map((name): [string, RegExp] => [name, new RegExp(`</${name}\\s*>`, 'gi')]),
 );
 
-/** Fin del elemento descartado que empieza en `lt`, o -1 si ese `<` no abre uno con `>`. */
+/** End of the dropped element that starts at `lt`, or -1 if that `<` does not open one with a `>`. */
 function droppedEnd(doc: string, lt: number, nextGt: (from: number) => number): number {
   DROPPED_OPEN.lastIndex = lt;
   const open = DROPPED_OPEN.exec(doc);
@@ -90,7 +90,7 @@ function droppedEnd(doc: string, lt: number, nextGt: (from: number) => number): 
   return closed ? closed.index + closed[0].length : doc.length;
 }
 
-/** Quita el contenido de los elementos descartados (sin cierre: hasta el final), cada uno por un espacio. */
+/** Removes the content of the dropped elements (without a closing tag: up to the end), each replaced by a space. */
 function removeDropped(doc: string): string {
   const nextGt = makeFinder(doc, '>');
   const parts: string[] = [];
@@ -110,10 +110,10 @@ function removeDropped(doc: string): string {
   return parts.join('');
 }
 
-// Marcado a texto: mismo orden de sustituciones que la versión con regex; los pasos que
-// antes eran `<…[^>]*>` ahora buscan la `>` con `makeFinder`, así que son lineales.
+// Markup to text: same order of substitutions as the regex version; the steps that used to be
+// `<…[^>]*>` now look for the `>` with `makeFinder`, so they are linear.
 
-/** `<li …>` (con cualquier atributo) pasa a ser un salto de línea. */
+/** `<li …>` (with any attribute) becomes a line break. */
 function liOpensToBreaks(text: string): string {
   const open = /<li\b/gi;
   const nextGt = makeFinder(text, '>');
@@ -124,7 +124,7 @@ function liOpensToBreaks(text: string): string {
     const found = open.exec(text);
     if (!found) break;
     const gt = nextGt(found.index + 3);
-    if (gt === -1) break; // sin `>` por delante, ningún `<li` posterior se cierra
+    if (gt === -1) break; // no `>` ahead, so no later `<li` can close
     parts.push(text.slice(pos, found.index), '\n');
     pos = gt + 1;
   }
@@ -132,7 +132,7 @@ function liOpensToBreaks(text: string): string {
   return parts.join('');
 }
 
-/** Cualquier etiqueta (`<x …>` o `</x …>`) desaparece hasta su primer `>`. */
+/** Any tag (`<x …>` or `</x …>`) disappears up to its first `>`. */
 function stripTags(text: string): string {
   const tagStart = /<\/?[a-zA-Z]/g;
   const nextGt = makeFinder(text, '>');
@@ -143,7 +143,7 @@ function stripTags(text: string): string {
     const found = tagStart.exec(text);
     if (!found) break;
     const gt = nextGt(found.index + 1);
-    if (gt === -1) break; // sin `>` por delante, ninguna etiqueta posterior se cierra
+    if (gt === -1) break; // no `>` ahead, so no later tag can close
     parts.push(text.slice(pos, found.index));
     pos = gt + 1;
   }
@@ -161,7 +161,7 @@ function markupToText(fragment: string): string {
   return stripTags(withBlockBreaks);
 }
 
-/** Fragmento HTML a texto: una línea por bloque, espacios colapsados, entidades decodificadas. */
+/** HTML fragment to text: one line per block, collapsed spaces, decoded entities. */
 export function plainText(fragment: string): string {
   return decodeEntities(markupToText(fragment))
     .split('\n')
@@ -177,9 +177,9 @@ export function truncate(text: string, max: number): string {
   return (lastSpace > max * 0.8 ? cut.slice(0, lastSpace) : cut).trimEnd();
 }
 
-// Elementos y párrafos.
+// Elements and paragraphs.
 
-/** Un elemento `<name …>…</name>`: posiciones en el documento y contenido interior. */
+/** An element `<name …>…</name>`: its positions in the document and its inner content. */
 interface Block {
   start: number;
   end: number;
@@ -187,9 +187,9 @@ interface Block {
 }
 
 /**
- * Elementos `<name …>…</name\s*>` en orden y sin solapes, como el regex
- * `<name\b[^>]*>([\s\S]*?)<\/name\s*>` (`wordBoundary` añade el `\b`). Si falta la `>` o el
- * cierre, ningún elemento posterior puede completarse, así que la búsqueda termina ahí.
+ * `<name …>…</name\s*>` elements in order and without overlaps, like the regex
+ * `<name\b[^>]*>([\s\S]*?)<\/name\s*>` (`wordBoundary` adds the `\b`). If the `>` or the
+ * closing tag is missing, no later element can complete, so the search ends there.
  */
 function findElements(doc: string, name: string, wordBoundary: boolean, limit = Infinity): Block[] {
   const open = new RegExp(`<${name}`, 'gi');
@@ -217,7 +217,7 @@ function findElements(doc: string, name: string, wordBoundary: boolean, limit = 
   return blocks;
 }
 
-/** Textos de los `<p>` del clúster más denso (párrafos separados por poco marcado). */
+/** Texts of the `<p>` elements in the densest cluster (paragraphs separated by little markup). */
 function densestParagraphs(doc: string): string {
   const paragraphs: Array<{ start: number; end: number; text: string }> = [];
   for (const block of findElements(doc, 'p', true)) {
@@ -250,11 +250,11 @@ function densestParagraphs(doc: string): string {
   return best.join('\n');
 }
 
-// Título.
+// Title.
 
 interface Attribute {
   name: string;
-  /** null si el atributo no lleva `=`. */
+  /** null if the attribute has no `=`. */
   value: string | null;
 }
 
@@ -265,8 +265,8 @@ function skipSpaces(text: string, from: number): number {
 }
 
 /**
- * Atributos de la etiqueta que empieza en `from`, hasta su `>`. A diferencia de `[^>]*`, un
- * valor entre comillas puede contener `>`. Sin `>` (o con una comilla sin cerrar) llega al final.
+ * Attributes of the tag that starts at `from`, up to its `>`. Unlike `[^>]*`, a quoted value
+ * may contain `>`. Without a `>` (or with an unclosed quote) it reaches the end.
  */
 function readAttributes(html: string, from: number): { attributes: Attribute[]; end: number } {
   const attributes: Attribute[] = [];
@@ -306,9 +306,9 @@ function readAttributes(html: string, from: number): { attributes: Attribute[]; 
 }
 
 /**
- * Contenido de `<meta property="og:title" content="…">` en cualquier orden de atributos, o null.
- * Como antes, gana la etiqueta con `property` antes que `content` (la primera del documento);
- * si solo hay etiquetas con `content` primero, se usa la primera de ellas.
+ * Content of `<meta property="og:title" content="…">` in any attribute order, or null.
+ * As before, the tag with `property` wins over `content` (the first one in the document);
+ * if only tags with `content` first exist, the first of them is used.
  */
 function ogTitleContent(html: string): string | null {
   const meta = /<meta[\s\/]/gi;
@@ -330,15 +330,15 @@ function ogTitleContent(html: string): string | null {
   }
 }
 
-/** Título de la página: og:title, o si no lo hay, `<title>`. */
+/** Page title: og:title or, if there is none, `<title>`. */
 export function extractTitle(html: string): string {
   const raw = ogTitleContent(html) ?? findElements(html, 'title', false, 1)[0]?.inner ?? '';
   return plainText(raw).replace(/\s+/g, ' ').slice(0, 200);
 }
 
-// Texto principal.
+// Main text.
 
-/** Texto legible de un artículo: `<article>` más largo, o el clúster más denso de `<p>`. */
+/** Readable text of an article: the longest `<article>`, or the densest cluster of `<p>`. */
 export function extractReadableText(html: string): string {
   const doc = removeDropped(removeComments(html));
   let body = '';

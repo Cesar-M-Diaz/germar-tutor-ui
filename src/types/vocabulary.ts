@@ -28,8 +28,8 @@ export interface NewVocabulary {
 }
 
 /**
- * Campos editables de una palabra (PATCH /api/vocabulary/:id). Solo se modifican
- * los presentes. En translation/context, `null` o texto vacío borran el valor.
+ * Editable fields of a word (PATCH /api/vocabulary/:id). Only the fields that are
+ * present are modified. For translation/context, `null` or empty text clears the value.
  */
 export interface VocabularyPatch {
   word?: string;

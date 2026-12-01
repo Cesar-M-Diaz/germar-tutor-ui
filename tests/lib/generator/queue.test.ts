@@ -31,7 +31,7 @@ import {
   setRunStep,
 } from '../../../src/lib/generator/runs';
 
-/** Lunes 15 de junio de 2026, 12:00 en Berlín. */
+/** Monday 15 June 2026, 12:00 in Berlin. */
 const NOW = new Date('2026-06-15T10:00:00Z');
 const silentLogger = { info: () => {}, error: () => {} };
 const RESULT: RunGenerationResult = {
@@ -396,7 +396,7 @@ describe('runs', () => {
     createRun(db, { topic: topicRef(), trigger: 'schedule', sessionDate: '2026-06-15' });
     const manual = createRun(db, { topic: topicRef(historia), trigger: 'manual', sessionDate: '2026-06-15' });
 
-    // Manual en curso: cubre el tema (el scheduler no debe lanzar otra sesión "-2").
+    // A manual run in progress covers the topic (the scheduler must not start another "-2" session).
     expect(new Set(getScheduledTopicIds(db, '2026-06-15'))).toEqual(new Set([ia.id, historia.id]));
 
     finishRun(db, manual.id, { status: 'success', sessionTopic: 'historia' });

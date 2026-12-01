@@ -9,7 +9,7 @@ import { applyReview, type SrsState } from '../lib/srs';
 
 interface Props {
   initialWords: Vocabulary[];
-  /** Idioma base de la interfaz; por defecto español para no romper llamadas antiguas. */
+  /** Base language of the UI; defaults to Spanish so older callers keep working. */
   lang?: BaseLanguage;
 }
 
@@ -45,7 +45,7 @@ function hashString(s: string): number {
   return Math.abs(h);
 }
 
-/** Etiquetas de dirección: la traducción de la tarjeta está en el idioma base. */
+/** Direction labels: the card's translation is in the base language. */
 function directionLabels(lang: BaseLanguage): Record<Direction, string> {
   const forward =
     lang === 'en' ? t(lang, 'practice.directionDeEn') : t(lang, 'practice.directionDeEs');
@@ -54,7 +54,7 @@ function directionLabels(lang: BaseLanguage): Record<Direction, string> {
   return { de2es: forward, es2de: inverse, mixed: t(lang, 'practice.directionMixed') };
 }
 
-/** Intervalo compacto y neutro para la pista de cada tecla: 10m, 3h, 6d, 2mo. */
+/** Compact, neutral interval for each key's hint: 10m, 3h, 6d, 2mo. */
 function formatInterval(ms: number): string {
   const minutes = Math.max(1, Math.round(ms / 60_000));
   if (minutes < 60) return `${minutes}m`;
@@ -80,8 +80,8 @@ export function PracticeDeck({ initialWords, lang = 'es' }: Props) {
   // Synchronous in-flight guard. `submitting` is state, so a fast double
   // keypress could still see it unset and grade the same card twice.
   const inFlight = useRef(false);
-  // Evita un hydration mismatch: el server renderiza sin barajar; el cliente
-  // baraja solo tras montar (para interleaving) o tras un fetch.
+  // Avoids a hydration mismatch: the server renders without shuffling; the client
+  // shuffles only after mounting (for interleaving) or after a fetch.
   const [mounted, setMounted] = useState(false);
 
   const loadDue = useCallback(async () => {
@@ -173,7 +173,7 @@ export function PracticeDeck({ initialWords, lang = 'es' }: Props) {
         });
         if (!res.ok) {
           setError(t(lang, 'common.error'));
-          return; // no avanzar de tarjeta ni registrar actividad
+          return; // do not advance to the next card or log activity
         }
         window.dispatchEvent(new CustomEvent('practice:activity'));
         // "De nuevo" leaves the card due in 10 min: put it back at the end of the
@@ -226,7 +226,7 @@ export function PracticeDeck({ initialWords, lang = 'es' }: Props) {
 
   return (
     <section aria-label={t(lang, 'practice.title')}>
-      {/* Direcciones + restantes */}
+      {/* Directions + remaining */}
       <div className="mb-4 flex flex-col gap-2.5 sm:flex-row sm:flex-wrap sm:items-center sm:justify-between sm:gap-3">
         <div className="grid w-full grid-cols-3 gap-1 rounded-[3px] border border-[var(--bh-border)] bg-[var(--bh-surface-2)] p-1 sm:flex sm:w-auto sm:flex-wrap">
           {DIRECTION_ORDER.map((key) => {
@@ -253,8 +253,8 @@ export function PracticeDeck({ initialWords, lang = 'es' }: Props) {
         </span>
       </div>
 
-      {/* <progress> nativo en vez de un div con style={{width}}: la CSP de
-          producción bloquea los atributos style renderizados en el servidor. */}
+      {/* Native <progress> instead of a div with style={{width}}: the production CSP
+          blocks style attributes rendered on the server. */}
       <progress
         aria-label={t(lang, 'practice.progress', {
           done: Math.min(cursor, sessionQueue.length),

@@ -14,22 +14,22 @@ interface Props {
   title?: string;
   hideHeader?: boolean;
   fullBleed?: boolean;
-  /** Idioma ya resuelto por la página (las que lo tienen lo pasan para no resolverlo dos veces). */
+  /** Language already resolved by the page (pages that have it pass it, so it is not resolved twice). */
   lang?: BaseLanguage;
-  /** Pendientes de repaso ya contados por la página; si falta, Layout los cuenta. */
+  /** Review-due count already computed by the page; if it is missing, Layout counts it. */
   dueCount?: number;
 }
 
 const { title = 'German Learning Feed', hideHeader = false, fullBleed = false } = Astro.props;
 const { pathname } = Astro.url;
-// Usuario de la sesión (App.Locals en src/env.d.ts, fijado por el middleware de auth).
+// Session user (App.Locals in src/env.d.ts, set by the auth middleware).
 const user = Astro.locals.user ?? null;
 const { userId } = requestUser(Astro.locals);
 
 /**
- * Idioma efectivo de la página: preferencias del usuario en BD → cookie germar_lang → 'es'.
- * getDb() puede fallar en un arranque sin directorio de datos y la cabecera no debe tumbar
- * la página: en ese caso se resuelve solo con la cookie (el mismo fallback de /login).
+ * Effective page language: the user's saved preferences in the DB → germar_lang cookie → 'es'.
+ * getDb() can fail on a start without a data directory, and the header must not break
+ * the page: in that case it is resolved from the cookie alone (the same fallback as /login).
  */
 function pageLanguage(): BaseLanguage {
   if (Astro.props.lang) return Astro.props.lang;
@@ -41,7 +41,7 @@ function pageLanguage(): BaseLanguage {
       isAuthenticated: Boolean(Astro.locals.user),
     });
   } catch (err) {
-    console.error('[layout] no se pudo resolver el idioma:', err);
+    console.error('[layout] could not resolve the language:', err);
     return resolveRequestLanguage({ cookies: Astro.cookies });
   }
 }
@@ -49,9 +49,9 @@ function pageLanguage(): BaseLanguage {
 const lang = pageLanguage();
 
 /**
- * Badge vermilion de Practicar: lo aporta la página cuando ya lo contó (feed) y, si no,
- * se cuenta aquí — una sola consulta countDueVocabulary (COUNT en SQL, sin cargar filas),
- * nunca una por enlace.
+ * Vermilion Practice badge: the page supplies it when it has already counted it (feed); otherwise,
+ * it is counted here: a single countDueVocabulary query (COUNT in SQL, without loading rows),
+ * never one per link.
  */
 function pendingDueCount(): number {
   if (typeof Astro.props.dueCount === 'number') return Astro.props.dueCount;
@@ -59,7 +59,7 @@ function pendingDueCount(): number {
   try {
     return countDueVocabulary(getDb(), Date.now(), userId);
   } catch (err) {
-    console.error('[layout] no se pudo contar el vocabulario pendiente:', err);
+    console.error('[layout] could not count the pending vocabulary:', err);
     return 0;
   }
 }
@@ -72,7 +72,7 @@ interface NavItem {
   badge?: number;
 }
 
-/** Navegación principal, traducida al idioma de la página. */
+/** Main navigation, translated to the page language. */
 const NAV: NavItem[] = [
   { href: '/', label: t(lang, 'nav.feed') },
   { href: '/practice', label: t(lang, 'nav.practice'), badge: dueCount },
@@ -83,9 +83,9 @@ const NAV: NavItem[] = [
 ];
 
 /**
- * Estilo compartido de los enlaces de navegación. En pantallas estrechas de escritorio
- * (lg, 1024 px) la tipografía baja un punto para que las seis etiquetas quepan en la
- * fila h-12 sin recortes; desde xl vuelve al tamaño de 10 px.
+ * Shared style for the navigation links. On narrow desktop screens
+ * (lg, 1024 px) the type drops one step so the six labels fit in the
+ * h-12 row without clipping; from xl up it returns to the 10 px size.
  */
 const NAV_LINK_BASE =
   'inline-flex shrink-0 items-center gap-1.5 whitespace-nowrap border-b-2 py-1 font-mono text-[10px] font-medium uppercase leading-none tracking-[0.14em] lg:text-[9px] lg:tracking-[0.1em] xl:text-[10px] xl:tracking-[0.12em]';
@@ -96,7 +96,7 @@ const isActive = (href: string) =>
 const displayName = user ? user.name?.trim() || user.email : '';
 const initial = displayName.charAt(0).toUpperCase() || '?';
 
-/** El badge nunca crece sin límite: 99+ mantiene la fila de navegación estable. */
+/** The badge never grows without limit: 99+ keeps the navigation row stable. */
 const badgeLabel = (count: number) => (count > 99 ? '99+' : String(count));
 ---
 
@@ -105,7 +105,7 @@ const badgeLabel = (count: number) => (count > 99 ? '99+' : String(count));
   <head>
     <meta charset="UTF-8" />
     <meta name="viewport" content="width=device-width, initial-scale=1.0, viewport-fit=cover" />
-    <!-- Bloqueante a propósito (sin defer/async): fija el tema antes del primer pintado. Archivo externo por la CSP. -->
+    <!-- Render-blocking on purpose (no defer/async): sets the theme before the first paint. External file because of the CSP. -->
     <script is:inline src="/theme-init.js"></script>
     <title>{title}</title>
   </head>
@@ -114,9 +114,9 @@ const badgeLabel = (count: number) => (count > 99 ? '99+' : String(count));
       !hideHeader && (
         <header class="sticky top-0 z-30 border-b border-[var(--bh-border)] bg-[var(--bh-surface)]/95 backdrop-blur">
           <!--
-            Móvil (< lg): una sola fila h-12 (marca + idioma + tema); las rutas y cuenta viven
-            en MobileNavBar (dock inferior al alcance del pulgar).
-            Escritorio (lg+): una sola fila h-12 completa (marca, navegación, idioma/tema, cuenta).
+            Mobile (< lg): a single h-12 row (brand + language + theme); the routes and account live
+            in MobileNavBar (bottom dock within thumb reach).
+            Desktop (lg+): a single full h-12 row (brand, navigation, language/theme, account).
           -->
           <div class="mx-auto flex h-12 max-w-6xl items-center gap-3 px-4 lg:gap-6 lg:px-6">
             <a
@@ -162,7 +162,7 @@ const badgeLabel = (count: number) => (count > 99 ? '99+' : String(count));
                     </a>
                   ))
                 }
-                <!-- Janitor tool: deliberadamente discreto, no forma parte del flujo de estudio. -->
+                <!-- Janitor tool: deliberately unobtrusive, not part of the study flow. -->
                 <a
                   href="/admin"
                   aria-current={isActive('/admin') ? 'page' : undefined}

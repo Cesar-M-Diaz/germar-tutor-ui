@@ -17,7 +17,7 @@ import {
 } from '../../../lib/api';
 import type { GenerateResponse } from '../../../types/comprehension';
 
-/** Nombre del idioma de las explicaciones (el idioma base del alumno). */
+/** Name of the language for the explanations (the learner's base language). */
 function explanationLanguage(baseLanguage: BaseLanguage): string {
   return baseLanguage === 'en' ? 'INGLÉS' : 'ESPAÑOL';
 }
@@ -53,7 +53,7 @@ ${germanText}`;
 
 type Validation<T> = { ok: true; value: T } | { ok: false; error: string };
 
-/** Valida la forma completa del JSON del modelo en modo 'open'. */
+/** Validates the full shape of the model's JSON in 'open' mode. */
 function validateOpenQuestions(raw: Record<string, unknown>): Validation<string[]> {
   const questions = raw.questions;
   if (!Array.isArray(questions) || questions.length === 0) {
@@ -71,7 +71,7 @@ interface McItem {
   explanation: string;
 }
 
-/** Valida la forma completa del JSON del modelo en modo 'mc'. */
+/** Validates the full shape of the model's JSON in 'mc' mode. */
 function validateMcItems(raw: Record<string, unknown>): Validation<McItem[]> {
   const items = raw.items;
   if (!Array.isArray(items) || items.length === 0) {
@@ -125,7 +125,7 @@ export const POST: APIRoute = async ({ request, locals, cookies }) => {
   }
   const germanText = cues.text;
 
-  // Idioma base: el del cuerpo (validado) o el del usuario (preferencias → cookie → 'es').
+  // Base language: the one from the body (validated) or the user's (preferences → cookie → 'es').
   const baseLanguage = parseBaseLanguage(body.baseLanguage) ?? resolveRequestLanguage({
     cookies,
     ...(locals?.user ? { db: getDb(), userId, isAuthenticated: true } : {}),
@@ -136,7 +136,7 @@ export const POST: APIRoute = async ({ request, locals, cookies }) => {
 
   let model;
   try {
-    // Cada ejercicio es una conversación independiente: sesión nueva por petición.
+    // Each exercise is an independent conversation: new session per request.
     model = getModel(providerId, modelId, { sessionId: randomUUID(), userId });
   } catch (err) {
     console.error('[comprehension/generate] getModel error:', err);

@@ -5,16 +5,16 @@ import { t } from '../../lib/i18n';
 import { errorMessage, listRuns } from '../../lib/generationClient';
 
 interface RunHistoryProps {
-  /** Cambiar este valor recarga el historial al instante (p. ej. tras «Generar ahora»). */
+  /** Changing this value reloads the history immediately (e.g. after «Generar ahora»). */
   refreshToken: number;
-  /** Recibe cada lista cargada: el padre la usa para bloquear los temas en curso. */
+  /** Receives each loaded list: the parent uses it to lock the topics in progress. */
   onRunsChange?: (runs: GenerationRun[]) => void;
-  /** Idioma base de la interfaz; por defecto español. */
+  /** Base language of the UI; defaults to Spanish. */
   lang?: BaseLanguage;
 }
 
 const LIMIT = 20;
-/** Con algún run en curso se consulta cada 3 s; si no, cada 30 s. */
+/** While any run is in progress it polls every 3 s; otherwise every 30 s. */
 const POLL_ACTIVE_MS = 3_000;
 const POLL_IDLE_MS = 30_000;
 
@@ -28,8 +28,8 @@ const STEP_LABEL_KEYS = {
 } as const satisfies Record<GenerationStep, string>;
 
 /**
- * Etiquetas que el diccionario compartido (src/lib/i18n.ts, otro carril) aún no
- * expone; bilingües para no dejar el historial a medias.
+ * Labels that the shared dictionary (src/lib/i18n.ts, another workstream) does
+ * not expose yet; bilingual so the history is not left half-done.
  */
 const COPY: Record<
   BaseLanguage,
@@ -59,7 +59,7 @@ const RTF: Record<BaseLanguage, Intl.RelativeTimeFormat> = {
 const GHOST =
   'inline-flex items-center justify-center rounded-[3px] border border-[var(--bh-border-strong)] bg-[var(--bh-surface-2)] px-3 py-1.5 font-mono text-[10px] font-medium uppercase tracking-[0.09em] text-[var(--bh-text)] transition hover:border-vermilion hover:text-vermilion focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-vermilion';
 
-/** Fecha relativa en el idioma base: "hace 5 minutos", "ayer", o "3 mar". */
+/** Relative date in the base language: "hace 5 minutos", "ayer", or "3 mar". */
 function formatRelative(ts: number, now: number, lang: BaseLanguage): string {
   const seconds = (ts - now) / 1000;
   const abs = Math.abs(seconds);
@@ -80,7 +80,7 @@ function formatRelative(ts: number, now: number, lang: BaseLanguage): string {
   return RTF[lang].format(Math.round(seconds), 'second');
 }
 
-/** Duración compacta: "42 s", "3 min 5 s", "1 h 2 min". */
+/** Compact duration: "42 s", "3 min 5 s", "1 h 2 min". */
 function formatDuration(ms: number): string {
   const total = Math.max(0, Math.round(ms / 1000));
   const h = Math.floor(total / 3600);
@@ -115,7 +115,7 @@ function statusView(run: GenerationRun, lang: BaseLanguage): StatusView {
       pulse: false,
     };
   }
-  // running sin step = en cola (aún no ha empezado el pipeline).
+  // running with no step = queued (the pipeline has not started yet).
   const label =
     run.step === null
       ? COPY[lang].queued
@@ -138,8 +138,8 @@ export function RunHistory({ refreshToken, onRunsChange, lang = 'es' }: RunHisto
     onRunsChangeRef.current = onRunsChange;
   }, [onRunsChange]);
 
-  // Un único ciclo de sondeo: se reinicia con refreshToken o con «Reintentar», y se
-  // detiene mientras la pestaña está oculta (se reanuda con visibilitychange).
+  // A single polling cycle: it restarts with refreshToken or with «Reintentar», and
+  // it stops while the tab is hidden (it resumes on visibilitychange).
   useEffect(() => {
     let stopped = false;
     let inFlight = false;

@@ -6,13 +6,13 @@ import { t } from '../lib/i18n';
 
 interface Props {
   initialWords: Vocabulary[];
-  /** Idioma base de la interfaz; por defecto español. */
+  /** Base language of the UI; defaults to Spanish. */
   lang?: BaseLanguage;
 }
 
 type Filter = 'all' | 'learning' | 'learned';
 
-/** Guarda un cambio; devuelve null si salió bien o el mensaje de error a mostrar. */
+/** Saves a change; returns null on success, or the error message to show. */
 type SaveFn = (id: string, patch: VocabularyPatch) => Promise<string | null>;
 
 const FILTERS: { key: Filter; labelKey: 'vocab.filterAll' | 'vocab.filterLearning' | 'vocab.filterLearned' }[] = [
@@ -22,8 +22,8 @@ const FILTERS: { key: Filter; labelKey: 'vocab.filterAll' | 'vocab.filterLearnin
 ];
 
 /**
- * Etiquetas de estado y microcopy que el diccionario compartido (src/lib/i18n.ts,
- * otro carril) aún no expone; bilingües para no dejar la tabla a medias.
+ * Status labels and microcopy that the shared dictionary (src/lib/i18n.ts,
+ * another workstream) does not expose yet; bilingual so the table is not left half-done.
  */
 const COPY: Record<
   BaseLanguage,
@@ -107,7 +107,7 @@ export function VocabManager({ initialWords, lang = 'es' }: Props) {
   }, [words, query, filter]);
 
   const handleDelete = useCallback(async (word: Vocabulary) => {
-    // Delete optimista: quito la fila y la reintegro si falla.
+    // Optimistic delete: removes the row and restores it if it fails.
     setWords((prev) => prev.filter((x) => x.id !== word.id));
     setConfirmingId(null);
     setError(null);
@@ -116,7 +116,7 @@ export function VocabManager({ initialWords, lang = 'es' }: Props) {
       if (!res.ok && res.status !== 204) throw new Error(`Error ${res.status}`);
     } catch (e) {
       setWords((prev) => {
-        // Reintegro en su posición original (created_at DESC).
+        // Puts it back in its original position (created_at DESC).
         const next = [...prev, word].sort((a, b) => b.created_at - a.created_at);
         return next;
       });
@@ -124,7 +124,7 @@ export function VocabManager({ initialWords, lang = 'es' }: Props) {
     }
   }, [lang]);
 
-  // Guardado no optimista: la fila cambia cuando el servidor responde con la palabra.
+  // Non-optimistic save: the row changes when the server responds with the word.
   const handleSave = useCallback(
     async (id: string, patch: VocabularyPatch): Promise<string | null> => {
       try {
@@ -147,7 +147,7 @@ export function VocabManager({ initialWords, lang = 'es' }: Props) {
 
   return (
     <div>
-      {/* Conteos */}
+      {/* Counts */}
       <dl className="mb-5 grid grid-cols-3 gap-2">
         {[
           { key: 'all', label: t(lang, 'vocab.filterAll'), value: counts.total, accent: false },
@@ -174,7 +174,7 @@ export function VocabManager({ initialWords, lang = 'es' }: Props) {
         ))}
       </dl>
 
-      {/* Buscador + filtros */}
+      {/* Search + filters */}
       <div className="mb-5 flex flex-col gap-3 sm:flex-row sm:items-center sm:justify-between">
         <label className="flex w-full items-center gap-2 sm:w-80">
           <span className="sr-only">{t(lang, 'common.search')}</span>
@@ -217,7 +217,7 @@ export function VocabManager({ initialWords, lang = 'es' }: Props) {
         </p>
       )}
 
-      {/* Tabla / lista */}
+      {/* Table / list */}
       {filtered.length === 0 ? (
         <div className="bh-card px-4 py-12 text-center">
           <p className="text-sm text-[var(--bh-muted)]">
@@ -377,7 +377,7 @@ function VocabRow({
   );
 }
 
-/** Edición inline de traducción y contexto. Se monta al empezar a editar, así que su borrador nace limpio. */
+/** Inline editing of the translation and context. It mounts when editing starts, so its draft starts clean. */
 function VocabEditor({
   word,
   onSave,
@@ -399,7 +399,7 @@ function VocabEditor({
   const submit = async () => {
     if (saving) return;
 
-    // Solo envío los campos que cambian; un valor en blanco equivale a borrar.
+    // Only sends the fields that changed; a blank value means delete.
     const patch: VocabularyPatch = {};
     const nextTranslation = normalizeOptionalText(translation);
     const nextContext = normalizeOptionalText(context);
@@ -414,7 +414,7 @@ function VocabEditor({
     setSaving(true);
     setSaveError(null);
     const message = await onSave(word.id, patch);
-    // Si guardó, el padre cierra el formulario (se desmonta); si falló, sigue abierto.
+    // If it saved, the parent closes the form (it unmounts); if it failed, it stays open.
     if (message) {
       setSaveError(message);
       setSaving(false);

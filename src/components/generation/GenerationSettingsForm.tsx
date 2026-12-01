@@ -22,8 +22,8 @@ const TIMEZONES = ['Europe/Berlin', 'Europe/Madrid', 'America/Bogota', 'America/
 const TIME_PATTERN = /^([01]\d|2[0-3]):[0-5]\d$/;
 
 /**
- * Opciones y microcopy que el diccionario compartido (src/lib/i18n.ts, otro
- * carril) aún no expone; bilingües para no dejar el panel a medias.
+ * Options and microcopy that the shared dictionary (src/lib/i18n.ts, another
+ * workstream) does not expose yet; bilingual so the panel is not left half-done.
  */
 const COPY: Record<
   BaseLanguage,
@@ -118,7 +118,7 @@ interface FieldErrors {
   timezone?: string;
 }
 
-/** Comprueba que el navegador reconozca la zona como IANA. */
+/** Checks that the browser recognizes the zone as IANA. */
 function isValidTimeZone(zone: string): boolean {
   try {
     new Intl.DateTimeFormat('en-US', { timeZone: zone });
@@ -140,7 +140,7 @@ function validate(settings: GenerationSettings, copy: (typeof COPY)[BaseLanguage
 }
 
 interface Props {
-  /** Idioma base de la interfaz; por defecto español. */
+  /** Base language of the UI; defaults to Spanish. */
   lang?: BaseLanguage;
 }
 
@@ -181,7 +181,7 @@ export function GenerationSettingsForm({ lang = 'es' }: Props) {
     setStatus(null);
   };
 
-  // ModelSelector también llama a onSelect al validar el modelo guardado; eso cuenta como cambio.
+  // ModelSelector also calls onSelect when it validates the saved model; that counts as a change.
   const handleModel = useCallback((providerId: string, modelId: string) => {
     setDraft((prev) => (prev ? { ...prev, providerId, modelId } : prev));
     setStatus(null);
@@ -231,7 +231,7 @@ export function GenerationSettingsForm({ lang = 'es' }: Props) {
     }
   };
 
-  // Corta la muestra en curso y libera su URL de objeto.
+  // Stops the current sample and releases its object URL.
   const stopPreview = useCallback(() => {
     const current = previewRef.current;
     if (!current) return;
@@ -249,9 +249,9 @@ export function GenerationSettingsForm({ lang = 'es' }: Props) {
     };
   }, [stopPreview]);
 
-  // El <audio> se crea y arranca DENTRO del clic, apuntando al GET del endpoint (no a una
-  // URL blob: tras un fetch). Así iOS Safari lo deja sonar (exige play() en el gesto) y la
-  // CSP de producción lo acepta (media-src 'self' no permite blob:).
+  // The <audio> is created and started INSIDE the click, pointing at the endpoint's GET (not at a
+  // blob: URL after a fetch). That lets iOS Safari play it (it requires play() within the gesture) and
+  // the production CSP accepts it (media-src 'self' does not allow blob:).
   const handlePreview = () => {
     if (!draft) return;
     stopPreview();
@@ -276,8 +276,8 @@ export function GenerationSettingsForm({ lang = 'es' }: Props) {
       if (!isCurrent()) return;
       stopPreview();
       setPreviewing(false);
-      // El elemento <audio> no expone el motivo: se pide el detalle al mismo endpoint (ya cacheado
-      // si el audio existe; si no, devuelve el JSON de error sin volver a cobrar).
+      // The <audio> element does not expose the reason, so the details are requested from the same endpoint
+      // (already cached if the audio exists; otherwise it returns the JSON error without charging again).
       const detail = await previewVoice({
         provider: draft.ttsProvider,
         model: draft.ttsModel,
@@ -288,7 +288,7 @@ export function GenerationSettingsForm({ lang = 'es' }: Props) {
       if (mountedRef.current) setPreviewError(`${copy.previewErrorPrefix}: ${detail}`);
     });
     audio.play().catch(() => {
-      // El fallo real llega por el evento 'error'; aquí solo se evita un rechazo sin capturar.
+      // The real failure arrives via the 'error' event; here we only avoid an unhandled rejection.
     });
   };
 

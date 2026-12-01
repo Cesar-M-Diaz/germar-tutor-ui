@@ -14,7 +14,7 @@ import {
 } from '../../src/lib/auth/sessions';
 
 const DAY = 24 * 60 * 60 * 1000;
-const T0 = Date.UTC(2026, 10, 1); // 1 de noviembre de 2026 (UTC)
+const T0 = Date.UTC(2026, 10, 1); // 1 November 2026 (UTC)
 const USER = { email: 'alumno@example.com', name: 'Alumno Ejemplo', picture: 'https://lh3.example.com/a.png' };
 
 let db: DatabaseType;
@@ -99,14 +99,14 @@ describe('validateSession', () => {
 
   it('renews the session when less than 15 days remain', () => {
     const token = createSession(db, USER, T0);
-    const now = T0 + 16 * DAY; // quedan 14 días
+    const now = T0 + 16 * DAY; // 14 days left
     expect(validateSession(db, token, now)).toEqual({ user: USER, renewed: true });
     expect(db.prepare('SELECT expires_at FROM auth_sessions').get()).toEqual({ expires_at: now + SESSION_TTL_MS });
   });
 
   it('does not renew while 15 days or more remain', () => {
     const token = createSession(db, USER, T0);
-    const now = T0 + 14 * DAY; // quedan 16 días
+    const now = T0 + 14 * DAY; // 16 days left
     expect(validateSession(db, token, now)).toEqual({ user: USER, renewed: false });
     expect(db.prepare('SELECT expires_at FROM auth_sessions').get()).toEqual({ expires_at: T0 + 30 * DAY });
   });
@@ -136,8 +136,8 @@ describe('invalidateSession', () => {
 
 describe('deleteExpiredSessions', () => {
   it('removes only the expired sessions and reports how many', () => {
-    const old = createSession(db, USER, T0); // caduca en T0 + 30 días
-    const recent = createSession(db, USER, T0 + 20 * DAY); // caduca en T0 + 50 días
+    const old = createSession(db, USER, T0); // expires at T0 + 30 days
+    const recent = createSession(db, USER, T0 + 20 * DAY); // expires at T0 + 50 days
     expect(deleteExpiredSessions(db, T0 + 35 * DAY)).toBe(1);
     expect(validateSession(db, old, T0 + 35 * DAY)).toBeNull();
     expect(validateSession(db, recent, T0 + 35 * DAY)?.user.email).toBe(USER.email);

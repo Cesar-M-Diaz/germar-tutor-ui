@@ -1,14 +1,15 @@
 /**
- * Audio de una parte con Gemini TTS vía OpenRouter (POST /api/v1/audio/speech) o directamente
- * contra la Gemini API de Google AI (POST /v1beta/models/<model>:generateContent).
+ * Audio of a part with Gemini TTS via OpenRouter (POST /api/v1/audio/speech) or directly
+ * against the Gemini API of Google AI (POST /v1beta/models/<model>:generateContent).
  *
- * Una petición por parte (prosodia natural). Las fronteras entre frases no vienen de la API:
- * se recuperan del propio audio (align.ts). Si no cuadran, se reintenta la parte entera una vez
- * (Gemini no es determinista) y, si tampoco, se sintetiza frase a frase con 350 ms de silencio
- * entre frases, de modo que los cues son exactos por construcción.
+ * One request per part (natural prosody). The boundaries between sentences do not come from
+ * the API: they are recovered from the audio itself (align.ts). If they do not line up, the
+ * whole part is retried once (Gemini is not deterministic) and, if that fails too, it is
+ * synthesized sentence by sentence with 350 ms of silence between sentences, so the cues are
+ * exact by construction.
  *
- * El PCM se codifica a MP3 con ffmpeg y se guarda con extensión .ogg (contrato del feed).
- * Los errores son mensajes fijos en español: nunca incluyen la API key ni cuerpos de respuesta.
+ * The PCM is encoded to MP3 with ffmpeg and saved with a .ogg extension (feed contract).
+ * Errors are fixed Spanish messages: they never include the API key or response bodies.
  */
 import { spawn } from 'node:child_process';
 import fs from 'node:fs';
@@ -21,25 +22,25 @@ import { alignSentences, type AlignmentResult } from './align';
 
 const OPENROUTER_SPEECH_URL = 'https://openrouter.ai/api/v1/audio/speech';
 const GOOGLE_MODELS_BASE_URL = 'https://generativelanguage.googleapis.com/v1beta/models';
-/** Gemini TTS devuelve PCM s16le, 24 kHz, mono (48 000 bytes por segundo). */
+/** Gemini TTS returns PCM s16le, 24 kHz, mono (48,000 bytes per second). */
 const SAMPLE_RATE = 24_000;
 const BYTES_PER_SAMPLE = 2;
 const MAX_PCM_BYTES = 32 * 1024 * 1024;
-/** Tope de respuesta JSON de Google (base64 añade ~33% sobre MAX_PCM_BYTES + envoltorio JSON). */
+/** Cap on Google's JSON response (base64 adds ~33% on top of MAX_PCM_BYTES, plus the JSON wrapper). */
 const MAX_GOOGLE_JSON_BYTES = 45 * 1024 * 1024;
-/** Margen antes de la voz: el resaltado empieza un poco antes de que se oiga la frase. */
+/** Lead-in before the speech: the highlight starts a little before the sentence is heard. */
 const LEAD_IN_SECONDS = 0.08;
 /**
- * Retardo fijo que añade el MP3 al codificar por pipe: 576 muestras del codificador LAME +
- * 529 del decodificador = 1105 muestras a 24 kHz ≈ 46 ms. Por pipe ffmpeg no escribe la
- * cabecera LAME/Xing con ese dato, así que NINGÚN navegador lo recorta: el desfase es el
- * mismo en todos y se compensa aquí (medido: voz a 0,546 s en el MP3 vs 0,500 s en el PCM).
+ * Fixed delay that the MP3 adds when encoded through a pipe: 576 samples from the LAME encoder +
+ * 529 from the decoder = 1105 samples at 24 kHz ≈ 46 ms. Through a pipe, ffmpeg does not write the
+ * LAME/Xing header with that figure, so NO browser trims it: the offset is the same in all of them
+ * and is compensated here (measured: speech at 0.546 s in the MP3 vs 0.500 s in the PCM).
  */
 export const MP3_DELAY_SECONDS = 1105 / 24000;
 const SENTENCE_GAP_SECONDS = 0.35;
 const REQUEST_TIMEOUT_MS = 120_000;
 const DEFAULT_BACKOFF_MS: readonly number[] = [2_000, 5_000];
-/** Espera para HTTP 429 cuando el proveedor limita RPM (p. ej. Google AI Studio: 3-10 RPM). */
+/** Waits for HTTP 429 when the provider limits RPM (e.g. Google AI Studio: 3-10 RPM). */
 const RATE_LIMIT_BACKOFF_MS: readonly number[] = [15_000, 30_000, 45_000];
 const MAX_RETRY_AFTER_MS = 65_000;
 const MIN_USABLE_RATIO = 0.35;
@@ -76,7 +77,7 @@ function missingKeyMessage(provider: TtsProvider): string {
   return `Falta la API key de ${providerLabel(provider)} (configúrala en /settings)`;
 }
 
-/** Error para mostrar al usuario. `retryable` marca los fallos transitorios (red, timeout, 429, 5xx). */
+/** Error to show to the user. `retryable` marks transient failures (network, timeout, 429, 5xx). */
 export class TtsError extends Error {
   readonly retryable: boolean;
   readonly rateLimited: boolean;
@@ -102,27 +103,27 @@ export class MissingApiKeyError extends TtsError {
   }
 }
 
-/** Solo para tests: tiempo máximo por petición y esperas antes de cada reintento. */
+/** For tests only: maximum time per request and the waits before each retry. */
 export interface SpeechTransportOptions {
   requestTimeoutMs?: number;
   backoffMs?: readonly number[];
 }
 
 export interface SynthesizePartInput {
-  /** Texto de la parte: frases completas (2000–2500 caracteres). */
+  /** Text of the part: complete sentences (2000–2500 characters). */
   text: string;
-  /** Destino del audio. La extensión .ogg es el contrato del feed; el contenido es MP3. */
+  /** Audio destination. The .ogg extension is the feed contract; the content is MP3. */
   audioPath: string;
-  /** Destino del sidecar de alineación `.cues.json`. */
+  /** Destination of the `.cues.json` alignment sidecar. */
   cuesPath: string;
-  /** Proveedor de TTS (`openrouter` por defecto para compatibilidad). */
+  /** TTS provider (`openrouter` by default, for compatibility). */
   provider?: TtsProvider;
-  /** Usuario cuyas credenciales se usan (`'default'` por defecto). */
+  /** User whose credentials are used (`'default'` by default). */
   userId?: string;
   model: TtsModel;
   voice: string;
   signal?: AbortSignal;
-  /** Una línea por evento; indica qué camino de alineación se usó. */
+  /** One line per event; says which alignment path was used. */
   log?: (line: string) => void;
   transport?: SpeechTransportOptions;
 }
@@ -152,11 +153,11 @@ interface SpeechRequest {
   signal?: AbortSignal;
   timeoutMs: number;
   backoffMs: readonly number[];
-  /** True si el llamante pasó backoffMs explícito (p. ej. tests); si no, 429 usa esperas largas. */
+  /** True if the caller passed an explicit backoffMs (e.g. tests); otherwise 429 uses the long waits. */
   customBackoff: boolean;
 }
 
-/** Key del proveedor de TTS para el usuario (BD; entorno solo para el propietario). */
+/** TTS provider key for the user (DB; the environment is used only for the owner). */
 export function ttsApiKey(
   provider: TtsProvider = 'openrouter',
   userId: string = DEFAULT_USER_ID,
@@ -166,14 +167,15 @@ export function ttsApiKey(
   return key;
 }
 
-/** Key de OpenRouter (BD primero, luego OPENROUTER_API_KEY). Lanza MissingApiKeyError si no hay. */
+/** OpenRouter key (DB first, then OPENROUTER_API_KEY). Throws MissingApiKeyError if there is none. */
 export function openRouterApiKey(userId: string = DEFAULT_USER_ID): string {
   return ttsApiKey('openrouter', userId);
 }
 
 /**
- * Sintetiza el audio y el sidecar de cues de una parte. Camino normal: una petición, alineación
- * por silencios. Si no cuadra: reintento de la parte entera y, si tampoco, frase a frase.
+ * Synthesizes the audio and the cues sidecar of a part. Normal path: one request, alignment by
+ * silences. If it does not line up: a retry of the whole part and, if that fails too, sentence
+ * by sentence.
  */
 export async function synthesizePart(input: SynthesizePartInput): Promise<void> {
   const { text, audioPath, cuesPath, model, voice, signal } = input;
@@ -240,7 +242,7 @@ export async function synthesizePart(input: SynthesizePartInput): Promise<void> 
   await fs.promises.writeFile(cuesPath, JSON.stringify(sidecar, null, 2));
 }
 
-/** MP3 de un texto corto en una sola petición, sin alineación (vista previa de voces). */
+/** MP3 of a short text in a single request, without alignment (voice preview). */
 export async function synthesizePreview(input: SynthesizePreviewInput): Promise<Buffer> {
   throwIfCancelled(input.signal);
   const provider: TtsProvider = input.provider ?? 'openrouter';
@@ -273,8 +275,8 @@ function toSynthesized(whole: WholeSynthesis): Synthesized {
 }
 
 /**
- * True cuando la DP encontró pausas reales para cada frontera y las duraciones de las frases
- * están dentro de rango (es decir, el único fallo fue una pausa algo corta, p. ej. 0,14 s).
+ * True when the DP found real pauses for every boundary and the sentence durations are within
+ * range (i.e. the only failure was a somewhat short pause, e.g. 0.14 s).
  */
 function hasUsableWholeAlignment(alignment: AlignmentResult): boolean {
   const { minChosenGap, minDurationRatio, maxDurationRatio } = alignment.confidence;
@@ -288,7 +290,7 @@ function hasUsableWholeAlignment(alignment: AlignmentResult): boolean {
   );
 }
 
-/** Elige la síntesis completa mejor alineada (priorizando ratios válidos y mayor pausa mínima). */
+/** Picks the best aligned whole synthesis (prioritizing valid ratios and the longest minimum pause). */
 function pickBetterWhole(first: WholeSynthesis, second: WholeSynthesis): WholeSynthesis {
   const firstUsable = hasUsableWholeAlignment(first.alignment);
   const secondUsable = hasUsableWholeAlignment(second.alignment);
@@ -312,7 +314,7 @@ async function synthesizeWhole(
   return { pcm, alignment };
 }
 
-/** Frase a frase con silencios de 350 ms: cada inicio es la posición exacta en el audio final. */
+/** Sentence by sentence with 350 ms silences: each start is the exact position in the final audio. */
 async function synthesizeEachSentence(
   sentences: readonly string[],
   request: Omit<SpeechRequest, 'input'>,
@@ -338,7 +340,7 @@ function buildCues(sentences: readonly string[], starts: readonly number[], spee
   const offsets = starts.map((start) => round3(Math.max(0, start + MP3_DELAY_SECONDS - LEAD_IN_SECONDS)));
   return sentences.map((text, k) => {
     const offset = offsets[k];
-    // La última frase dura hasta el final de la voz; las demás, hasta la siguiente frase.
+    // The last sentence lasts until the end of the speech; the others until the next sentence.
     const next = k + 1 < offsets.length ? offsets[k + 1] : round3(Math.max(speechEnd + MP3_DELAY_SECONDS, offset));
     return { offset, duration: round3(next - offset), text };
   });
@@ -374,7 +376,7 @@ function sleep(ms: number, signal: AbortSignal | undefined): Promise<void> {
   });
 }
 
-/** Petición de PCM con reintentos (red, timeout, 429, 5xx). Los 400/401/403 no se reintentan. */
+/** PCM request with retries (network, timeout, 429, 5xx). 400/401/403 are not retried. */
 async function requestPcm(request: SpeechRequest): Promise<Buffer> {
   for (let attempt = 0; ; attempt += 1) {
     throwIfCancelled(request.signal);
@@ -403,7 +405,7 @@ async function requestPcmOnce(request: SpeechRequest): Promise<Buffer> {
 async function requestOpenRouterPcmOnce(request: SpeechRequest): Promise<Buffer> {
   const timeout = AbortSignal.timeout(request.timeoutMs);
   const signal = request.signal ? AbortSignal.any([request.signal, timeout]) : timeout;
-  // Si el tiempo se agotó, el motivo es el timeout; si no, fue un fallo de red.
+  // If the time ran out, the reason is the timeout; otherwise it was a network failure.
   const transportFailure = (): TtsError =>
     timeout.aborted ? new TtsError(timeoutMessage('openrouter'), true) : new TtsError(networkMessage('openrouter'), true);
 
@@ -447,9 +449,9 @@ async function requestOpenRouterPcmOnce(request: SpeechRequest): Promise<Buffer>
 }
 
 /**
- * Gemini TTS directo contra Google AI (POST /v1beta/models/<model>:generateContent).
- * La key viaja en cabecera `x-goog-api-key` (nunca en la URL). Acepta tanto PCM crudo
- * (`audio/l16` / `audio/pcm` 24 kHz mono) como contenedor WAV (`audio/wav`).
+ * Direct Gemini TTS against Google AI (POST /v1beta/models/<model>:generateContent).
+ * The key travels in the `x-goog-api-key` header (never in the URL). It accepts both raw PCM
+ * (`audio/l16` / `audio/pcm` 24 kHz mono) and a WAV container (`audio/wav`).
  */
 async function requestGooglePcmOnce(request: SpeechRequest): Promise<Buffer> {
   const timeout = AbortSignal.timeout(request.timeoutMs);
@@ -490,8 +492,8 @@ async function requestGooglePcmOnce(request: SpeechRequest): Promise<Buffer> {
   }
 
   if (!response.ok) {
-    // Google puede devolver HTTP 400 con API_KEY_INVALID o HTTP 429 con retryDelay en el cuerpo.
-    // Se inspecciona un fragmento acotado solo para clasificarlo; nunca se expone ni se registra el texto.
+    // Google may return HTTP 400 with API_KEY_INVALID or HTTP 429 with retryDelay in the body.
+    // A bounded snippet is inspected only to classify it; the text is never exposed or logged.
     const shouldInspect = response.status === 400 || response.status === 429;
     const sample = shouldInspect ? await readTextSnippet(response, 2048) : '';
     if (!shouldInspect) discardBody(response);
@@ -542,7 +544,7 @@ function extractGoogleInlineAudio(body: unknown): { mimeType: string; data: stri
   return null;
 }
 
-/** Convierte la carga inlineData de Google (PCM crudo o WAV 24 kHz mono s16le) a PCM s16le. */
+/** Converts the inlineData payload from Google (raw PCM or 24 kHz mono s16le WAV) to PCM s16le. */
 function decodeGoogleAudioToPcm(bytes: Buffer, mimeType: string): Buffer {
   const baseType = mimeType.toLowerCase().split(';')[0].trim();
   const isWavHeader =
@@ -557,7 +559,7 @@ function decodeGoogleAudioToPcm(bytes: Buffer, mimeType: string): Buffer {
   throw new TtsError(badFormatMessage('google'));
 }
 
-/** Extrae el chunk `data` de un WAV PCM s16le 24 kHz mono; rechaza otros formatos. */
+/** Extracts the `data` chunk of a 24 kHz mono s16le PCM WAV; rejects other formats. */
 function extractWavPcm(wav: Buffer): Buffer {
   if (
     wav.length < 44 ||
@@ -588,7 +590,7 @@ function extractWavPcm(wav: Buffer): Buffer {
     } else if (id === 'data') {
       pcm = wav.subarray(dataStart, dataEnd);
     }
-    // Los chunks RIFF se alinean a 2 bytes.
+    // RIFF chunks are aligned to 2 bytes.
     offset = dataStart + size + (size % 2);
   }
 
@@ -651,7 +653,7 @@ async function readTextSnippet(response: Response, maxBytes: number): Promise<st
   return Buffer.concat(chunks, size).toString('utf-8');
 }
 
-/** MIME audio/pcm o audio/l16 con la forma esperada (24 kHz, mono si el servidor lo declara). */
+/** audio/pcm or audio/l16 MIME type with the expected shape (24 kHz, mono if the server declares it). */
 function isPcmMime(contentType: string): boolean {
   const [type, ...params] = contentType
     .toLowerCase()
@@ -704,7 +706,7 @@ async function readPcm(response: Response, provider: TtsProvider): Promise<Buffe
   return pcm;
 }
 
-/** PCM s16le (little-endian, sin depender de la alineación del Buffer) → muestras. */
+/** PCM s16le (little-endian, not depending on the Buffer's alignment) → samples. */
 function pcmToSamples(pcm: Buffer): Int16Array {
   const samples = new Int16Array(pcm.length / BYTES_PER_SAMPLE);
   for (let i = 0; i < samples.length; i += 1) {
@@ -717,7 +719,7 @@ function pcmSeconds(pcm: Buffer): number {
   return pcm.length / (SAMPLE_RATE * BYTES_PER_SAMPLE);
 }
 
-/** PCM s16le 24 kHz mono → MP3 48 kbps mono por ffmpeg (sin shell; PCM por stdin). */
+/** PCM s16le 24 kHz mono → 48 kbps mono MP3 via ffmpeg (no shell; PCM via stdin). */
 function encodeMp3(pcm: Buffer): Promise<Buffer> {
   return new Promise<Buffer>((resolve, reject) => {
     const args = [
@@ -749,7 +751,7 @@ function encodeMp3(pcm: Buffer): Promise<Buffer> {
     child.stderr?.on('data', (chunk: Buffer) => {
       stderr = (stderr + chunk.toString('utf-8')).slice(-FFMPEG_STDERR_CHARS);
     });
-    // ffmpeg puede terminar antes de leer todo el PCM (EPIPE); el código de salida dice el resultado.
+    // ffmpeg may exit before reading all the PCM (EPIPE); the exit code tells the result.
     child.stdin?.on('error', () => {});
     child.on('error', (err: NodeJS.ErrnoException) => {
       finish(() =>

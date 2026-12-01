@@ -1,13 +1,13 @@
 import { useEffect, useState } from 'react';
 
 export interface ThemeToggleProps {
-  /** Etiquetas visibles del botón; por defecto OSCURO / CLARO. */
+  /** Visible button labels; defaults to OSCURO / CLARO. */
   labels?: {
     dark: string;
     light: string;
     ariaLabel?: string;
   };
-  /** Etiquetas cortas en móvil (< sm) cuando las etiquetas completas son anchas. */
+  /** Short labels on mobile (< sm) when the full labels are too wide. */
   shortLabels?: {
     dark: string;
     light: string;
@@ -20,7 +20,7 @@ const DEFAULT_LABELS = {
   ariaLabel: 'Toggle theme',
 } as const;
 
-/** Abreviatura móvil automática si la etiqueta tiene prefijo ("Tema oscuro" → "Oscuro", "Dark mode" → "Dark"). */
+/** Automatic mobile abbreviation when the label has a prefix ("Tema oscuro" → "Oscuro", "Dark mode" → "Dark"). */
 function compactLabel(label: string): string {
   const cleaned = label
     .replace(/^tema\s+/i, '')
@@ -39,9 +39,9 @@ export function ThemeToggle({ labels, shortLabels }: ThemeToggleProps = {}) {
   const ariaLabel = labels?.ariaLabel ?? DEFAULT_LABELS.ariaLabel;
 
   useEffect(() => {
-    // theme-init.js (en <head>) ya aplicó el tema guardado antes del primer
-    // pintado; aquí lo reflejamos y mantenemos en sintonía cualquier otro
-    // ThemeToggle montado en la misma página (cabecera + lector).
+    // theme-init.js (in <head>) already applied the saved theme before the first
+    // paint; here we reflect it and keep any other ThemeToggle mounted on the same
+    // page (header + reader) in sync.
     const root = document.documentElement;
     const sync = () => setTheme(root.classList.contains('light') ? 'light' : 'dark');
     sync();

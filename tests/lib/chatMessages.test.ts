@@ -13,14 +13,14 @@ const text = (value: string) => ({ type: 'text', text: value });
 const userMsg = (id: string, value: string) => ({ id, role: 'user', parts: [text(value)] });
 const assistantMsg = (id: string, value: string) => ({ id, role: 'assistant', parts: [text(value)] });
 
-/** Mensajes de una entrada aceptada; falla el test si fue rechazada. */
+/** Messages from an accepted input; fails the test if it was rejected. */
 function accepted(raw: unknown) {
   const result = sanitizeChatMessages(raw);
   if (!result.ok) throw new Error(`rejected with ${result.status}: ${result.error}`);
   return result.messages;
 }
 
-/** Rechazo de una entrada; falla el test si fue aceptada. */
+/** Rejection of an input; fails the test if it was accepted. */
 function rejected(raw: unknown) {
   const result = sanitizeChatMessages(raw);
   if (result.ok) throw new Error('expected the messages to be rejected');

@@ -4,12 +4,12 @@ import { fileURLToPath } from 'node:url';
 
 const FIXTURE_DIR = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '../fixtures/output');
 
-// Mockeamos generateText para no llamar a un modelo real.
+// Mock generateText so no real model is called.
 vi.mock('ai', () => ({
   generateText: vi.fn(),
 }));
 
-// Y el provider config para que siempre haya uno disponible sin API key.
+// And the provider config, so one is always available without an API key.
 vi.mock('../../src/lib/providers', () => ({
   getModel: vi.fn(() => ({})),
   getProviderConfig: vi.fn(() => ({ id: 'test', name: 'Test', baseURL: 'http://x', apiKeyEnv: 'X' })),
@@ -333,7 +333,7 @@ describe('POST /api/comprehension/generate-questions', () => {
 
     const call = mockedGenerateText.mock.calls[0][0];
     const prompt = `${call.system} ${call.prompt}`;
-    // El ejercicio es comprensión auditiva de alemán: preguntas en alemán.
+    // The exercise is German listening comprehension: questions in German.
     expect(prompt.toLowerCase()).toContain('alem');
     expect(prompt.toLowerCase()).toMatch(/auf deutsch|en alemán|in alemán/);
   });
@@ -440,7 +440,7 @@ describe('comprehension model session id', () => {
 });
 
 describe('POST /api/comprehension/evaluate-answer', () => {
-  // Parte del fixture con sidecar de cues: el texto alemán sale de ahí.
+  // Part of the fixture with a cues sidecar: the German text comes from there.
   const valid = {
     question: '¿Qué pasó?',
     userAnswer: 'Algo correcto',

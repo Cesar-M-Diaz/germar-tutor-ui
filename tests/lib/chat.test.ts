@@ -6,10 +6,10 @@ import {
 } from '../../src/lib/chat';
 
 /**
- * Tests de la librería pura del tutor (sin HTTP). El caso español es el histórico y
- * debe permanecer byte a byte; el inglés es el nuevo idioma base.
+ * Tests for the tutor's pure library (no HTTP). The Spanish case is the historical one and
+ * must stay byte for byte; English is the new base language.
  */
-describe('buildSystemPrompt (librería)', () => {
+describe('buildSystemPrompt (library)', () => {
   const esContext = {
     contentDe: 'Die Katze schläft auf dem Sofa.',
     contentEs: 'El gato duerme en el sofá.',

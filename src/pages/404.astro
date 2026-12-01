@@ -8,7 +8,7 @@ import { resolveRequestLanguage } from '../lib/preferences';
 
 const { userId } = requestUser(Astro.locals);
 
-/** Mismo fallback que Layout: BD → cookie germar_lang → 'es'. */
+/** Same fallback as Layout: DB → germar_lang cookie → 'es'. */
 function pageLanguage(): BaseLanguage {
   try {
     return resolveRequestLanguage({

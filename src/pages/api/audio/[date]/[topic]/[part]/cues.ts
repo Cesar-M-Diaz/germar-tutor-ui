@@ -7,7 +7,7 @@ import { loadAudioCues } from '../../../../../../lib/sessions';
 
 const CACHE_CONTROL = 'public, max-age=300';
 
-/** Comparación débil de entity-tags (RFC 7232 §2.3.2): ignora el prefijo W/. */
+/** Weak entity-tag comparison (RFC 7232 §2.3.2): ignores the W/ prefix. */
 function weakEtagEqual(a: string, b: string): boolean {
   const strip = (v: string) => v.trim().replace(/^W\//, '');
   return strip(a) === strip(b);
@@ -24,7 +24,7 @@ export const GET: APIRoute = async ({ request, params, locals }) => {
 
   const { userId } = requestUser(locals);
   const outputDir = getUserOutputDir(userId);
-  // Path-traversal guard: el sidecar debe vivir dentro del sandbox del feed del usuario.
+  // Path-traversal guard: the sidecar must live inside the user's feed sandbox.
   const sidecar = path.resolve(outputDir, `${date}-${topic}-${part}.cues.json`);
   const allowedDir = getAllowedAudioDir(userId);
   if (!sidecar.startsWith(allowedDir + path.sep) && sidecar !== allowedDir) {

@@ -1,11 +1,11 @@
 /**
- * Pipeline de una sesión: investigación → redacción en español → traducción al alemán →
- * archivos temporales → audio por partes → confirmación en el feed.
+ * Session pipeline: research → writing in Spanish → translation to German →
+ * temporary files → audio in parts → confirmation in the feed.
  *
- * Nada se publica hasta el final: todo se escribe con nombres `.tmp-<runId>-…` y se
- * renombra al feed en `commitFiles`, con los `.md` al final (el lector agrupa las
- * sesiones por ellos). Ante cualquier error se borran los temporales.
- * No toca generation_runs: informa por onStep/log y devuelve dónde escribió.
+ * Nothing is published until the end: everything is written under `.tmp-<runId>-…`
+ * names and renamed into the feed in `commitFiles`, with the `.md` files last (the
+ * reader groups sessions by them). On any error the temporary files are deleted.
+ * It does not touch generation_runs: it reports via onStep/log and returns where it wrote.
  */
 import fs from 'node:fs';
 import path from 'node:path';
@@ -72,11 +72,11 @@ function removeTempsQuietly(outputDir: string, runId: string): void {
   try {
     removeTempFiles(outputDir, runId);
   } catch {
-    // Mejor esfuerzo: el error de la generación es el que se informa.
+    // Best effort: the generation error is the one that gets reported.
   }
 }
 
-/** Tamaño total (bytes) de los archivos del feed de un usuario (no recursivo). */
+/** Total size (bytes) of a user's feed files (not recursive). */
 function feedDiskUsageBytes(dir: string): number {
   let entries: fs.Dirent[];
   try {
@@ -90,13 +90,13 @@ function feedDiskUsageBytes(dir: string): number {
     try {
       total += fs.statSync(path.join(dir, entry.name)).size;
     } catch {
-      // Archivo borrado entre readdir y stat.
+      // File deleted between readdir and stat.
     }
   }
   return total;
 }
 
-/** Comprueba la cuota de disco para usuarios no propietarios antes de gastar en IA. */
+/** Checks the disk quota for non-owner users before spending on AI. */
 function enforceUserDiskQuota(outputDir: string, userId: string, log: (line: string) => void): void {
   if (isOwnerUser(userId)) return;
   const limitBytes = getMaxUserFeedBytes();
@@ -111,8 +111,9 @@ function enforceUserDiskQuota(outputDir: string, userId: string, log: (line: str
 }
 
 /**
- * Sin key del proveedor de voz no hay audio: se avisa antes de gastar en investigación, redacción y
- * traducción. El error es el mensaje en español tal cual, sin prefijo de paso.
+ * Without a key for the voice provider there is no audio: this is reported before spending
+ * on research, writing and translation. The error is the Spanish message exactly as written,
+ * without a step prefix.
  */
 function requireTtsKey(
   ttsProvider: RunGenerationInput['settings']['ttsProvider'],
@@ -128,14 +129,14 @@ function requireTtsKey(
 }
 
 /**
- * Genera una sesión completa y la deja en el feed del usuario (`<date>-<slug>-{es,de,research}.md`,
- * `-partN.ogg` + `-partN.cues.json`, y `.last-session.json`).
+ * Generates a complete session and leaves it in the user's feed (`<date>-<slug>-{es,de,research}.md`,
+ * `-partN.ogg` + `-partN.cues.json`, and `.last-session.json`).
  */
 export async function runGeneration(input: RunGenerationInput): Promise<RunGenerationResult> {
   validateInput(input);
   const { runId, topic, settings, sessionDate, onStep, log, signal } = input;
   const userId = input.userId ?? DEFAULT_USER_ID;
-  // Idioma base del texto de referencia: 'es' por defecto (compatibilidad total).
+  // Base language of the reference text: 'es' by default (full backwards compatibility).
   const baseLanguage = input.baseLanguage ?? 'es';
   requireTtsKey(settings.ttsProvider, userId, log);
   const outputDir = getUserOutputDir(userId);
@@ -170,8 +171,8 @@ export async function runGeneration(input: RunGenerationInput): Promise<RunGener
     });
 
     enter('write');
-    // 'es' usa writeSpanish (API histórica, los tests existentes la mockean); 'en' usa
-    // la versión generalizada. Ambas escriben el mismo contrato de Markdown.
+    // 'es' uses writeSpanish (the historical API, which the existing tests mock); 'en' uses
+    // the generalized version. Both write the same Markdown contract.
     const referenceMd = baseLanguage === 'en'
       ? await writeReferenceArticle({ model, topic, research, baseLanguage, log, signal })
       : await writeSpanish({ model, topic, research, log, signal });
@@ -189,7 +190,7 @@ export async function runGeneration(input: RunGenerationInput): Promise<RunGener
     enter('files');
     const sessionTopic = resolveSessionSlug(listFeedFiles(outputDir), sessionDate, topic.slug);
     const base = `${sessionDate}-${sessionTopic}`;
-    // El texto de referencia se escribe en el idioma base del usuario.
+    // The reference text is written in the user's base language.
     const referenceFile = `${base}-${baseLanguage}.md`;
     const deFile = `${base}-de.md`;
     const researchFile = `${base}-research.md`;
@@ -234,7 +235,7 @@ export async function runGeneration(input: RunGenerationInput): Promise<RunGener
       });
     }
 
-    // Confirmación: todo está generado; ahora se mueve al feed.
+    // Confirmation: everything is generated; now it is moved into the feed.
     assertNotCancelled(signal);
     const referenceTitle = extractTitle(referenceMd, topic.name);
     const lastSession = buildLastSession({

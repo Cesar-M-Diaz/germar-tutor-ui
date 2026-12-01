@@ -1,7 +1,7 @@
 /**
- * Investigación con búsqueda web: el modelo decide qué buscar con dos herramientas
- * (`searchNews`, `readArticle`). Las fuentes se registran dentro de las propias
- * herramientas, nunca a partir del texto que escribe el modelo.
+ * Web research: the model decides what to search for with two tools (`searchNews`,
+ * `readArticle`). Sources are recorded inside the tools themselves, never from the text
+ * the model writes.
  */
 import { generateText, jsonSchema, stepCountIs, tool, type LanguageModel } from 'ai';
 import { lookup as dnsLookup } from 'node:dns/promises';
@@ -15,7 +15,7 @@ import { getProviderKey } from '../providerCredentials';
 import { getProviderApiKey } from '../providers';
 import { decodeEntities, extractReadableText, extractTitle, MAX_ARTICLE_CHARS, plainText, truncate } from './htmlText';
 
-// El texto de HTML vive en htmlText.ts; estos nombres siguen exportados desde aquí.
+// The HTML text helpers live in htmlText.ts; these names are still exported from here.
 export { decodeEntities, extractReadableText, extractTitle, MAX_ARTICLE_CHARS } from './htmlText';
 
 export type Logger = (line: string) => void;
@@ -25,7 +25,7 @@ export type SearchProvider = 'tavily' | 'searxng' | 'bing' | 'google';
 export interface Source {
   title: string;
   outlet: string;
-  /** ISO 8601, o null si el feed no traía fecha. */
+  /** ISO 8601, or null if the feed had no date. */
   publishedAt: string | null;
   url: string;
 }
@@ -36,10 +36,10 @@ export interface NewsResult extends Source {
 
 export interface ResearchResult {
   notes: string;
-  /** Solo artículos leídos con éxito. */
+  /** Only articles that were read successfully. */
   sources: Source[];
   queries: string[];
-  /** Buscadores que atendieron alguna búsqueda y lectores que leyeron artículos, en orden de primer uso. */
+  /** Search backends that served a search and readers that read articles, in order of first use. */
   backends?: { search: string[]; read: string[] };
 }
 
@@ -61,7 +61,7 @@ const LANG_PARAMS: Record<NewsLanguage, { hl: string; gl: string }> = {
 };
 
 // ---------------------------------------------------------------------------
-// Feeds RSS (Bing News y Google News)
+// RSS feeds (Bing News and Google News)
 // ---------------------------------------------------------------------------
 
 const xmlParser = new XMLParser({
@@ -73,8 +73,8 @@ const xmlParser = new XMLParser({
 });
 
 function textOf(value: unknown): string {
-  // Los feeds traen entidades HTML numéricas dentro del texto ("Deutsches &#196;rzteblatt"),
-  // que el parser XML no decodifica: se decodifican aquí para títulos, medios y resúmenes.
+  // Feeds carry numeric HTML entities inside the text ("Deutsches &#196;rzteblatt"),
+  // which the XML parser does not decode: they are decoded here for titles, outlets and summaries.
   if (typeof value === 'string') return decodeEntities(value).trim();
   if (typeof value === 'number') return String(value);
   if (isRecord(value) && '#text' in value) return textOf(value['#text']);
@@ -111,8 +111,8 @@ function parseDate(value: string): string | null {
 }
 
 /**
- * Bing News envuelve cada enlace en `…/news/apiclick.aspx?…&url=<real>`. Devuelve el
- * artículo real, o null si no hay un enlace http(s) utilizable.
+ * Bing News wraps each link in `…/news/apiclick.aspx?…&url=<real>`. Returns the real
+ * article, or null if there is no usable http(s) link.
  */
 export function resolveBingLink(link: string): string | null {
   let url: URL;
@@ -144,7 +144,7 @@ function toNewsResult(raw: {
   };
 }
 
-/** Resultados del RSS de Bing News (sin filtrar por fecha). */
+/** Results from the Bing News RSS (not filtered by date). */
 export function parseBingNewsRss(xmlText: string): NewsResult[] {
   const out: NewsResult[] = [];
   for (const item of rssItems(xmlText)) {
@@ -162,7 +162,7 @@ export function parseBingNewsRss(xmlText: string): NewsResult[] {
   return out;
 }
 
-/** Resultados del RSS de Google News (el título suele llevar el medio como sufijo " - Medio"). */
+/** Results from the Google News RSS (the title usually carries the outlet as a " - Outlet" suffix). */
 export function parseGoogleNewsRss(xmlText: string): NewsResult[] {
   const out: NewsResult[] = [];
   for (const item of rssItems(xmlText)) {
@@ -190,7 +190,7 @@ export function parseGoogleNewsRss(xmlText: string): NewsResult[] {
   return out;
 }
 
-/** Quédate con noticias de la ventana [sessionDate - 4 días, sessionDate + 2 días). Sin fecha: se conservan. */
+/** Keeps news in the window [sessionDate - 4 days, sessionDate + 2 days). Undated news is kept. */
 export function filterRecent(results: readonly NewsResult[], sessionDate: string): NewsResult[] {
   const day = Date.parse(`${sessionDate}T00:00:00Z`);
   if (Number.isNaN(day)) return [...results];
@@ -203,7 +203,7 @@ export function filterRecent(results: readonly NewsResult[], sessionDate: string
   });
 }
 
-/** Sin duplicados por URL (se conserva la copia con fecha), el más reciente primero, máximo 8. */
+/** No duplicates by URL (the copy with a date is kept), most recent first, at most 8. */
 function finalizeResults(results: readonly NewsResult[]): NewsResult[] {
   const byUrl = new Map<string, NewsResult>();
   for (const result of results) {
@@ -218,7 +218,7 @@ function finalizeResults(results: readonly NewsResult[]): NewsResult[] {
 }
 
 // ---------------------------------------------------------------------------
-// HTTP con guardia SSRF
+// HTTP with an SSRF guard
 // ---------------------------------------------------------------------------
 
 export type Resolver = (hostname: string) => Promise<string[]>;
@@ -231,7 +231,7 @@ function combineSignals(signal: AbortSignal | undefined): AbortSignal {
   return signal ? AbortSignal.any([signal, timeout]) : timeout;
 }
 
-/** Lee como mucho `maxBytes` del cuerpo y cancela el resto. */
+/** Reads at most `maxBytes` of the body and cancels the rest. */
 async function readCapped(response: Response, maxBytes: number): Promise<Uint8Array> {
   const reader = response.body?.getReader();
   if (!reader) return new Uint8Array(0);
@@ -288,7 +288,7 @@ function isPrivateIPv4Int(value: number): boolean {
   });
 }
 
-/** IPv6 a 8 grupos de 16 bits (admite `::` y la cola IPv4 `a.b.c.d`); null si no es válida. */
+/** IPv6 as 8 groups of 16 bits (accepts `::` and an IPv4 tail `a.b.c.d`); null if it is not valid. */
 function expandIPv6(ip: string): number[] | null {
   let text = ip.toLowerCase();
   const v4 = /(\d+\.\d+\.\d+\.\d+)$/.exec(text);
@@ -321,18 +321,18 @@ function isPrivateIPv6(ip: string): boolean {
   if (zeroUpTo(8)) return true; // ::
   if (zeroUpTo(7) && h[7] === 1) return true; // ::1
   if (zeroUpTo(5) && h[5] === 0xffff) return isPrivateIPv4Int(embeddedV4); // ::ffff:a.b.c.d
-  if (zeroUpTo(6)) return isPrivateIPv4Int(embeddedV4); // ::a.b.c.d (obsoleta)
+  if (zeroUpTo(6)) return isPrivateIPv4Int(embeddedV4); // ::a.b.c.d (deprecated)
   if (h[0] === 0x64 && h[1] === 0xff9b && h.slice(2, 6).every((x) => x === 0)) {
     return isPrivateIPv4Int(embeddedV4); // 64:ff9b::/96 (NAT64)
   }
   if ((h[0] & 0xfe00) === 0xfc00) return true; // fc00::/7
   if ((h[0] & 0xffc0) === 0xfe80) return true; // fe80::/10
-  if ((h[0] & 0xffc0) === 0xfec0) return true; // fec0::/10 (obsoleta)
+  if ((h[0] & 0xffc0) === 0xfec0) return true; // fec0::/10 (deprecated)
   if ((h[0] & 0xff00) === 0xff00) return true; // ff00::/8 (multicast)
   return false;
 }
 
-/** true si la IP no es pública (o no es una IP). */
+/** true if the IP is not public (or is not an IP). */
 export function isPrivateAddress(address: string): boolean {
   const family = isIP(address);
   if (family === 4) return isPrivateIPv4Int(ipv4ToInt(address));
@@ -341,8 +341,8 @@ export function isPrivateAddress(address: string): boolean {
 }
 
 /**
- * Valida una URL antes de pedirla: solo http(s), sin credenciales, puerto 80/443,
- * y ninguna dirección resuelta privada, loopback o link-local.
+ * Validates a URL before requesting it: http(s) only, no credentials, port 80/443, and no
+ * resolved address that is private, loopback or link-local.
  */
 export async function assertSafeUrl(raw: string, resolve: Resolver = defaultResolver): Promise<URL> {
   let url: URL;
@@ -389,7 +389,7 @@ function decodeBody(bytes: Uint8Array, contentType: string): string {
     try {
       return new TextDecoder(label).decode(bytes);
     } catch {
-      // Etiqueta desconocida: se prueba la siguiente.
+      // Unknown label: the next one is tried.
     }
   }
   return new TextDecoder('utf-8').decode(bytes);
@@ -402,8 +402,8 @@ export interface ArticleText {
 }
 
 /**
- * Descarga un artículo siguiendo redirecciones a mano (cada salto pasa la guardia SSRF)
- * y extrae su texto legible.
+ * Downloads an article, following redirects by hand (every hop passes the SSRF guard),
+ * and extracts its readable text.
  */
 export async function fetchArticle(
   rawUrl: string,
@@ -457,20 +457,20 @@ async function fetchFeed(url: string, signal: AbortSignal | undefined): Promise<
 }
 
 // ---------------------------------------------------------------------------
-// Buscadores propios y de pago: Tavily y SearXNG
+// Our own and paid search backends: Tavily and SearXNG
 // ---------------------------------------------------------------------------
 
-/** Buscadores y lectores de una investigación. Se resuelven una vez por ejecución. */
+/** Search backends and readers of a research. Resolved once per run. */
 export interface SearchBackends {
-  /** Clave de Tavily (base de datos o TAVILY_API_KEY), o null si no hay. */
+  /** Tavily key (database or TAVILY_API_KEY), or null if there is none. */
   tavilyKey: string | null;
-  /** URL base de SearXNG (SEARXNG_URL). Es configuración del operador: no pasa por la guardia SSRF. */
+  /** Base URL of SearXNG (SEARXNG_URL). It is operator configuration and does not go through the SSRF guard. */
   searxngUrl: string | null;
-  /** Se activa tras un 401/403/432/433 de Tavily: no se vuelve a usar en esta ejecución. */
+  /** Set after a 401/403/432/433 from Tavily: it is not used again in this run. */
   tavilyDisabled: boolean;
 }
 
-/** Clave de Tavily del usuario (BD; TAVILY_API_KEY y SEARXNG_URL solo para el propietario). */
+/** The user's Tavily key (DB; TAVILY_API_KEY and SEARXNG_URL only for the owner). */
 export function resolveBackends(log: Logger = () => {}, userId: string = DEFAULT_USER_ID): SearchBackends {
   return {
     tavilyKey: resolveTavilyKey(userId),
@@ -488,7 +488,7 @@ function resolveTavilyKey(userId: string = DEFAULT_USER_ID): string | null {
     )?.trim();
     if (stored) return stored;
   } catch {
-    // Sin base de datos o sin credencial de 'tavily': se prueba la variable de entorno (solo propietario).
+    // No database or no 'tavily' credential: the environment variable is tried (owner only).
   }
   return isOwnerUser(userId) ? process.env.TAVILY_API_KEY?.trim() || null : null;
 }
@@ -503,19 +503,19 @@ function resolveSearxngUrl(log: Logger): string | null {
   return raw.replace(/\/+$/, '');
 }
 
-/** Primer día (YYYY-MM-DD) de la ventana de noticias de la sesión; undefined si la fecha no es válida. */
+/** First day (YYYY-MM-DD) of the session's news window; undefined if the date is not valid. */
 function recentWindowStart(sessionDate: string): string | undefined {
   const day = Date.parse(`${sessionDate}T00:00:00Z`);
   return Number.isNaN(day) ? undefined : new Date(day - RECENT_DAYS * DAY_MS).toISOString().slice(0, 10);
 }
 
-/** Tavily rechazó la clave o se agotaron los créditos: no se reintenta en esta ejecución. */
+/** Tavily rejected the key or the credits ran out: it is not retried in this run. */
 class TavilyRejectedError extends Error {}
 
-/** 401/403: clave no válida. 432/433: límite del plan o de pago por uso agotado. */
+/** 401/403: invalid key. 432/433: plan limit or pay-as-you-go quota exhausted. */
 const TAVILY_REJECTED_STATUS = new Set([401, 403, 432, 433]);
 
-/** Desactiva Tavily en la ejecución; el motivo se registra una sola vez. */
+/** Disables Tavily for the run; the reason is logged only once. */
 function disableTavily(backends: SearchBackends, log: Logger): void {
   if (backends.tavilyDisabled) return;
   backends.tavilyDisabled = true;
@@ -530,7 +530,7 @@ function strOf(value: unknown): string {
   return typeof value === 'string' ? value.trim() : '';
 }
 
-/** Objetos de un array de la respuesta JSON (ignora lo que no es objeto). */
+/** Objects of an array in the JSON response (anything that is not an object is ignored). */
 function recordsIn(body: unknown, key: string): Record<string, unknown>[] {
   const list = isRecord(body) ? body[key] : undefined;
   return Array.isArray(list) ? list.filter(isRecord) : [];
@@ -564,7 +564,7 @@ async function tavilyPost(
   return readJson(response);
 }
 
-/** Noticias con Tavily Search (tema news, desde el inicio de la ventana de la sesión). */
+/** News from Tavily Search (news topic, from the start of the session's window). */
 async function tavilySearch(
   query: string,
   sessionDate: string,
@@ -600,7 +600,7 @@ async function tavilySearch(
   return results;
 }
 
-/** Noticias de una instancia SearXNG del operador (categoría general; sin `categories`). */
+/** News from the operator's SearXNG instance (general category; no `categories`). */
 async function searxngSearch(
   query: string,
   language: NewsLanguage,
@@ -635,7 +635,7 @@ async function searxngSearch(
   return results;
 }
 
-/** Texto ya extraído (Markdown o texto plano): entidades decodificadas y líneas limpias. */
+/** Text already extracted (Markdown or plain text): decoded entities and clean lines. */
 function cleanText(raw: string): string {
   return decodeEntities(raw)
     .split('\n')
@@ -644,7 +644,7 @@ function cleanText(raw: string): string {
     .join('\n');
 }
 
-/** Texto de un artículo con Tavily Extract; vacío si Tavily no devuelve contenido para la URL. */
+/** Text of an article via Tavily Extract; empty if Tavily returns no content for the URL. */
 async function tavilyExtract(url: string, key: string, signal: AbortSignal | undefined): Promise<string> {
   const body = await tavilyPost('extract', { urls: [url], extract_depth: 'basic' }, key, signal);
   const raw = recordsIn(body, 'results')[0]?.raw_content;
@@ -656,9 +656,9 @@ interface PageText extends ArticleText {
 }
 
 /**
- * Texto de un artículo. Con clave de Tavily va primero Tavily Extract: así nuestro servidor no
- * descarga la URL. Si Tavily no da texto para esa URL, descarga directa con la guardia SSRF.
- * Las URLs internas se rechazan antes de enviarlas a Tavily.
+ * Text of an article. With a Tavily key, Tavily Extract goes first, so our server does not
+ * download the URL. If Tavily gives no text for that URL, it downloads directly through the
+ * SSRF guard. Internal URLs are rejected before they are sent to Tavily.
  */
 async function readPage(
   url: string,
@@ -682,9 +682,9 @@ async function readPage(
 }
 
 /**
- * Busca noticias por la cadena Tavily → SearXNG → Bing News → Google News. Pasa al siguiente
- * buscador si uno falla, supera el tiempo límite o no devuelve nada reciente. Tavily y SearXNG
- * se omiten si no están configurados. `sessionDate` define la ventana de fechas.
+ * Searches news through the chain Tavily → SearXNG → Bing News → Google News. Moves on to the
+ * next backend if one fails, exceeds the time limit or returns nothing recent. Tavily and
+ * SearXNG are skipped if they are not configured. `sessionDate` defines the date window.
  */
 export async function searchNews(
   query: string,
@@ -748,16 +748,16 @@ function hostOf(url: string): string {
 }
 
 // ---------------------------------------------------------------------------
-// Herramientas y bucle de investigación
+// Tools and research loop
 // ---------------------------------------------------------------------------
 
 interface Collector {
   queries: string[];
-  /** Resultados de búsqueda por URL, para enriquecer las fuentes leídas. */
+  /** Search results by URL, to enrich the sources that were read. */
   seen: Map<string, NewsResult>;
-  /** Artículos leídos con éxito, por URL final. */
+  /** Articles read successfully, by final URL. */
   read: Map<string, { source: Source; text: string }>;
-  /** Buscadores que atendieron alguna búsqueda y lectores que leyeron artículos, en orden de primer uso. */
+  /** Search backends that served a search and readers that read articles, in order of first use. */
   backends: { search: string[]; read: string[] };
 }
 
@@ -896,7 +896,7 @@ Reglas:
 const GOOGLE_GROUNDING_URL_BASE = 'https://generativelanguage.googleapis.com/v1beta/models';
 const GOOGLE_GROUNDING_TIMEOUT_MS = 60_000;
 const GOOGLE_AUTH_RE = /API_KEY_INVALID|INVALID_ARGUMENT.*API key/i;
-/** Modelo Gemini estable para búsqueda web con Grounding + URL Context cuando el modelo principal no es de Google. */
+/** Stable Gemini model for web search with Grounding + URL Context when the main model is not a Google one. */
 export const GOOGLE_GROUNDING_DEFAULT_MODEL = 'gemini-3.8-flash';
 
 function resolveGoogleKey(userId: string = DEFAULT_USER_ID): string | null {
@@ -977,8 +977,8 @@ function extractGoogleGroundingResult(body: unknown): {
 }
 
 /**
- * Investigación directa con Google Gemini API: Grounding con Google Search + URL Context.
- * No requiere Tavily ni scraping local; devuelve notas, consultas y fuentes citadas por Google.
+ * Direct research with the Google Gemini API: Grounding with Google Search + URL Context.
+ * It needs neither Tavily nor local scraping; it returns the notes, queries and sources cited by Google.
  */
 export async function researchWithGoogle(input: {
   topic: GenerationTopic;
@@ -1050,11 +1050,11 @@ export async function researchWithGoogle(input: {
 }
 
 /**
- * Ejecuta la investigación. Lanza si ninguna fuente pudo leerse.
- * - `google`: usa Google Search Grounding + URL Context directamente (requiere key de Google AI).
- * - `standard`: bucle con herramientas (`Tavily → SearXNG → Bing → Google News RSS`).
- * - `auto` (defecto): usa Google Search si hay key de Google AI y (el modelo es de Google o no hay
- *   key de Tavily), con respaldo automático al bucle estándar si falla.
+ * Runs the research. Throws if no source could be read.
+ * - `google`: uses Google Search Grounding + URL Context directly (requires a Google AI key).
+ * - `standard`: loop with tools (`Tavily → SearXNG → Bing → Google News RSS`).
+ * - `auto` (default): uses Google Search if there is a Google AI key and (the model is a Google
+ *   one or there is no Tavily key), with an automatic fallback to the standard loop if it fails.
  */
 export async function researchTopic(input: {
   model: LanguageModel;
@@ -1119,7 +1119,7 @@ export async function researchTopic(input: {
   };
 }
 
-/** Registro de investigación (`<fecha>-<slug>-research.md`): consultas, fuentes y notas. */
+/** Research log (`<date>-<slug>-research.md`): queries, sources and notes. */
 export function renderResearchLog(input: {
   sessionDate: string;
   topicName: string;

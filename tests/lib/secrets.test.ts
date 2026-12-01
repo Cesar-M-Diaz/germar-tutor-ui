@@ -5,7 +5,7 @@ import { encryptSecret, decryptSecret } from '../../src/lib/secrets';
 const ORIGINAL_ENV = { ...process.env };
 const PLAIN = 'sk-opencode-test-0123456789abcdef';
 
-/** Descifra con una clave dada, sin pasar por el módulo: fija el formato y la derivación de la clave. */
+/** Decrypts with a given key, bypassing the module: pins the format and the key derivation. */
 function decryptWithKey(encrypted: string, key: Buffer): string {
   const payload = Buffer.from(encrypted.slice('v1:'.length), 'base64url');
   const decipher = createDecipheriv('aes-256-gcm', key, payload.subarray(0, 12), { authTagLength: 16 });
@@ -39,7 +39,7 @@ describe('encryptSecret / decryptSecret', () => {
     const a = encryptSecret(PLAIN);
     const b = encryptSecret(PLAIN);
     expect(a).not.toBe(b);
-    // El IV ocupa los primeros 12 bytes del payload.
+    // The IV occupies the first 12 bytes of the payload.
     const ivOf = (enc: string) => Buffer.from(enc.slice(3), 'base64url').subarray(0, 12).toString('hex');
     expect(ivOf(a)).not.toBe(ivOf(b));
     expect(decryptSecret(a)).toBe(PLAIN);

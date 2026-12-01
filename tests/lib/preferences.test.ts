@@ -24,7 +24,7 @@ afterEach(() => {
   delete process.env.APP_URL;
 });
 
-/** Lector de cookies mínimo, con la misma forma que el de Astro. */
+/** Minimal cookie reader, with the same shape as Astro's. */
 function cookies(values: Record<string, string>) {
   return {
     get: (name: string) => (values[name] === undefined ? undefined : { value: values[name] }),
@@ -104,7 +104,7 @@ describe('getUserPreferences / saveUserPreferences', () => {
     expect(getUserPreferences(db, 'raro@example.com')).toEqual({ baseLanguage: 'es' });
     expect(getUserPreferences(db, 'lista@example.com')).toEqual({ baseLanguage: 'es' });
 
-    // Guardar de nuevo repara la fila.
+    // Saving again repairs the row.
     expect(saveUserPreferences(db, 'raro@example.com', { baseLanguage: 'en' })).toEqual({
       baseLanguage: 'en',
     });
@@ -126,7 +126,7 @@ describe('resolveRequestLanguage', () => {
   it('never touches the database when the request is not authenticated', () => {
     saveUserPreferences(db, 'default', { baseLanguage: 'en' });
 
-    // Aunque haya preferencia guardada, sin sesión manda la cookie (o el default).
+    // Even with a saved preference, without a session the cookie (or the default) wins.
     expect(
       resolveRequestLanguage({
         cookies: cookies({ germar_lang: 'es' }),

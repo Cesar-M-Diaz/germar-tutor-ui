@@ -20,7 +20,7 @@ import {
   type FinishRunInput,
 } from './runs';
 
-/** El tema no existe (o se eliminó). La API responde 404. */
+/** The topic does not exist (or was deleted). The API responds 404. */
 export class TopicNotFoundError extends Error {
   readonly topicId: string;
 
@@ -31,7 +31,7 @@ export class TopicNotFoundError extends Error {
   }
 }
 
-/** Ya hay un run en curso para ese tema. La API responde 409. */
+/** A run is already in progress for that topic. The API responds 409. */
 export class TopicBusyError extends Error {
   readonly topicId: string;
 
@@ -63,17 +63,17 @@ export interface GenerationQueueOptions {
 }
 
 export interface GenerationQueue {
-  /** Crea el run (status 'running', step NULL) y lo procesa en segundo plano. */
+  /** Creates the run (status 'running', step NULL) and processes it in the background. */
   enqueueRun(input: EnqueueRunInput): GenerationRun;
-  /** Quita un run pendiente o aborta el que está en curso. False si no está en la cola. */
+  /** Removes a pending run or aborts the one in progress. False if it is not in the queue. */
   cancelRun(runId: string): boolean;
-  /** Resuelve cuando no queda ningún run pendiente ni en curso. */
+  /** Resolves when no pending or in-progress run is left. */
   whenIdle(): Promise<void>;
 }
 
 const SHORT_ERROR_MAX_CHARS = 300;
 const MIN_SECRET_LENGTH = 8;
-/** Nombres de variables de entorno cuyo valor no debe aparecer en un mensaje guardado. */
+/** Environment variable names whose value must not appear in a saved message. */
 const SECRET_ENV_NAME = /KEY|TOKEN|SECRET|PASS/i;
 
 function redactSecrets(text: string): string {
@@ -87,7 +87,7 @@ function redactSecrets(text: string): string {
   return redacted;
 }
 
-/** Mensaje corto para el run: primera línea, sin secretos y sin trazas. */
+/** Short message for the run: first line, no secrets and no stack traces. */
 export function toShortError(err: unknown): string {
   const raw = err instanceof Error ? err.message : typeof err === 'string' ? err : '';
   const firstLine = raw.split(/\r?\n/, 1)[0].trim();
@@ -105,8 +105,8 @@ interface Job {
 }
 
 /**
- * Cola FIFO con un solo run a la vez. Los runs se procesan en segundo plano; el
- * llamador recibe el run al instante. Un error de un run nunca para la cola.
+ * FIFO queue with one run at a time. Runs are processed in the background; the
+ * caller receives the run immediately. An error in one run never stops the queue.
  */
 export function createQueue(options: GenerationQueueOptions): GenerationQueue {
   const { getDb, runner } = options;
@@ -120,7 +120,7 @@ export function createQueue(options: GenerationQueueOptions): GenerationQueue {
     try {
       finishRun(getDb(), runId, input);
     } catch (err) {
-      logger.error(`[generator] no se pudo cerrar el run ${runId}`, err);
+      logger.error(`[generator] could not close run ${runId}`, err);
     }
   }
 
@@ -128,7 +128,7 @@ export function createQueue(options: GenerationQueueOptions): GenerationQueue {
     try {
       action();
     } catch (err) {
-      logger.error(`[generator] no se pudo ${what}`, err);
+      logger.error(`[generator] could not ${what}`, err);
     }
   }
 
@@ -139,9 +139,9 @@ export function createQueue(options: GenerationQueueOptions): GenerationQueue {
       const topic = getTopic(db, job.topicId, job.userId);
       if (!topic) throw new Error('El tema se eliminó antes de generarse');
       const settings = getGenerationSettings(db, job.userId);
-      // Idioma base del usuario: decide si el texto de referencia es `-es.md` o `-en.md`.
+      // The user's base language: decides whether the reference text is `-es.md` or `-en.md`.
       const baseLanguage = getUserPreferences(db, job.userId).baseLanguage;
-      logger.info(`[generator] iniciando "${topic.name}" (${job.sessionDate}, run ${job.runId})`);
+      logger.info(`[generator] starting "${topic.name}" (${job.sessionDate}, run ${job.runId})`);
 
       const result = await runner({
         runId: job.runId,
@@ -150,11 +150,11 @@ export function createQueue(options: GenerationQueueOptions): GenerationQueue {
         settings,
         baseLanguage,
         sessionDate: job.sessionDate,
-        onStep: (step) => safely(() => setRunStep(getDb(), job.runId, step), 'registrar el paso'),
+        onStep: (step) => safely(() => setRunStep(getDb(), job.runId, step), 'record the step'),
         log: (line) =>
           safely(
             () => appendRunLog(getDb(), job.runId, line, { now: now(), timeZone: settings.timezone }),
-            'registrar el log',
+            'record the log',
           ),
         signal: job.controller.signal,
       });
@@ -164,12 +164,12 @@ export function createQueue(options: GenerationQueueOptions): GenerationQueue {
         return;
       }
       recordFinish(job.runId, { status: 'success', sessionTopic: result.sessionTopic });
-      logger.info(`[generator] "${topic.name}" terminado como ${result.sessionTopic}`);
+      logger.info(`[generator] "${topic.name}" finished as ${result.sessionTopic}`);
     } catch (err) {
       if (job.controller.signal.aborted) {
         recordFinish(job.runId, { status: 'error', error: 'Cancelado' });
       } else {
-        logger.error(`[generator] run ${job.runId} falló`, err);
+        logger.error(`[generator] run ${job.runId} failed`, err);
         recordFinish(job.runId, { status: 'error', error: toShortError(err) });
       }
     } finally {
@@ -187,7 +187,7 @@ export function createQueue(options: GenerationQueueOptions): GenerationQueue {
   function kick(): void {
     if (draining) return;
     draining = drain()
-      .catch((err: unknown) => logger.error('[generator] error inesperado en la cola', err))
+      .catch((err: unknown) => logger.error('[generator] unexpected error in the queue', err))
       .finally(() => {
         draining = null;
         if (pending.length > 0) kick();
@@ -231,7 +231,7 @@ export function createQueue(options: GenerationQueueOptions): GenerationQueue {
   return { enqueueRun, cancelRun, whenIdle };
 }
 
-/** Pipeline real, importado al primer run para no cargarlo en los tests ni al arrancar. */
+/** Real pipeline, imported on the first run so it is not loaded in tests or at startup. */
 const runPipeline: GenerationRunner = async (input) => {
   const { runGeneration } = await import('./pipeline');
   return runGeneration(input);
@@ -240,9 +240,9 @@ const runPipeline: GenerationRunner = async (input) => {
 const QUEUE_STATE_KEY = '__germarGenerationQueue__';
 
 /**
- * Cola única del proceso (globalThis evita dos colas tras un HMR en dev). Su primer
- * uso marca como interrumpidos los runs 'running' de un proceso anterior, para que
- * no bloqueen temas con 409.
+ * The process-wide queue (globalThis avoids two queues after an HMR in dev). Its first
+ * use marks the 'running' runs of a previous process as interrupted, so they do not
+ * block topics with 409.
  */
 function defaultQueue(): GenerationQueue {
   const state = globalThis as unknown as Record<string, GenerationQueue | undefined>;
@@ -251,7 +251,7 @@ function defaultQueue(): GenerationQueue {
     try {
       recoverInterruptedRuns(getDb());
     } catch (err) {
-      console.error('[generator] no se pudieron recuperar los runs interrumpidos', err);
+      console.error('[generator] could not recover the interrupted runs', err);
     }
     queue = createQueue({ getDb, runner: runPipeline });
     state[QUEUE_STATE_KEY] = queue;
@@ -267,7 +267,7 @@ export function cancelRun(runId: string): boolean {
   return defaultQueue().cancelRun(runId);
 }
 
-/** Espera a que la cola del proceso quede vacía (tests y apagado ordenado). */
+/** Waits until the process queue is empty (tests and orderly shutdown). */
 export function waitForGenerationIdle(): Promise<void> {
   return defaultQueue().whenIdle();
 }

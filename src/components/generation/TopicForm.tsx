@@ -4,7 +4,7 @@ import type { BaseLanguage } from '../../lib/preferences';
 import { formatWeekday, t } from '../../lib/i18n';
 import type { TopicInput } from '../../lib/generationClient';
 
-/** Días en orden lunes → domingo. `value` sigue la convención de Date#getDay. */
+/** Days in Monday → Sunday order. `value` follows the Date#getDay convention. */
 export const WEEK_DAYS: readonly { value: Weekday; short: string; long: string }[] = [
   { value: 1, short: 'L', long: 'Lunes' },
   { value: 2, short: 'M', long: 'Martes' },
@@ -15,15 +15,15 @@ export const WEEK_DAYS: readonly { value: Weekday; short: string; long: string }
   { value: 0, short: 'D', long: 'Domingo' },
 ];
 
-/** Iniciales de los días, lunes → domingo (en inglés cambian M/T/W…). */
+/** Day initials, Monday → Sunday (English initials would be M/T/W…). */
 const DAY_LETTERS: Record<BaseLanguage, readonly string[]> = {
   es: ['L', 'M', 'X', 'J', 'V', 'S', 'D'],
   en: ['M', 'T', 'W', 'T', 'F', 'S', 'S'],
 };
 
 /**
- * Microcopy del formulario que el diccionario compartido (src/lib/i18n.ts, otro
- * carril) aún no expone. Bilingüe para no dejar huecos.
+ * Form microcopy that the shared dictionary (src/lib/i18n.ts, another workstream)
+ * does not expose yet. Bilingual so there are no gaps.
  */
 const COPY: Record<
   BaseLanguage,
@@ -64,12 +64,12 @@ const COPY: Record<
 };
 
 interface TopicFormProps {
-  /** Tema a editar. Sin valor, el formulario da de alta uno nuevo. */
+  /** Topic to edit. Without a value, the form creates a new one. */
   topic?: GenerationTopic;
-  /** Guarda el tema. Devuelve null si salió bien, o el mensaje de error a mostrar. */
+  /** Saves the topic. Returns null on success, or the error message to show. */
   onSubmit: (input: TopicInput) => Promise<string | null>;
   onCancel: () => void;
-  /** Idioma base de la interfaz; por defecto español. */
+  /** Base language of the UI; defaults to Spanish. */
   lang?: BaseLanguage;
 }
 

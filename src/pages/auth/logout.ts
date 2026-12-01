@@ -6,8 +6,8 @@ import { invalidateSession, SESSION_COOKIE } from '../../lib/auth/sessions';
 import { methodNotAllowed } from '../../lib/api';
 
 /**
- * POST /auth/logout — cierra la sesión (fila y cookie). En modo Auth0 con APP_URL
- * cierra también la sesión del tenant para permitir cambiar de cuenta limpiamente.
+ * POST /auth/logout — ends the session (row and cookie). In Auth0 mode with APP_URL
+ * it also ends the tenant session so the user can switch accounts cleanly.
  */
 export const POST: APIRoute = ({ cookies }) => {
   const appUrl = getAppUrl(process.env);

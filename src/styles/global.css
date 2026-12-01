@@ -1,8 +1,8 @@
 /* ==========================================================================
-   Bauhaus Lab · sistema de diseño base
-   Dark #09090b · Studio Light #f4f3ee · señal vermilion #ff4d2e / #e03a1e
-   Fuentes variables self-hosted: la CSP sólo permite font-src 'self'; el
-   navegador nunca pide tipografías a terceros.
+   Bauhaus Lab · base design system
+   Dark #09090b · Studio Light #f4f3ee · vermilion signal #ff4d2e / #e03a1e
+   Self-hosted variable fonts: the CSP only allows font-src 'self'; the
+   browser never requests typefaces from third parties.
    ========================================================================== */
 
 @import "@fontsource-variable/space-grotesk";
@@ -19,14 +19,14 @@
   --font-sans: "Inter Variable", "Inter", system-ui, sans-serif;
   --font-mono: "JetBrains Mono Variable", "JetBrains Mono", ui-monospace, monospace;
 
-  /* Señal vermilion: CTA, acentos y marcadores de estado. */
+  /* Vermilion signal: CTAs, accents and status markers. */
   --color-vermilion: #ff4d2e;
   --color-vermilion-light: #e03a1e;
 }
 
 /* --------------------------------------------------------------------------
-   Tokens. Dark es el modo por defecto (:root); html.light los sobrescribe.
-   Cualquier superficie nueva debe leer estos tokens, nunca colores sueltos.
+   Tokens. Dark is the default mode (:root); html.light overrides them.
+   Any new surface must read these tokens, never loose colors.
    -------------------------------------------------------------------------- */
 :root,
 html.dark {
@@ -83,7 +83,7 @@ html.light {
   }
 }
 
-/* Selección de texto: vermilion translúcido en ambos temas. */
+/* Text selection: translucent vermilion in both themes. */
 ::selection {
   background-color: rgb(255 77 46 / 0.3);
   color: inherit;
@@ -93,7 +93,7 @@ html.light ::selection {
   background-color: rgb(224 58 30 / 0.2);
 }
 
-/* Selección persistente del lector bilingüe (CSS Custom Highlight API). */
+/* Persistent selection of the bilingual reader (CSS Custom Highlight API). */
 ::highlight(reader-selection) {
   background-color: rgb(255 77 46 / 0.32);
   color: inherit;
@@ -105,10 +105,10 @@ html.light ::highlight(reader-selection) {
 
 @layer components {
   /* ------------------------------------------------------------------------
-     Superficies y estructura
+     Surfaces and structure
      ------------------------------------------------------------------------ */
 
-  /* Retícula suiza de 40 × 40 px, apenas visible, detrás del contenido. */
+  /* Swiss grid of 40 × 40 px, barely visible, behind the content. */
   .bh-grid-bg {
     background-color: var(--bh-bg);
     background-image:
@@ -118,7 +118,7 @@ html.light ::highlight(reader-selection) {
     background-size: 40px 40px;
   }
 
-  /* Punto LED de señal: 8 px vermilion con un halo sutil. */
+  /* Signal LED dot: 8 px vermilion with a subtle halo. */
   .bh-led {
     display: inline-block;
     flex: none;
@@ -129,7 +129,7 @@ html.light ::highlight(reader-selection) {
     box-shadow: 0 0 8px var(--bh-accent);
   }
 
-  /* Estado activo (verde esmeralda): 7 px, sin dominar la escena. */
+  /* Active state (emerald green): 7 px, without dominating the scene. */
   .bh-led-green {
     display: inline-block;
     flex: none;
@@ -145,7 +145,7 @@ html.light ::highlight(reader-selection) {
     border-color: var(--bh-border);
   }
 
-  /* Panel Bauhaus: borde de 1 px, radio 4 px, sin sombras. */
+  /* Bauhaus panel: 1 px border, 4 px radius, no shadows. */
   .bh-card {
     border: 1px solid var(--bh-border);
     border-radius: 4px;
@@ -153,7 +153,7 @@ html.light ::highlight(reader-selection) {
   }
 
   /* ------------------------------------------------------------------------
-     Botones
+     Buttons
      ------------------------------------------------------------------------ */
   .bh-btn-primary,
   .bh-btn-outline {
@@ -220,7 +220,7 @@ html.light ::highlight(reader-selection) {
   }
 
   /* ------------------------------------------------------------------------
-     Etiquetas
+     Labels
      ------------------------------------------------------------------------ */
   .bh-tag,
   .bh-tag-accent {
@@ -248,7 +248,7 @@ html.light ::highlight(reader-selection) {
   }
 
   /* ------------------------------------------------------------------------
-     Progreso: <progress> nativo, sin estilos en línea (CSP de Astro).
+     Progress: native <progress>, no inline styles (Astro CSP).
      ------------------------------------------------------------------------ */
   .bh-progress {
     display: block;
@@ -278,8 +278,8 @@ html.light ::highlight(reader-selection) {
     background-color: var(--bh-accent);
   }
 
-  /* Utilidades móviles: sin barra de scroll visible en tiras horizontales y
-     respeto del home indicator (iOS safe-area) sin atributos style inline (CSP). */
+  /* Mobile utilities: no visible scrollbar on horizontal strips and
+     respect for the home indicator (iOS safe-area) without inline style attributes (CSP). */
   .no-scrollbar {
     scrollbar-width: none;
     -ms-overflow-style: none;
@@ -299,12 +299,12 @@ html.light ::highlight(reader-selection) {
 }
 
 /* --------------------------------------------------------------------------
-   Lectura larga (1.000 palabras bilingües): tipografía cómoda y nítida.
+   Long reading (1,000 bilingual words): comfortable, crisp typography.
 
-   Estas reglas van SIN capa a propósito: el plugin de tipografía emite
-   .prose / .prose-invert / light:prose en la capa utilities, y cualquier
-   estilo sin capa gana a todas las capas. Así los tokens Bauhaus mandan
-   siempre, aunque una página antigua todavía combine prose prose-invert.
+   These rules go WITHOUT a layer on purpose: the typography plugin emits
+   .prose / .prose-invert / light:prose in the utilities layer, and any
+   style without a layer wins over all layers. So the Bauhaus tokens always win,
+   even if an old page still combines prose prose-invert.
    -------------------------------------------------------------------------- */
 :root .prose {
   --tw-prose-body: color-mix(in oklab, var(--bh-text) 90%, var(--bh-bg));
@@ -327,7 +327,7 @@ html.light ::highlight(reader-selection) {
   --tw-prose-td-borders: var(--bh-border);
 }
 
-/* Titulares en Space Grotesk: el gesto Bauhaus de la lectura. */
+/* Headings in Space Grotesk: the Bauhaus gesture of the reading view. */
 :root .prose :where(h1, h2, h3, h4, h5, h6) {
   font-family: var(--font-display);
   letter-spacing: -0.015em;
@@ -351,7 +351,7 @@ html.light ::highlight(reader-selection) {
   text-decoration-color: var(--bh-accent);
 }
 
-/* Código en línea: mono, caja de 1 px, sin las comillas del plugin. */
+/* Inline code: mono, 1 px box, without the plugin's quotes. */
 :root .prose :where(code) {
   border: 1px solid var(--bh-border);
   border-radius: 2px;
@@ -372,7 +372,7 @@ html.light ::highlight(reader-selection) {
   border-radius: 4px;
 }
 
-/* El código dentro de un bloque no lleva la caja del código en línea. */
+/* Code inside a block does not get the inline code box. */
 :root .prose :where(pre code) {
   border: 0;
   border-radius: 0;
@@ -392,8 +392,8 @@ html.light ::highlight(reader-selection) {
   content: none;
 }
 
-/* Lectura móvil: escala de titulares más equilibrada en pantallas chicas y tablas
-   GFM desplazables horizontalmente para evitar desbordes. */
+/* Mobile reading: a more balanced heading scale on small screens, and tables
+   GFM horizontally scrollable to avoid overflow. */
 @media (max-width: 639px) {
   :root .prose :where(h1) {
     font-size: 1.625rem;

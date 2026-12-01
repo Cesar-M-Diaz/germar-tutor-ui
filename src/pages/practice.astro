@@ -21,9 +21,9 @@ const lang = resolveRequestLanguage({
 const words = getDueWords(db, Date.now(), userId);
 const stats = getStats(db, Date.now(), userId);
 
-// El shell (Layout) recibe el idioma por spread: el prop `lang` aún no está
-// declarado en la interfaz Props del Layout (lo añade el carril del shell) pero
-// ya se pasa en tiempo de ejecución para que <html lang> lo use al integrarse.
+// The shell (Layout) receives the language via spread: the `lang` prop is not yet
+// declared in the Layout's Props interface (the shell track adds it), but
+// it is already passed at runtime so that <html lang> uses it once integrated.
 const layoutProps = { title: `${t(lang, 'practice.title')} — German Learning Feed`, lang };
 ---
 

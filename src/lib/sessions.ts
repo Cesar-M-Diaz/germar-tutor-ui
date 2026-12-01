@@ -5,16 +5,16 @@ import type { LastSessionJson, Session, AudioCues } from '../types/session';
 const SESSION_REGEX = /^(\d{4}-\d{2}-\d{2})-(.+?)(?:-(es|en|de|research|part\d+))?(?:\.ogg|\.md)$/;
 const LEGACY_AUDIO_REGEX = /-a\d+\.ogg$/;
 
-// Formatos estrictos para los componentes del nombre de sidecar (defensa en profundidad
-// contra path traversal: el nombre se construye por concatenación, así que cualquier
-// '/', '..' o carácter fuera de rango se rechaza ANTES de tocar el filesystem).
+// Strict formats for the components of a sidecar name (defense in depth
+// against path traversal: the name is built by concatenation, so any
+// '/', '..' or out-of-range character is rejected BEFORE touching the filesystem).
 export const SAFE_DATE_REGEX = /^\d{4}-\d{2}-\d{2}$/;
 /**
- * Charset alineado con lo que scanSessions acepta (SESSION_REGEX usa `.+?`):
- * mayúsculas, underscore y umlauts son topics válidos del feed. Se siguen
- * rechazando `/`, `\`, `.` (y por tanto `..` y traversal) y cualquier char
- * raro; la verificación de contención (path.resolve vs outputDir) es la
- * segunda capa de defensa.
+ * Charset aligned with what scanSessions accepts (SESSION_REGEX uses `.+?`):
+ * uppercase letters, underscores and umlauts are valid topics in the feed. Still
+ * rejecting `/`, `\`, `.` (and therefore `..` and traversal) and any unusual char;
+ * the containment check (path.resolve vs outputDir) is the second line
+ * of defense.
  */
 export const SAFE_TOPIC_REGEX = /^[A-Za-z0-9ÄÖÜäöüß_-]{1,80}$/;
 const SAFE_PART_REGEX = /^part\d{1,3}$/;
@@ -34,11 +34,11 @@ interface ScanCacheEntry {
   sessions: Session[];
 }
 
-// El feed se escanea en cada request SSR. La huella son solo metadatos (mtime +
-// size) de cada archivo del directorio: detecta cualquier cambio (añadir,
-// renombrar, editar) sin releer el contenido de los .md, que es la parte cara.
-// Un test que reescriba un archivo preservando size y mtime podría ver un
-// resultado stale — aceptable para un feed que solo cambia vía hermes.
+// The feed is scanned on every SSR request. The fingerprint is only metadata (mtime +
+// size) of each file in the directory: it detects any change (adding,
+// renaming, editing) without rereading the content of the .md files, the expensive part.
+// A test that rewrites a file while preserving size and mtime could see a
+// stale result — acceptable for a feed that only changes through hermes.
 const scanCache = new Map<string, ScanCacheEntry>();
 
 function buildFingerprint(outputDir: string, files: string[]): string {
@@ -58,8 +58,8 @@ function buildFingerprint(outputDir: string, files: string[]): string {
 export function scanSessions(outputDir: string): Session[] {
   if (!fs.existsSync(outputDir)) return [];
 
-  // Ignora subdirectorios (como `.users/` de feeds privados de otros usuarios) para que
-  // sus escrituras no invaliden la huella ni contaminen la lista del propietario.
+  // Ignores subdirectories (such as `.users/`, holding other users' private feeds) so that
+  // their writes neither invalidate the fingerprint nor pollute the owner's list.
   const files = fs
     .readdirSync(outputDir, { withFileTypes: true })
     .filter((entry) => !entry.isDirectory())
@@ -74,7 +74,7 @@ export function scanSessions(outputDir: string): Session[] {
   return sessions;
 }
 
-/** Agrupa y ordena los archivos del feed en sesiones (sin caché). */
+/** Groups and sorts the feed files into sessions (uncached). */
 function buildSessions(outputDir: string, files: string[]): Session[] {
   const groups = new Map<string, FileGroup>();
   const lastSession = loadLastSession(outputDir);
@@ -111,8 +111,8 @@ function buildSessions(outputDir: string, files: string[]): Session[] {
   const sessions: Session[] = [];
 
   for (const group of groups.values()) {
-    // Orden numérico de partes: `part10` debe ir después de `part2`
-    // (el string sort pondría part1, part10, part2).
+    // Numeric part order: `part10` must come after `part2`
+    // (a string sort would give part1, part10, part2).
     group.audio.sort((a, b) => {
       const partNum = (f: string) => Number((f.match(/-part(\d+)\.ogg$/) ?? [])[1] ?? 0);
       return partNum(a) - partNum(b);
@@ -163,7 +163,7 @@ function buildSession(group: FileGroup, lastSession: LastSessionJson | null, out
   const headingEn = group.en ? extractFirstHeading(path.join(outputDir, group.en)) : null;
   const headingDe = group.de ? extractFirstHeading(path.join(outputDir, group.de)) : null;
 
-  // titleEn solo existe si la sesión tiene texto inglés (o si .last-session.json lo declara).
+  // titleEn only exists if the session has English text (or if .last-session.json declares it).
   const titleEn = headingEn ?? (isLast ? (lastSession!.title_en ?? null) : null);
   const availableBaseLanguages = [
     ...(group.es ? (['es'] as const) : []),
@@ -173,7 +173,7 @@ function buildSession(group: FileGroup, lastSession: LastSessionJson | null, out
   return {
     date: group.date,
     topic: group.topic,
-    // Compatibilidad: titleEs nunca queda vacío, aunque la sesión solo tenga inglés o alemán.
+    // Compatibility: titleEs is never empty, even if the session only has English or German.
     titleEs: isLast
       ? lastSession!.title_es || headingEs || titleEn || headingDe || group.topic
       : (headingEs ?? titleEn ?? headingDe ?? group.topic),
@@ -218,8 +218,8 @@ export function loadSession(outputDir: string, date: string, topic: string): Ses
 }
 
 /**
- * Carga el sidecar de cues (.cues.json) para una parte de audio.
- * Devuelve null si el sidecar no existe (audio sin alineación).
+ * Loads the cues sidecar (.cues.json) for an audio part.
+ * Returns null if the sidecar does not exist (audio without alignment).
  */
 export function loadAudioCues(
   outputDir: string,
@@ -227,9 +227,9 @@ export function loadAudioCues(
   topic: string,
   part: string,
 ): AudioCues | null {
-  // Defensa en profundidad: valida formato y contención ANTES de tocar el FS.
-  // Devuelve null (mismo contrato que "sidecar inexistente") ante cualquier intento
-  // de escape del directorio del feed.
+  // Defense in depth: validates format and containment BEFORE touching the FS.
+  // Returns null (same contract as "sidecar does not exist") on any attempt
+  // to escape the feed directory.
   if (
     typeof date !== 'string' ||
     typeof topic !== 'string' ||

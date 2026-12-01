@@ -1,24 +1,24 @@
 /**
- * Texto de audio a partir del Markdown alemán. Funciones puras, sin E/S.
+ * Audio text built from the German Markdown. Pure functions, no I/O.
  *
- * - `markdownToSpeechText`: quita la sección de gramática y el Markdown, y hace que
- *   cada línea (título, subtítulo, párrafo, viñeta) termine en signo de puntuación.
- *   Sin eso, edge-tts (SentenceBoundary) fusiona el título con la primera frase.
- * - `splitIntoParts`: parte el texto en bloques de hasta `max` caracteres cortando
- *   solo entre frases (splitSentences de cloze.ts, que respeta abreviaturas alemanas).
+ * - `markdownToSpeechText`: removes the grammar section and the Markdown, and makes
+ *   each line (heading, subtitle, paragraph, bullet) end with a punctuation mark.
+ *   Without that, edge-tts (SentenceBoundary) merges the title with the first sentence.
+ * - `splitIntoParts`: splits the text into blocks of up to `max` characters, cutting
+ *   only between sentences (splitSentences from cloze.ts, which respects German abbreviations).
  */
 import { splitSentences } from '../cloze';
 
-/** Cabecera de la sección de gramática (`## 📐 GRAMMATIK DEUTSCH`). */
+/** Heading of the grammar section (`## 📐 GRAMMATIK DEUTSCH`). */
 const GRAMMAR_HEADING_RE = /^#{1,6}[^\n]*GRAMMATIK DEUTSCH[^\n]*$/im;
-/** Termina en .!?: (también tras comillas o paréntesis de cierre) o en elipsis. */
+/** Ends in .!?: (also after closing quotes or parentheses) or in an ellipsis. */
 const ENDS_WITH_TERMINATOR_RE = /[.!?:…][”“"'»«)\]]*$/;
-/** Una última parte más corta que esto se fusiona con la anterior si cabe. */
+/** A last part shorter than this is merged with the previous one if it fits. */
 const TAIL_MIN_CHARS = 600;
-/** Holgura sobre `max` que admite la fusión de la última parte. */
+/** Slack above `max` allowed when merging the last part. */
 const TAIL_MERGE_SLACK_CHARS = 600;
 
-/** Quita la sección de gramática y todo lo que sigue. */
+/** Removes the grammar section and everything after it. */
 export function stripGrammarSection(markdown: string): string {
   const match = GRAMMAR_HEADING_RE.exec(markdown);
   return match ? `${markdown.slice(0, match.index).trimEnd()}\n` : markdown;
@@ -30,7 +30,7 @@ function withTerminator(text: string): string {
   return ENDS_WITH_TERMINATOR_RE.test(trimmed) ? trimmed : `${trimmed}.`;
 }
 
-/** Quita el Markdown en línea (enlaces, énfasis, código) dejando el texto. */
+/** Removes inline Markdown (links, emphasis, code), leaving the text. */
 function stripInline(text: string): string {
   return text
     .replace(/!\[([^\]]*)\]\([^)]*\)/g, '$1')
@@ -47,9 +47,8 @@ function stripInline(text: string): string {
 }
 
 /**
- * Convierte el Markdown del alemán en un único párrafo de texto para TTS:
- * sin sección de gramática, sin sintaxis Markdown, con espacios simples y cada
- * línea terminada en puntuación.
+ * Converts the German Markdown into a single paragraph of text for TTS: no grammar
+ * section, no Markdown syntax, single spaces, and each line ended with punctuation.
  */
 export function markdownToSpeechText(markdown: string): string {
   const lines = stripGrammarSection(markdown).replace(/\r\n?/g, '\n').split('\n');
@@ -62,7 +61,7 @@ export function markdownToSpeechText(markdown: string): string {
       continue;
     }
     if (inFence) continue;
-    if (/^\s*([-*_])(\s*\1){2,}\s*$/.test(raw)) continue; // regla horizontal
+    if (/^\s*([-*_])(\s*\1){2,}\s*$/.test(raw)) continue; // horizontal rule
 
     const heading = /^\s{0,3}#{1,6}\s+(.+?)(?:\s+#+)?\s*$/.exec(raw);
     if (heading) {
@@ -82,10 +81,10 @@ export function markdownToSpeechText(markdown: string): string {
 }
 
 export interface SplitOptions {
-  /** Tamaño objetivo mínimo: las partes no finales se llenan hasta `max`, así que solo
-   *  quedan por debajo de `min` si la siguiente frase no cabe (nunca se corta una frase). */
+  /** Minimum target size: non-final parts are filled up to `max`, so they only fall
+   *  below `min` if the next sentence does not fit (a sentence is never cut). */
   min?: number;
-  /** Máximo de caracteres por parte (una frase más larga va sola en su parte). */
+  /** Maximum characters per part (a sentence longer than that goes alone in its part). */
   max?: number;
 }
 
@@ -94,11 +93,11 @@ function joinedLength(sentences: readonly string[]): number {
 }
 
 /**
- * Parte el texto en bloques de frases completas. Invariantes:
- * - `parts.join(' ')` es el texto normalizado (espacios simples).
- * - Ninguna frase se corta; cada parte es un tramo contiguo de frases.
- * - Una parte no final mide <= max, salvo una frase sola más larga que max.
- * - Si la última parte mide < 600 y la anterior + ella caben en max + 600, se fusionan.
+ * Splits the text into blocks of complete sentences. Invariants:
+ * - `parts.join(' ')` is the normalized text (single spaces).
+ * - No sentence is cut; each part is a contiguous run of sentences.
+ * - A non-final part measures <= max, except a single sentence longer than max.
+ * - If the last part measures < 600 and the previous part plus it fit in max + 600, they are merged.
  */
 export function splitIntoParts(text: string, { min = 2000, max = 2500 }: SplitOptions = {}): string[] {
   if (!Number.isFinite(min) || !Number.isFinite(max) || min < 1 || max < min) {

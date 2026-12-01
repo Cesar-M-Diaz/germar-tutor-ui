@@ -1,26 +1,26 @@
 #!/usr/bin/env bash
 #
-# Sube los datos locales de germar-tutor al volumen de Fly.io de la app.
+# Uploads the local germar-tutor data to the app's Fly.io volume.
 #
-#   1. Feed: carpeta de hermes (.md, .ogg, .cues.json, .last-session.json), sin
-#      *.ogg.bak ni los audios legacy *-aN.ogg.
-#   2. vocab.db: copia con `sqlite3 .backup` (consistente aunque la app local
-#      esté abierta). Sin sqlite3 se copia el fichero tal cual.
+#   1. Feed: hermes folder (.md, .ogg, .cues.json, .last-session.json), without
+#      *.ogg.bak nor the legacy *-aN.ogg audio files.
+#   2. vocab.db: copy made with `sqlite3 .backup` (consistent even if the local app
+#      is open). Without sqlite3 the file is copied as-is.
 #
-# Idempotente: lo que ya existe en el volumen no se sobrescribe, y una vocab.db
-# remota que ya tenga datos se conserva salvo que pases --force-db.
+# Idempotent: what already exists on the volume is not overwritten, and a remote
+# vocab.db that already has data is kept unless you pass --force-db.
 #
-# Uso:
+# Usage:
 #   scripts/migrate-feed-to-fly.sh [--dry-run] [--yes] [--force-db]
 #
-#   --dry-run    construye el archivo local y muestra el plan. No llama a fly.
-#   --yes        no pide confirmación.
-#   --force-db   reemplaza la vocab.db remota aunque ya tenga datos (guarda una copia).
+#   --dry-run    builds the local archive and shows the plan. Does not call fly.
+#   --yes        does not ask for confirmation.
+#   --force-db   replaces the remote vocab.db even if it already has data (keeps a copy).
 #
-# Variables de entorno:
-#   FLY_APP   app de Fly.io          (por defecto: german-tutor)
-#   FEED_SRC  carpeta local del feed (por defecto: ~/.hermes/cron/output/german-news-feed)
-#   DB_SRC    vocab.db local         (por defecto: ~/.germar-tutor/data/vocab.db)
+# Environment variables:
+#   FLY_APP   Fly.io app             (default: german-tutor)
+#   FEED_SRC  local feed folder      (default: ~/.hermes/cron/output/german-news-feed)
+#   DB_SRC    local vocab.db         (default: ~/.germar-tutor/data/vocab.db)
 
 set -euo pipefail
 
@@ -34,7 +34,7 @@ ASSUME_YES=0
 FORCE_DB=0
 
 die() { printf 'ERROR: %s\n' "$*" >&2; exit 1; }
-warn() { printf 'AVISO: %s\n' "$*" >&2; }
+warn() { printf 'WARNING: %s\n' "$*" >&2; }
 info() { printf '%s\n' "$*"; }
 
 while [ "$#" -gt 0 ]; do
@@ -43,24 +43,24 @@ while [ "$#" -gt 0 ]; do
     --yes) ASSUME_YES=1 ;;
     --force-db) FORCE_DB=1 ;;
     -h|--help) sed -n '2,22p' "$0"; exit 0 ;;
-    *) die "opción desconocida: $1 (usa --help)" ;;
+    *) die "unknown option: $1 (use --help)" ;;
   esac
   shift
 done
 
-command -v tar >/dev/null 2>&1 || die "falta tar"
-[ -d "$FEED_SRC" ] || die "no existe la carpeta del feed: $FEED_SRC (define FEED_SRC)"
+command -v tar >/dev/null 2>&1 || die "tar is not installed"
+[ -d "$FEED_SRC" ] || die "feed folder does not exist: $FEED_SRC (set FEED_SRC)"
 if [ "$DRY_RUN" -eq 0 ]; then
-  command -v fly >/dev/null 2>&1 || die "falta flyctl (https://fly.io/docs/flyctl/install/)"
+  command -v fly >/dev/null 2>&1 || die "flyctl is not installed (https://fly.io/docs/flyctl/install/)"
 fi
 FEED_SRC="$(cd "$FEED_SRC" && pwd -P)"
 
-# Todo lo temporal vive en un directorio propio que se borra al salir. En
-# --dry-run se conserva para que puedas inspeccionar el archivo.
+# Everything temporary lives in its own directory, which is removed on exit. In
+# --dry-run it is kept so you can inspect the archive.
 WORK="$(mktemp -d "${TMPDIR:-/tmp}/germar-migrate.XXXXXX")"
 cleanup() {
   if [ "$DRY_RUN" -eq 1 ]; then
-    info "Archivo de prueba conservado en: $WORK"
+    info "Dry-run archive kept at: $WORK"
   else
     rm -rf "$WORK"
   fi
@@ -68,14 +68,14 @@ cleanup() {
 trap cleanup EXIT
 mkdir -p "$WORK/payload"
 
-# --- 1. Empaquetado local ---------------------------------------------------
+# --- 1. Local packaging -----------------------------------------------------
 
-# El feed entra como enlace simbólico a la carpeta real; tar -h lo recorre sin
-# copiarlo a disco (así no se duplican gigas en el disco local).
+# The feed goes in as a symlink to the real folder; tar -h follows it without
+# copying it to disk (so gigabytes are not duplicated on the local disk).
 ln -s "$FEED_SRC" "$WORK/payload/feed"
 members=(feed)
 
-db_note="no hay vocab.db en $DB_SRC: solo se migra el feed"
+db_note="no vocab.db at $DB_SRC: only the feed is migrated"
 if [ -f "$DB_SRC" ]; then
   mkdir -p "$WORK/payload/db"
   if command -v sqlite3 >/dev/null 2>&1; then
@@ -83,18 +83,18 @@ if [ -f "$DB_SRC" ]; then
 .timeout 5000
 .backup '$WORK/payload/db/vocab.db'
 SQL
-    db_note="vocab.db: copia consistente (sqlite3 .backup)"
+    db_note="vocab.db: consistent copy (sqlite3 .backup)"
   else
-    warn "sqlite3 no está instalado: copio vocab.db tal cual. Para la app local antes de migrar, o los cambios pendientes en vocab.db-wal se pierden."
+    warn "sqlite3 is not installed: copying vocab.db as-is. Stop the local app before migrating, or pending changes in vocab.db-wal are lost."
     cp "$DB_SRC" "$WORK/payload/db/vocab.db"
     if [ -s "$DB_SRC-wal" ]; then
       cp "$DB_SRC-wal" "$WORK/payload/db/vocab.db-wal"
     fi
-    db_note="vocab.db: copia directa (sin sqlite3)"
+    db_note="vocab.db: direct copy (no sqlite3)"
   fi
   members+=(db)
 else
-  warn "no encuentro $DB_SRC: se migra solo el feed"
+  warn "cannot find $DB_SRC: migrating only the feed"
 fi
 
 ARCHIVE="$WORK/germar-import.tar.gz"
@@ -109,46 +109,47 @@ archive_h=$(du -h "$ARCHIVE" | cut -f1)
 archive_bytes=$(wc -c < "$ARCHIVE" | tr -d ' ')
 
 info ""
-info "Plan de migración -> app $APP"
-info "  feed local:  $FEED_SRC"
-info "               $n_entries entradas en el archivo; excluidos: $n_bak x *.ogg.bak, $n_legacy x audios legacy *-aN.ogg"
-info "  base datos:  $db_note"
-info "  archivo:     $archive_h (se sube a $REMOTE_ARCHIVE y se borra al terminar)"
+info "Migration plan -> app $APP"
+info "  local feed:  $FEED_SRC"
+info "               $n_entries entries in the archive; excluded: $n_bak x *.ogg.bak, $n_legacy x legacy audio *-aN.ogg"
+info "  database:    $db_note"
+info "  archive:     $archive_h (uploaded to $REMOTE_ARCHIVE and deleted afterwards)"
 info ""
 if [ "$archive_bytes" -gt 1073741824 ]; then
-  warn "el archivo supera 1 GB. Al extraerlo ocupa otro tanto en el volumen de 3 GB; el remoto lo comprueba antes de extraer."
+  warn "the archive exceeds 1 GB. Extracting it takes the same amount again on the 3 GB volume; the remote side checks before extracting."
 fi
 
 if [ "$DRY_RUN" -eq 1 ]; then
-  info "Modo --dry-run: no se llama a fly. Con confirmación se haría:"
-  info "  1. subir el archivo a $REMOTE_ARCHIVE en la app $APP (fly ssh sftp put)"
-  info "  2. extraer el feed en /data/feed sin sobrescribir ficheros existentes"
-  info "  3. reemplazar /data/db/vocab.db solo si la remota no tiene datos (o con --force-db)"
-  info "  4. reiniciar la app si la base de datos se reemplaza"
-  info "  5. borrar $REMOTE_ARCHIVE"
-  info "Tus ficheros locales no se modifican en ningún caso."
+  info "--dry-run mode: fly is not called. With confirmation, it would:"
+  info "  1. upload the archive to $REMOTE_ARCHIVE in app $APP (fly ssh sftp put)"
+  info "  2. extract the feed into /data/feed without overwriting existing files"
+  info "  3. replace /data/db/vocab.db only if the remote one has no data (or with --force-db)"
+  info "  4. restart the app if the database is replaced"
+  info "  5. delete $REMOTE_ARCHIVE"
+  info "Your local files are never modified."
   exit 0
 fi
 
-# --- 2. Confirmación ----------------------------------------------------------
+# --- 2. Confirmation ----------------------------------------------------------
 
 if [ "$ASSUME_YES" -eq 0 ]; then
-  [ -t 0 ] || die "sin terminal para confirmar; añade --yes si es intencionado"
-  read -r -p "¿Subir y aplicar en la app $APP? [y/N] " answer
+  [ -t 0 ] || die "no terminal to confirm with; add --yes if this is intended"
+  read -r -p "Upload and apply to app $APP? [y/N] " answer
+  # The Spanish affirmatives (s, si, sí) are still accepted as "yes".
   case "$answer" in
     y|Y|s|S|si|sí|Sí) ;;
-    *) info "Cancelado. No se ha subido nada."; exit 0 ;;
+    *) info "Cancelled. Nothing was uploaded."; exit 0 ;;
   esac
 fi
 
-# --- 3. Subida ----------------------------------------------------------------
+# --- 3. Upload ----------------------------------------------------------------
 
-info "Subiendo el archivo a $REMOTE_ARCHIVE..."
+info "Uploading the archive to $REMOTE_ARCHIVE..."
 fly ssh sftp put "$ARCHIVE" "$REMOTE_ARCHIVE" -a "$APP"
 
-# --- 4. Aplicación remota -----------------------------------------------------
-# El script viaja en base64 dentro del comando de `fly ssh console`, así no hay
-# que pelear con las comillas. Corre como root (fly ssh entra como root).
+# --- 4. Remote apply ----------------------------------------------------------
+# The script travels base64-encoded inside the `fly ssh console` command, so there
+# is no quoting to fight with. It runs as root (fly ssh logs in as root).
 
 REMOTE_SCRIPT="$WORK/remote-apply.sh"
 cat > "$REMOTE_SCRIPT" <<'REMOTE'
@@ -160,16 +161,16 @@ STAGE=/data/import-staging
 TS=$(date +%Y%m%d-%H%M%S)
 
 if [ ! -f "$ARCHIVE" ]; then
-  echo "ERROR: no existe $ARCHIVE" >&2
+  echo "ERROR: $ARCHIVE does not exist" >&2
   exit 1
 fi
 
-# El archivo y su contenido extraído ocupan a la vez: hace falta espacio para ambos.
+# The archive and its extracted contents take up space at the same time: room for both is needed.
 size=$(stat -c %s "$ARCHIVE")
 need=$((size + size / 5 + 52428800))
 avail=$(df -B1 --output=avail /data | tail -n 1 | tr -d ' ')
 if [ "$avail" -lt "$need" ]; then
-  echo "ERROR: espacio libre insuficiente en /data (libre=${avail}B, necesario=${need}B). Amplía el volumen o libera espacio." >&2
+  echo "ERROR: not enough free space in /data (free=${avail}B, needed=${need}B). Grow the volume or free up space." >&2
   exit 1
 fi
 
@@ -178,8 +179,8 @@ rm -rf "$STAGE"
 mkdir -p "$STAGE"
 tar -xzf "$ARCHIVE" -C "$STAGE"
 
-# Leer la base como root crearía ficheros -wal/-shm propiedad de root, y la app
-# (usuario node) no podría escribirlos. Por eso se lee como node cuando se puede.
+# Reading the database as root would create -wal/-shm files owned by root, and the
+# app (user node) could not write them. So it is read as node whenever possible.
 as_app_user() {
   if [ "$(id -u)" -eq 0 ]; then
     setpriv --reuid=node --regid=node --init-groups "$@"
@@ -188,8 +189,8 @@ as_app_user() {
   fi
 }
 
-# 1) Feed: solo se copia lo que falta. Lo que ya existe en el volumen (p. ej.
-#    sesiones generadas por la app) no se toca.
+# 1) Feed: only what is missing is copied. What already exists on the volume (e.g.
+#    sessions generated by the app) is left alone.
 copied=0
 kept=0
 for f in "$STAGE"/feed/* "$STAGE"/feed/.[!.]*; do
@@ -204,29 +205,29 @@ for f in "$STAGE"/feed/* "$STAGE"/feed/.[!.]*; do
     copied=$((copied + 1))
   fi
 done
-echo "feed: copiados=$copied ya_existian=$kept"
+echo "feed: copied=$copied already_existed=$kept"
 
-# 2) vocab.db. El fichero de fecha no sirve para decidir: la app crea una vocab.db
-#    vacía en el primer arranque, así que siempre parecería "más nueva". Se mira
-#    el contenido: si la remota tiene filas en alguna tabla, no se reemplaza.
-RESULT_DB=sin-vocab-db-local
+# 2) vocab.db. The file date cannot decide: the app creates an empty vocab.db on its
+#    first boot, so it would always look "newer". The contents are checked instead: if
+#    the remote one has rows in any table, it is not replaced.
+RESULT_DB=no-local-vocab-db
 if [ -f "$STAGE/db/vocab.db" ]; then
   COUNT_JS="const D=require('better-sqlite3');const db=new D(process.argv[1],{readonly:true,fileMustExist:true});const t=['vocabulary','practice_log','provider_credentials','generation_topics','app_settings','generation_runs'];console.log(t.map(x=>x+'='+db.prepare('SELECT COUNT(*) AS n FROM '+x).get().n).join(' '));"
-  counts="sin-vocab-db-remota"
+  counts="no-remote-vocab-db"
   has_data=0
   if [ -f /data/db/vocab.db ]; then
     if counts=$(cd /app && as_app_user node -e "$COUNT_JS" /data/db/vocab.db 2>/dev/null); then
       case "$counts" in *=[1-9]*) has_data=1 ;; esac
     else
-      counts="no-se-pudo-leer"
+      counts="unreadable"
       has_data=1
     fi
   fi
-  echo "vocab.db remota: $counts"
+  echo "remote vocab.db: $counts"
 
   if [ "$has_data" -eq 1 ] && [ "$FORCE_DB" != 1 ]; then
-    RESULT_DB=conservada
-    echo "vocab.db: la remota ya tiene datos; no la reemplazo (usa --force-db para hacerlo)"
+    RESULT_DB=kept
+    echo "vocab.db: the remote one already has data; not replacing it (use --force-db to do so)"
   else
     if [ -e /data/db/vocab.db ]; then
       mv /data/db/vocab.db "/data/db/vocab.db.antes-de-importar-$TS"
@@ -240,7 +241,7 @@ if [ -f "$STAGE/db/vocab.db" ]; then
     if [ -e "$STAGE/db/vocab.db-wal" ]; then
       mv "$STAGE/db/vocab.db-wal" /data/db/vocab.db-wal
     fi
-    RESULT_DB=reemplazada
+    RESULT_DB=replaced
   fi
 fi
 
@@ -253,29 +254,29 @@ echo "RESULT db=$RESULT_DB"
 REMOTE
 
 REMOTE_B64=$(base64 < "$REMOTE_SCRIPT" | tr -d '\n')
-info "Extrayendo e importando en el volumen (puede tardar)..."
+info "Extracting and importing into the volume (this may take a while)..."
 if ! REMOTE_OUT=$(fly ssh console -a "$APP" -C "sh -c 'echo $REMOTE_B64 | base64 -d | sh -s -- $FORCE_DB'"); then
   printf '%s\n' "$REMOTE_OUT" >&2
-  die "falló la importación remota. El archivo sigue en $REMOTE_ARCHIVE: revisa el error y vuelve a ejecutar el script."
+  die "remote import failed. The archive is still at $REMOTE_ARCHIVE: check the error and run the script again."
 fi
 printf '%s\n' "$REMOTE_OUT"
 if ! grep -q '^RESULT db=' <<< "$REMOTE_OUT"; then
-  die "la importación remota no confirmó el resultado. El archivo sigue en $REMOTE_ARCHIVE: revisa la salida y vuelve a ejecutar el script."
+  die "the remote import did not confirm the result. The archive is still at $REMOTE_ARCHIVE: check the output and run the script again."
 fi
 
-# --- 5. Reinicio y siguientes pasos ------------------------------------------
-# La app tiene abierta la vocab.db anterior. Tras reemplazarla hay que reiniciarla
-# para que abra la nueva; si no, seguiría escribiendo en el fichero antiguo.
+# --- 5. Restart and next steps ------------------------------------------------
+# The app has the previous vocab.db open. After replacing it, it must be restarted
+# to open the new one; otherwise it would keep writing to the old file.
 
-if grep -q '^RESULT db=reemplazada$' <<< "$REMOTE_OUT"; then
-  info "Reinicio la app para que abra la nueva vocab.db..."
+if grep -q '^RESULT db=replaced$' <<< "$REMOTE_OUT"; then
+  info "Restarting the app so it opens the new vocab.db..."
   fly apps restart "$APP"
 fi
 
 info ""
-info "Listo. Tus ficheros locales no se han modificado."
-info "Siguientes pasos:"
-info "  - Estado y logs:  fly status -a $APP   y   fly logs -a $APP"
-info "  - Abre la app y revisa el feed y el vocabulario."
-info "  - Las copias anteriores de la base (vocab.db.antes-de-importar-*) siguen en el volumen."
-info "  - Si la base local tenía API keys guardadas, la SECRETS_KEY de Fly debe ser la misma (ver DEPLOY.md)."
+info "Done. Your local files were not modified."
+info "Next steps:"
+info "  - Status and logs:  fly status -a $APP   and   fly logs -a $APP"
+info "  - Open the app and check the feed and the vocabulary."
+info "  - Previous copies of the database (vocab.db.antes-de-importar-*) are still on the volume."
+info "  - If the local database had API keys saved, Fly's SECRETS_KEY must be the same (see DEPLOY.md)."

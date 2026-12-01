@@ -4,9 +4,9 @@ import { enqueueRun, TopicBusyError, TopicNotFoundError } from '../../../../../l
 import { jsonError, methodNotAllowed } from '../../../../../lib/api';
 
 /**
- * POST /api/generation/topics/:id/run → 202 { run }. Lanza una generación manual
- * (se procesa en segundo plano). 404 si el tema no existe; 409 si ya hay un run
- * en curso para ese tema.
+ * POST /api/generation/topics/:id/run → 202 { run }. Starts a manual generation
+ * (processed in the background). 404 if the topic does not exist; 409 if a run is already
+ * in progress for that topic.
  */
 export const POST: APIRoute = ({ params, locals }) => {
   const { id } = params;

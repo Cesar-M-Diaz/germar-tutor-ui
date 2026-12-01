@@ -16,7 +16,7 @@ export function StudyHeaderControls() {
 
   return (
     <div className="flex items-center gap-1.5 sm:gap-2">
-      {/* En móvil, el selector de modelo vive en el drawer para no saturar la barra. */}
+      {/* On mobile, the model picker lives in the drawer so the bar is not overcrowded. */}
       <div className="hidden md:block">
         <ModelSelector
           lang={lang}

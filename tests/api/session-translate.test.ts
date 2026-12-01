@@ -189,7 +189,7 @@ describe('POST /api/sessions/[date]/[topic]/translate cache', () => {
     expect(body).toMatchObject({ language: 'en', cached: true, title: 'Existing English' });
     expect(body.html).toContain('<h1>Existing English</h1>');
     expect(mockedGenerateText).not.toHaveBeenCalled();
-    // El archivo no se reescribe.
+    // The file is not rewritten.
     expect(fs.readFileSync(path.join(feedDir, `${DATE}-${TOPIC}-en.md`), 'utf-8')).toBe(before);
   });
 });
@@ -209,15 +209,15 @@ describe('POST /api/sessions/[date]/[topic]/translate generation', () => {
 
     const written = fs.readFileSync(path.join(feedDir, `${DATE}-${TOPIC}-en.md`), 'utf-8');
     expect(written.trim()).toBe(ENGLISH_MD);
-    // Sin temporales de la escritura atómica.
+    // No temporary files from the atomic write.
     expect(fs.readdirSync(feedDir).filter((name) => name.startsWith('.tmp-translate-'))).toEqual([]);
 
-    // El alemán que se traduce va sin la sección de gramática.
+    // The German text being translated is sent without the grammar section.
     const call = mockedGenerateText.mock.calls[0][0] as any;
     const prompt = call.messages[0].content as string;
     expect(prompt).toContain('Die Firma zeigte am Montag neue Zahlen aus Berlin.');
     expect(prompt).not.toContain('GRAMMATIK DEUTSCH');
-    // Sin providerId/modelId en el cuerpo se usan los ajustes del usuario (por defecto).
+    // Without providerId/modelId in the body, the user's settings (the defaults) are used.
     expect(mockedGetModel).toHaveBeenCalledWith('opencode-go', 'glm-5.1', expect.objectContaining({ sessionId: expect.any(String) }));
   });
 
@@ -322,7 +322,7 @@ describe('POST /api/sessions/[date]/[topic]/translate multi-user isolation', () 
     expect(res.status).toBe(200);
     expect((await res.json()).cached).toBe(false);
     expect(fs.existsSync(path.join(userDir(OTHER.userId), `${DATE}-${TOPIC}-en.md`))).toBe(true);
-    // El feed raíz del propietario no se toca.
+    // The owner's root feed is not touched.
     expect(fs.existsSync(path.join(feedDir, `${DATE}-${TOPIC}-en.md`))).toBe(false);
   });
 
@@ -335,7 +335,7 @@ describe('POST /api/sessions/[date]/[topic]/translate multi-user isolation', () 
     expect((await blocked.json()).error).toContain('límite de espacio');
     expect(mockedGenerateText).not.toHaveBeenCalled();
 
-    // El propietario no tiene cuota.
+    // The owner has no quota.
     writeSession();
     mockedGenerateText.mockResolvedValueOnce(ENGLISH_RESPONSE);
     const owner = await POST(ctx(request({ targetLanguage: 'en' }), undefined, { user: OWNER }));

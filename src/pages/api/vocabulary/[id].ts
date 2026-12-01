@@ -33,9 +33,9 @@ export const DELETE: APIRoute = async ({ params, locals }) => {
 };
 
 /**
- * PATCH /api/vocabulary/:id — edita word, translation y/o context. Solo se copian
- * esos campos (el resto del body se ignora); `null` o texto vacío en translation/context
- * borra el valor. Responde con la palabra actualizada.
+ * PATCH /api/vocabulary/:id — edits word, translation and/or context. Only
+ * those fields are copied (the rest of the body is ignored); `null` or empty text in translation/context
+ * clears the value. Responds with the updated word.
  */
 export const PATCH: APIRoute = async ({ params, request, locals }) => {
   const { id } = params;

@@ -2,29 +2,29 @@ import { useState } from 'react';
 import type { BaseLanguage } from '../lib/preferences';
 
 export interface LanguageToggleProps {
-  /** Idioma base que está renderizando el servidor ahora mismo. */
+  /** Base language the server is rendering right now. */
   currentLang: BaseLanguage;
 }
 
-/** Orden fijo del selector: español primero, inglés después. */
+/** Fixed picker order: Spanish first, English second. */
 const LANGUAGES: readonly BaseLanguage[] = ['es', 'en'];
 
-/** Etiquetas cortas (Bauhaus: mayúsculas monoespaciadas) y nombre accesible. */
+/** Short labels (Bauhaus: uppercase monospace) and accessible name. */
 const LABELS: Record<BaseLanguage, { short: string; title: string }> = {
   es: { short: 'ES', title: 'Español' },
   en: { short: 'EN', title: 'English' },
 };
 
 /**
- * Selector de idioma base de la interfaz, hermano compacto de ThemeToggle.
+ * Base-language picker for the UI, the compact sibling of ThemeToggle.
  *
- * Escribe la preferencia en `PUT /api/preferences` (valida, guarda en
- * `app_settings` y deja la cookie `germar_lang`) y recarga la página: el
- * idioma lo resuelve el servidor (SSR) y todos los islands arrancan ya en el
- * idioma nuevo, sin estado duplicado en cliente.
+ * Writes the preference to `PUT /api/preferences` (validates it, stores it in
+ * `app_settings` and sets the `germar_lang` cookie), then reloads the page: the
+ * server resolves the language (SSR) and all islands start already in the new
+ * language, with no duplicated client state.
  *
- * Mientras guarda, ambos botones quedan deshabilitados y el pulsado pulsa muy
- * suavemente: el ancho es fijo (min-w), así que no hay salto de layout.
+ * While saving, both buttons are disabled and the pressed one gets a very subtle
+ * press effect: the width is fixed (min-w), so there is no layout shift.
  */
 export function LanguageToggle({ currentLang }: LanguageToggleProps) {
   const [pending, setPending] = useState<BaseLanguage | null>(null);
@@ -49,10 +49,10 @@ export function LanguageToggle({ currentLang }: LanguageToggleProps) {
         body: JSON.stringify({ baseLanguage: next }),
       });
       if (!response.ok) throw new Error(`HTTP ${response.status}`);
-      // SSR + islands vuelven a renderizar en el idioma elegido.
+      // SSR + islands re-render in the chosen language.
       window.location.reload();
     } catch {
-      // Sin recarga no hay idioma nuevo: se rehabilita el selector.
+      // Without a reload there is no new language: the picker is re-enabled.
       setPending(null);
       setFailed(true);
     }

@@ -36,7 +36,7 @@ const research: ResearchResult = {
   queries: ['Inkling'],
 };
 
-/** Markdown inglés con `sections` secciones y al menos `words` palabras. */
+/** English Markdown with `sections` sections and at least `words` words. */
 function englishReferenceMd(sections = 2, words = 520): string {
   const sentence = 'The company presented concrete figures about the model in Berlin and in Madrid.';
   const perSection = Math.ceil(words / sections / 14);
@@ -46,7 +46,7 @@ function englishReferenceMd(sections = 2, words = 520): string {
   return `# Local hardware and models\n## An informative subtitle\n\n${body}\n`;
 }
 
-/** Markdown español con `sections` secciones y al menos `words` palabras. */
+/** Spanish Markdown with `sections` sections and at least `words` words. */
 function spanishMd(sections = 2, words = 520): string {
   const sentence = 'La compañía presentó cifras concretas sobre el modelo en Berlín y en Madrid.';
   const perSection = Math.ceil(words / sections / 12);
@@ -84,11 +84,11 @@ beforeEach(() => {
 });
 
 describe('countWords and analyzeMarkdown', () => {
-  it('cuenta palabras sin marcas de Markdown', () => {
+  it('counts words without Markdown marks', () => {
     expect(countWords('# Título\n\n### Sección\n\nUno dos tres → cuatro.')).toBe(6);
   });
 
-  it('detecta título, subtítulo y secciones', () => {
+  it('detects title, subtitle and sections', () => {
     expect(analyzeMarkdown(spanishMd(2)).problem).toBeNull();
     expect(analyzeMarkdown('# Solo título\n\n### A\n\nx\n### B\n\ny').problem).toMatch(/subtítulo/);
     expect(analyzeMarkdown('## Sin título\n### A\n### B').problem).toMatch(/título/);
@@ -98,7 +98,7 @@ describe('countWords and analyzeMarkdown', () => {
 });
 
 describe('writeSpanish', () => {
-  it('devuelve el Markdown validado en el primer intento', async () => {
+  it('returns the validated Markdown on the first attempt', async () => {
     vi.mocked(generateText).mockResolvedValueOnce(reply({ markdown: spanishMd(2) }) as never);
     const logs: string[] = [];
     const md = await writeSpanish({ model: {} as never, topic, research, log: (l) => logs.push(l) });
@@ -112,7 +112,7 @@ describe('writeSpanish', () => {
     expect(logs.some((line) => line.startsWith('Texto en español:'))).toBe(true);
   });
 
-  it('reintenta una vez con el motivo cuando el texto es demasiado corto', async () => {
+  it('retries once with the reason when the text is too short', async () => {
     vi.mocked(generateText)
       .mockResolvedValueOnce(reply({ markdown: '# Corto\n## Sub\n### A\n\nMuy poco texto.\n### B\n\nOtro.' }) as never)
       .mockResolvedValueOnce(reply({ markdown: spanishMd(2) }) as never);
@@ -127,7 +127,7 @@ describe('writeSpanish', () => {
     expect(retry.messages[2].content).toMatch(/palabras; el mínimo es 500/);
   });
 
-  it('reintenta si la respuesta no es JSON', async () => {
+  it('retries if the response is not JSON', async () => {
     vi.mocked(generateText)
       .mockResolvedValueOnce({ text: 'Aquí tienes el texto, sin JSON.' } as never)
       .mockResolvedValueOnce(reply({ markdown: spanishMd(2) }) as never);
@@ -135,7 +135,7 @@ describe('writeSpanish', () => {
     expect(generateText).toHaveBeenCalledTimes(2);
   });
 
-  it('falla con un mensaje en español si el segundo intento también es inválido', async () => {
+  it('fails with a Spanish message if the second attempt is also invalid', async () => {
     vi.mocked(generateText).mockResolvedValue(reply({ markdown: '# Sin secciones' }) as never);
     await expect(writeSpanish({ model: {} as never, topic, research, log: () => {} })).rejects.toThrow(
       /El modelo no devolvió un texto en español válido/,
@@ -143,7 +143,7 @@ describe('writeSpanish', () => {
     expect(generateText).toHaveBeenCalledTimes(2);
   });
 
-  it('acepta el JSON envuelto en un bloque de código', async () => {
+  it('accepts JSON wrapped in a code block', async () => {
     const wrapped = '```json\n' + JSON.stringify({ markdown: spanishMd(2) }) + '\n```';
     vi.mocked(generateText).mockResolvedValueOnce({ text: wrapped } as never);
     await expect(writeSpanish({ model: {} as never, topic, research, log: () => {} })).resolves.toBeTypeOf('string');
@@ -154,7 +154,7 @@ describe('translateToGerman', () => {
   const es = '# Titel\n## Untertitel\n\n### A\n\nx\n\n### B\n\ny\n';
   const esTwoSections = spanishMd(2);
 
-  it('filtra ejemplos que no aparecen literalmente, añade la sección de gramática y la marca', async () => {
+  it('filters out examples that do not appear literally, adds the grammar section and marks it', async () => {
     vi.mocked(generateText).mockResolvedValueOnce(
       reply({ markdown: GERMAN_MD, grammar: GRAMMAR_3 }) as never,
     );
@@ -177,7 +177,7 @@ describe('translateToGerman', () => {
     expect(call.system).toContain('Nivel del alemán: B1-B2');
   });
 
-  it('quita una sección de gramática que el modelo haya puesto dentro de markdown', async () => {
+  it('removes a grammar section that the model put inside the markdown', async () => {
     const withGrammar = `${GERMAN_MD}\n\n## 📐 GRAMMATIK DEUTSCH\n\n1. "basura"`;
     vi.mocked(generateText).mockResolvedValueOnce(reply({ markdown: withGrammar, grammar: GRAMMAR_3 }) as never);
     const result = await translateToGerman({ model: {} as never, spanishMd: esTwoSections, level: 'B1-B2', log: () => {} });
@@ -185,7 +185,7 @@ describe('translateToGerman', () => {
     expect(result.markdown.match(/GRAMMATIK DEUTSCH/g)).toHaveLength(1);
   });
 
-  it('reintenta si el número de secciones no coincide con el español', async () => {
+  it('retries if the number of sections does not match the Spanish text', async () => {
     const threeSections = '# Titel\n## Untertitel\n\n### A\n\nText eins.\n\n### B\n\nText zwei.\n\n### C\n\nText drei.';
     vi.mocked(generateText)
       .mockResolvedValueOnce(reply({ markdown: threeSections, grammar: GRAMMAR_3 }) as never)
@@ -196,7 +196,7 @@ describe('translateToGerman', () => {
     expect(retry.messages[2].content).toMatch(/tiene 3 secciones "### "; el español tiene 2/);
   });
 
-  it('falla si ningún ejemplo gramatical aparece literalmente tras el reintento', async () => {
+  it('fails if no grammar example appears literally after the retry', async () => {
     const bad = reply({ markdown: GERMAN_MD, grammar: [{ example: 'Nada que ver.', explanation: 'x' }] });
     vi.mocked(generateText).mockResolvedValue(bad as never);
     await expect(
@@ -205,13 +205,13 @@ describe('translateToGerman', () => {
     expect(generateText).toHaveBeenCalledTimes(2);
   });
 
-  it('usa el texto español para contar secciones de referencia', () => {
+  it('uses the Spanish text to count reference sections', () => {
     expect(analyzeMarkdown(es).sections).toBe(2);
   });
 });
 
-describe('writeReferenceArticle (idioma base inglés)', () => {
-  it('escribe el resumen con el prompt inglés y las etiquetas en inglés', async () => {
+describe('writeReferenceArticle (English base language)', () => {
+  it('writes the summary with the English prompt and English labels', async () => {
     const english = englishReferenceMd(2);
     vi.mocked(generateText).mockResolvedValueOnce(reply({ markdown: english }) as never);
 
@@ -235,7 +235,7 @@ describe('writeReferenceArticle (idioma base inglés)', () => {
     expect(logs.some((line) => line.startsWith('Texto en inglés:'))).toBe(true);
   });
 
-  it("por defecto escribe en español (writeSpanish comparte implementación)", async () => {
+  it("by default writes in Spanish (writeSpanish shares the implementation)", async () => {
     vi.mocked(generateText).mockResolvedValueOnce(reply({ markdown: spanishMd(2) }) as never);
 
     const md = await writeReferenceArticle({ model: {} as never, topic, research, log: () => {} });
@@ -247,7 +247,7 @@ describe('writeReferenceArticle (idioma base inglés)', () => {
     expect(call.messages[0].content).toContain('Escribe el resumen en español');
   });
 
-  it('reintenta una vez si el texto inglés es demasiado corto', async () => {
+  it('retries once if the English text is too short', async () => {
     vi.mocked(generateText)
       .mockResolvedValueOnce(reply({ markdown: '# Short\n## Sub\n### A\n\nTiny.\n### B\n\nAlso tiny.' }) as never)
       .mockResolvedValueOnce(reply({ markdown: englishReferenceMd(2) }) as never);
@@ -266,7 +266,7 @@ describe('writeReferenceArticle (idioma base inglés)', () => {
     expect(retry.messages[2].content).toMatch(new RegExp(`palabras; el mínimo es ${MIN_REFERENCE_WORDS}`));
   });
 
-  it('falla con un mensaje en español si el inglés no cumple la estructura', async () => {
+  it('fails with a Spanish message if the English text does not meet the structure', async () => {
     vi.mocked(generateText).mockResolvedValue(reply({ markdown: '# Sin secciones' }) as never);
 
     await expect(
@@ -275,10 +275,10 @@ describe('writeReferenceArticle (idioma base inglés)', () => {
   });
 });
 
-describe('translateToGerman desde inglés', () => {
+describe('translateToGerman from English', () => {
   const english = englishReferenceMd(2);
 
-  it('usa el prompt inglés→alemán, la etiqueta <texto_en> y pide la gramática en inglés', async () => {
+  it('uses the English→German prompt, the <texto_en> tag and asks for the grammar in English', async () => {
     vi.mocked(generateText).mockResolvedValueOnce(reply({ markdown: GERMAN_MD, grammar: GRAMMAR_3 }) as never);
 
     const result = await translateToGerman({
@@ -300,7 +300,7 @@ describe('translateToGerman desde inglés', () => {
     expect(call.messages[0].content).toContain(english.trim());
   });
 
-  it('sigue aceptando spanishMd (API heredada)', async () => {
+  it('keeps accepting spanishMd (legacy API)', async () => {
     vi.mocked(generateText).mockResolvedValueOnce(reply({ markdown: GERMAN_MD, grammar: GRAMMAR_3 }) as never);
 
     const result = await translateToGerman({
@@ -315,7 +315,7 @@ describe('translateToGerman desde inglés', () => {
     expect(call.messages[0].content).toContain('<texto_es>');
   });
 
-  it('falla si no recibe ni spanishMd ni referenceMd', async () => {
+  it('fails if it receives neither spanishMd nor referenceMd', async () => {
     await expect(
       translateToGerman({ model: {} as never, level: 'B1-B2', log: () => {} }),
     ).rejects.toThrow(/spanishMd o referenceMd/);
@@ -339,7 +339,7 @@ describe('translateGermanToReference', () => {
     'The minister said that prices will rise.',
   ].join('\n');
 
-  it('traduce el alemán al inglés sin la sección de gramática y conserva la estructura', async () => {
+  it('translates the German into English without the grammar section and keeps the structure', async () => {
     vi.mocked(generateText).mockResolvedValueOnce(
       reply({ markdown: englishTranslation }) as never,
     );
@@ -367,7 +367,7 @@ describe('translateGermanToReference', () => {
     expect(logs.some((line) => line.startsWith('Traducción al inglés:'))).toBe(true);
   });
 
-  it('reintenta una vez si el modelo rompe el número de secciones', async () => {
+  it('retries once if the model breaks the number of sections', async () => {
     const broken = '# Local models\n## Sub\n\n### A\n\nx\n\n### B\n\ny\n\n### C\n\nz';
     vi.mocked(generateText)
       .mockResolvedValueOnce(reply({ markdown: broken }) as never)
@@ -386,7 +386,7 @@ describe('translateGermanToReference', () => {
     expect(retry.messages[2].content).toMatch(/tiene 3 secciones "### "; el alemán tiene 2/);
   });
 
-  it('falla si la segunda respuesta tampoco respeta la estructura', async () => {
+  it('fails if the second response does not respect the structure either', async () => {
     vi.mocked(generateText).mockResolvedValue(reply({ markdown: '# Solo título' }) as never);
 
     await expect(
@@ -400,7 +400,7 @@ describe('translateGermanToReference', () => {
     expect(generateText).toHaveBeenCalledTimes(2);
   });
 
-  it('traduce al español cuando se le pide', async () => {
+  it('translates into Spanish when asked to', async () => {
     const spanishTranslation = '# Modelos locales\n## Un subtítulo\n\n### Primera\n\nx\n\n### Segunda\n\ny';
     vi.mocked(generateText).mockResolvedValueOnce(reply({ markdown: spanishTranslation }) as never);
 

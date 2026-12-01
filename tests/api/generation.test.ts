@@ -12,11 +12,11 @@ import { GET as runsGet, ALL as runsAll } from '../../src/pages/api/generation/r
 import { GET as settingsGet, PUT as settingsPut, ALL as settingsAll } from '../../src/pages/api/generation/settings';
 import { GenerationApiError, previewVoice } from '../../src/lib/generationClient';
 
-// El pipeline real llama a un LLM: en estos tests se sustituye por un fake.
+// The real pipeline calls an LLM: these tests replace it with a fake.
 const pipeline = vi.hoisted(() => ({ runGeneration: vi.fn() }));
 vi.mock('../../src/lib/generator/pipeline', () => pipeline);
 
-// Solo 'opencode-go' existe en el config de proveedores de este test.
+// Only 'opencode-go' exists in this test's provider config.
 vi.mock('../../src/lib/providers', () => ({
   getProviderConfig: (id: string) =>
     id === 'opencode-go'
@@ -57,7 +57,7 @@ function request(url: string, method: string, body?: unknown, contentType = 'app
   });
 }
 
-/** Contexto mínimo de APIRoute: solo lo que leen estos handlers. */
+/** Minimal APIRoute context: only what these handlers read. */
 function ctx(req: Request, params: Record<string, string> = {}) {
   return { request: req, params, url: new URL(req.url) } as any;
 }
@@ -248,8 +248,8 @@ describe('POST /api/generation/topics/:id/run', () => {
 
   it('answers 409 with an error while the topic has a run in progress', async () => {
     const topic = await createTopicViaApi();
-    // El run se ejecuta en cuanto el pipeline se importa (asíncrono): se espera a que
-    // el fake arranque, y la puerta se cierra siempre en `finally` para no dejar la cola colgada.
+    // The run starts as soon as the pipeline is imported (async): wait until
+    // the fake starts, and the gate is always closed in `finally` so the queue is not left hanging.
     const gate = deferred<RunGenerationResult>();
     const started = vi.fn();
     pipeline.runGeneration.mockImplementationOnce(() => {

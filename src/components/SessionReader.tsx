@@ -9,7 +9,7 @@ import { t } from '../lib/i18n';
 import type { BaseLanguage } from '../lib/preferences';
 
 interface Props {
-  /** Idioma base resuelto en el servidor (es | en). */
+  /** Base language resolved on the server (es | en). */
   lang: BaseLanguage;
   titleEs: string;
   titleEn: string | null;
@@ -41,7 +41,7 @@ function SessionReaderInner({
 
   return (
     <div className="min-h-screen bg-[var(--bh-bg)] text-[var(--bh-text)]">
-      {/* Barra superior Bauhaus: 48 px, LED de señal y vuelta al feed. */}
+      {/* Bauhaus top bar: 48 px, signal LED and link back to the feed. */}
       <header className="fixed inset-x-0 top-0 z-[60] flex h-12 items-center justify-between gap-2 border-b border-[var(--bh-border)] bg-[var(--bh-bg)] px-3 sm:px-6">
         <div className="flex min-w-0 items-center gap-2 sm:gap-3">
           <a href="/" title={t(lang, 'session.back')} className="group flex shrink-0 items-center gap-2">

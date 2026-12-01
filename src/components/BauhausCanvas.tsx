@@ -20,8 +20,8 @@ import {
 } from 'three';
 
 /**
- * Paleta del canvas, alineada 1:1 con los tokens --bh-accent / --bh-bg de
- * global.css. Se elige por la clase .dark/.light que publica theme-init.js.
+ * Canvas palette, mapped 1:1 to the --bh-accent / --bh-bg tokens in
+ * global.css. Picked by the .dark/.light class that theme-init.js publishes.
  */
 const PALETTES = {
   dark: { accent: 0xff4d2e, bg: 0x09090b, lineOpacity: 0.85 },
@@ -35,16 +35,16 @@ const RING_RADIUS = 2.32;
 const CAMERA_FOV = 42;
 const CAMERA_DISTANCE = 5.4;
 
-/** El html lleva siempre .dark o .light (Layout + theme-init.js). */
+/** The html element always carries .dark or .light (Layout + theme-init.js). */
 function currentThemeName(): ThemeName {
   return document.documentElement.classList.contains('light') ? 'light' : 'dark';
 }
 
 /**
- * three r187 exige WebGL 2. Sondeamos antes de construir el renderer: crear el
- * contexto de prueba no escribe en consola, mientras que WebGLRenderer emite
- * console.error justo antes de lanzar. Así un navegador headless degrada en
- * silencio a la retícula CSS, sin errores de consola.
+ * three r187 requires WebGL 2. We probe before building the renderer: creating
+ * the test context does not write to the console, whereas WebGLRenderer emits
+ * console.error right before throwing. So a headless browser quietly falls back
+ * to the CSS grid background, with no console errors.
  */
 function createRenderer(): WebGLRenderer | null {
   let supported = false;
@@ -58,7 +58,7 @@ function createRenderer(): WebGLRenderer | null {
   }
   if (!supported) return null;
 
-  // Defensa extra: si el contexto real falla, three tampoco debe escribir en consola.
+  // Extra guard: if the real context fails, three must not write to the console either.
   const originalError = console.error;
   console.error = () => {};
   try {
@@ -71,8 +71,8 @@ function createRenderer(): WebGLRenderer | null {
 }
 
 /**
- * Posiciones únicas del icosaedro: la geometría repite cada vértice por cara y
- * los puntos superpuestos se verían con brillos desiguales.
+ * Unique icosahedron positions: the geometry repeats each vertex per face, and
+ * overlapping points would show uneven glow.
  */
 function uniqueVertexPositions(geometry: BufferGeometry): Float32BufferAttribute {
   const positions = geometry.getAttribute('position');
@@ -93,12 +93,12 @@ function uniqueVertexPositions(geometry: BufferGeometry): Float32BufferAttribute
 }
 
 /**
- * Pieza geométrica Bauhaus de /login: icosaedro de alambre vermilion, anillo
- * estructural y vértices luminosos, sobre el fondo CSS .bh-grid-bg.
+ * Bauhaus geometric piece for /login: a vermilion wireframe icosahedron, a
+ * structural ring and glowing vertices, over the CSS .bh-grid-bg background.
  *
- * El primer render del servidor es sólo un div vacío (sin atributos style: la
- * CSP de Astro los bloquearía). Todo WebGL nace en useEffect y, si el
- * dispositivo no lo soporta, se degrada en silencio a la retícula CSS.
+ * The server's first render is just an empty div (no style attributes: Astro's
+ * CSP would block them). All WebGL starts in useEffect and, if the device does
+ * not support it, quietly falls back to the CSS grid background.
  */
 export function BauhausCanvas() {
   const containerRef = useRef<HTMLDivElement | null>(null);
@@ -109,7 +109,7 @@ export function BauhausCanvas() {
 
     const renderer = createRenderer();
     if (!renderer) {
-      // Sin WebGL (navegadores headless, GPU deshabilitada): CSS .bh-grid-bg.
+      // No WebGL (headless browsers, GPU disabled): CSS .bh-grid-bg.
       return;
     }
 
@@ -123,7 +123,7 @@ export function BauhausCanvas() {
     const fog = new FogExp2(palette.bg, 0.085);
     scene.fog = fog;
 
-    // DPR limitado a 2: nítido en retina, barato en GPU y batería.
+    // DPR capped at 2: sharp on retina, cheap on GPU and battery.
     renderer.setPixelRatio(Math.min(window.devicePixelRatio || 1, 2));
     renderer.setClearColor(palette.bg, 0);
     renderer.domElement.style.display = 'block';
@@ -132,7 +132,7 @@ export function BauhausCanvas() {
     const rig = new Group();
     scene.add(rig);
 
-    // Icosaedro de alambre (la pieza central).
+    // Wireframe icosahedron (the central piece).
     const coreGeometry = new IcosahedronGeometry(ICOSAHEDRON_RADIUS, 1);
     const edgeGeometry = new EdgesGeometry(coreGeometry);
     const edgeMaterial = new LineBasicMaterial({
@@ -142,7 +142,7 @@ export function BauhausCanvas() {
     });
     rig.add(new LineSegments(edgeGeometry, edgeMaterial));
 
-    // Vértices luminosos: núcleo crispo + halo atmosférico.
+    // Glowing vertices: sharp core + atmospheric halo.
     const vertexGeometry = new BufferGeometry();
     vertexGeometry.setAttribute('position', uniqueVertexPositions(coreGeometry));
 
@@ -167,7 +167,7 @@ export function BauhausCanvas() {
     });
     rig.add(new Points(vertexGeometry, haloMaterial));
 
-    // Anillo estructural exterior, apenas inclinado.
+    // Outer structural ring, barely tilted.
     const ringGeometry = new RingGeometry(RING_RADIUS, RING_RADIUS + 0.012, 160);
     const ringEdgeGeometry = new EdgesGeometry(ringGeometry);
     const ringMaterial = new LineBasicMaterial({
@@ -201,7 +201,7 @@ export function BauhausCanvas() {
       camera.aspect = width / height;
       camera.updateProjectionMatrix();
 
-      // Encuadre: el conjunto cabe también en pantallas estrechas.
+      // Framing: the whole set also fits on narrow screens.
       const halfHeight = Math.tan((CAMERA_FOV * Math.PI) / 360) * CAMERA_DISTANCE;
       const halfWidth = halfHeight * camera.aspect;
       const fit = Math.min(halfWidth / 2.55, halfHeight / 1.9, 1);
@@ -214,7 +214,7 @@ export function BauhausCanvas() {
     resizeObserver.observe(container);
     resize();
 
-    // Puntero: seguimiento suave de la rotación y parallax de cámara.
+    // Pointer: smooth tracking of the rotation and camera parallax.
     let pointerX = 0;
     let pointerY = 0;
     let cameraX = 0;
@@ -235,7 +235,7 @@ export function BauhausCanvas() {
       const elapsed = (now - startedAt) / 1000;
       const ease = 1 - Math.exp(-2.8 * delta);
 
-      // Rotación objetivo: deriva lenta en reposo + puntero.
+      // Target rotation: slow drift at rest + pointer.
       const targetX = 0.36 + pointerY * 0.26 + Math.sin(elapsed * 0.24) * 0.06;
       const targetY = 0.5 + pointerX * 0.42 + Math.cos(elapsed * 0.19) * 0.08;
       rig.rotation.x += (targetX - rig.rotation.x) * ease;
@@ -252,7 +252,7 @@ export function BauhausCanvas() {
       frameId = requestAnimationFrame(animate);
     };
 
-    // Tema: el canvas sigue a .dark/.light sin recargar la escena.
+    // Theme: the canvas follows .dark/.light without reloading the scene.
     const applyPalette = () => {
       const next = PALETTES[currentThemeName()];
       if (next === palette) return;
@@ -273,7 +273,7 @@ export function BauhausCanvas() {
     themeObserver.observe(document.documentElement, { attributes: true, attributeFilter: ['class'] });
 
     if (prefersReducedMotion) {
-      // Un único fotograma nítido, sin bucle continuo de animación.
+      // A single sharp frame, with no continuous animation loop.
       renderStaticFrame();
     } else {
       window.addEventListener('pointermove', onPointerMove, { passive: true });
