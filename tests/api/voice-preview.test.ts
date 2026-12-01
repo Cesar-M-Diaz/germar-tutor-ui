@@ -149,6 +149,7 @@ describe('POST /api/generation/voice-preview: cache and upstream', () => {
       model: MODEL,
       input: PREVIEW_TEXT,
       voice: VOICE,
+      instructions: expect.stringContaining('Speak only German'),
       response_format: 'pcm',
     });
   });
