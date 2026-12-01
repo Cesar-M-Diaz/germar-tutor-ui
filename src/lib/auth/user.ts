@@ -10,25 +10,19 @@
  * vocabulary, streak, topics, runs, an isolated feed on disk and its own API keys (without
  * ever having access to the server's environment variables or the owner's credits).
  */
-import type { Env } from './config';
+import { type Env, getAuthMode, getOwnerEmail } from './config';
 
 export const DEFAULT_USER_ID = 'default';
+/**
+ * userId of a request without a session in 'auth0' or 'google' mode. It owns no data: no
+ * stored userId is an email, so no row or directory can match it.
+ */
+export const ANONYMOUS_USER_ID = 'anonymous';
 
 export interface RequestUserContext {
   userId: string;
   isOwner: boolean;
   email: string | null;
-}
-
-/** Owner's email (OWNER_EMAIL, or the first email in ALLOWED_EMAILS), in lowercase. */
-export function getOwnerEmail(env: Env = process.env): string | null {
-  const explicit = (env.OWNER_EMAIL ?? '').trim().toLowerCase();
-  if (explicit) return explicit;
-  const firstAllowed = (env.ALLOWED_EMAILS ?? '')
-    .split(',')
-    .map((entry) => entry.trim().toLowerCase())
-    .find((entry) => entry.length > 0);
-  return firstAllowed ?? null;
 }
 
 /** Stable internal storage identifier for an authenticated email. */
@@ -44,15 +38,21 @@ export function isOwnerUser(userId: string): boolean {
 }
 
 /**
- * Effective user context for an Astro/API request. In development, tests, or
- * `basic` mode (no `locals.user`) falls back to the owner (`default`), preserving compatibility.
+ * Effective user context for an Astro/API request. With a session (`locals.user`) it is that
+ * user. Without one, 'auth0' and 'google' modes give an anonymous context that owns no data
+ * (public pages then show nothing of anyone). Only 'basic' and 'none' (single user, dev) fall
+ * back to the owner (`default`).
  */
-export function requestUser(locals?: App.Locals | null): RequestUserContext {
+export function requestUser(locals?: App.Locals | null, env: Env = process.env): RequestUserContext {
   const user = locals?.user;
   if (!user) {
+    const mode = getAuthMode(env);
+    if (mode === 'auth0' || mode === 'google') {
+      return { userId: ANONYMOUS_USER_ID, isOwner: false, email: null };
+    }
     return { userId: DEFAULT_USER_ID, isOwner: true, email: null };
   }
-  const userId = user.userId ?? resolveUserIdForEmail(user.email);
+  const userId = user.userId ?? resolveUserIdForEmail(user.email, env);
   return {
     userId,
     isOwner: user.isOwner ?? isOwnerUser(userId),

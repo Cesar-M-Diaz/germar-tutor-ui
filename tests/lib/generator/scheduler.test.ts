@@ -182,4 +182,44 @@ describe('runSchedulerTick', () => {
     const scheduled = listRuns(db).filter((run) => run.trigger === 'schedule');
     expect(scheduled.map((run) => run.topic_name).sort()).toEqual(['Alfa', 'Beta', 'Gamma']);
   });
+
+  it('skips the due topics of a user the access policy no longer admits, logs it once and keeps the owner', () => {
+    const db = openDatabase(':memory:');
+    cleanup = () => db.close();
+    const now = new Date('2026-06-15T05:00:00Z');
+    createTopic(db, { name: 'Dueno', days: [1] });
+    createTopic(db, { name: 'Exalumno', days: [1] }, 'ex-alumno@example.com');
+    const enqueued: Array<{ userId?: string }> = [];
+    const enqueue = ((input: { userId?: string }) => {
+      enqueued.push(input);
+      return {} as never;
+    }) as never;
+    const warn = vi.spyOn(console, 'warn').mockImplementation(() => {});
+    // ex-alumno@example.com is not listed any more; the owner is.
+    const env = { OWNER_EMAIL: 'dueno@example.com', ALLOWED_EMAILS: 'dueno@example.com' };
+
+    try {
+      expect(runSchedulerTick({ getDb: () => db, now: () => now, enqueue, env })).toBe(1);
+      expect(runSchedulerTick({ getDb: () => db, now: () => now, enqueue, env })).toBe(1);
+      expect(warn).toHaveBeenCalledOnce();
+    } finally {
+      warn.mockRestore();
+    }
+    expect(enqueued.map((input) => input.userId)).toEqual(['default', 'default']);
+  });
+
+  it('keeps the topics of any account while public signup admits every verified account', () => {
+    const db = openDatabase(':memory:');
+    cleanup = () => db.close();
+    const now = new Date('2026-06-15T05:00:00Z');
+    createTopic(db, { name: 'Exalumno', days: [1] }, 'ex-alumno@example.com');
+    const enqueued: Array<{ userId?: string }> = [];
+    const enqueue = ((input: { userId?: string }) => {
+      enqueued.push(input);
+      return {} as never;
+    }) as never;
+
+    expect(runSchedulerTick({ getDb: () => db, now: () => now, enqueue, env: { ALLOW_PUBLIC_SIGNUP: '1' } })).toBe(1);
+    expect(enqueued.map((input) => input.userId)).toEqual(['ex-alumno@example.com']);
+  });
 });

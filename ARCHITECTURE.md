@@ -119,7 +119,7 @@ sequenceDiagram
         AUTH->>DB: UPDATE expires_at to 30 days
       end
       AUTH-->>MW: email, name, renewed
-      MW->>MW: resolveUserIdForEmail (environment variables only)
+      MW->>MW: accessDenial (policy and OWNER_SUB), a refused session is deleted
       MW->>PAG: next with locals.user (userId, isOwner)
       PAG->>FEED: scanSessions (readdir and stat, cache by mtime and size)
       PAG->>DB: countDueVocabulary and countVocabulary (user_id)
@@ -137,7 +137,7 @@ sequenceDiagram
   end
 ```
 
-The middleware validates the cookie with a read from `auth_sessions` and computes `userId` and `isOwner` without touching the DB. The page uses that `userId` to isolate the feed, the vocabulary and the language. The feed scan only compares metadata (mtime and size): if nothing changed, it does not read the `.md` files again.
+The middleware validates the cookie with a read from `auth_sessions`, checks the access policy against that same row and computes `userId` and `isOwner` without touching the DB. The page uses that `userId` to isolate the feed, the vocabulary and the language. The feed scan only compares metadata (mtime and size): if nothing changed, it does not read the `.md` files again.
 
 ## 3. Build, CI and deploy
 
@@ -251,7 +251,7 @@ Defenses against prompt injection: Claude has no Bash, no write access, no netwo
 flowchart TD
     REQ["onRequest<br/>ensureSchedulerStarted()"]
     MODE{"getAuthMode(process.env)<br/>auth0, google, basic or none"}
-    MISC{"isMisconfiguredProduction()<br/>NODE_ENV=production and mode none"}
+    MISC{"isMisconfiguredProduction()<br/>production (build or NODE_ENV) and mode none"}
     HEALTH{"Route /api/health?"}
     R503["503 text/plain<br/>Service unavailable"]
     BASIC{"checkAuth: no APP_PASSWORD<br/>or valid Basic credentials?"}
@@ -260,13 +260,14 @@ flowchart TD
     SESS["authorizeSession"]
     COOKIE{"Is there a germar_session cookie?"}
     VAL{"validateSession(getDb(), token, now)<br/>format, sha256 in auth_sessions, not expired"}
-    DEL["cookies.delete germar_session"]
+    POL{"accessDenial(user, process.env)<br/>still allowed, and the owner has a matching OWNER_SUB"}
+    DEL["cookies.delete germar_session<br/>a refused session row is deleted too"]
     LOC["resolveUserIdForEmail(email)<br/>locals.user with userId and isOwner<br/>Set-Cookie if session.renewed"]
     PUB{"isPublicPath(pathname)?"}
     API{"isApiPath(pathname)?"}
     R401J["401 JSON<br/>error Unauthorized"]
     R302["302 Location /login?next=..."]
-    UID["requestUser(locals)<br/>no locals.user: userId default"]
+    UID["requestUser(locals)<br/>no locals.user: anonymous in auth0 and google, owner in basic and none"]
     SECH["withSecurityHeaders<br/>on every response"]
 
     REQ --> MODE
@@ -282,7 +283,9 @@ flowchart TD
     SESS --> COOKIE
     COOKIE -->|"no"| PUB
     COOKIE -->|"yes"| VAL
-    VAL -->|"valid"| LOC
+    VAL -->|"valid"| POL
+    POL -->|"allowed"| LOC
+    POL -->|"refused"| DEL
     VAL -->|"invalid or expired"| DEL
     DEL --> PUB
     LOC --> NEXT
@@ -297,7 +300,7 @@ flowchart TD
     R302 --> SECH
 ```
 
-The mode comes from `getAuthMode`, in priority order: Auth0, Google, HTTP Basic (`APP_PASSWORD`) and none. With Auth0 or Google the `germar_session` cookie is validated against `auth_sessions` (only the sha256 of the token is stored). In production with no access configured, everything answers 503 except `/api/health`: it fails closed.
+The mode comes from `getAuthMode`, in priority order: Auth0, Google, HTTP Basic (`APP_PASSWORD`) and none. With Auth0 or Google the `germar_session` cookie is validated against `auth_sessions` (only the sha256 of the token is stored). A session is valid only while the access policy still admits its account (`accessDenial` in `src/lib/auth/config.ts`, checked on every request): removing an email from `ALLOWED_EMAILS` ends its session on the next request. In production with no access configured, everything answers 503 except `/api/health`: it fails closed. Production means the build (`import.meta.env.PROD`) or `NODE_ENV=production`, so a missing runtime variable does not downgrade it.
 
 ### Auth0 login and logout
 
@@ -315,8 +318,8 @@ sequenceDiagram
     Note over L: Entrar (sign in) leads to /auth/auth0. Crear cuenta (sign up) only with ALLOW_PUBLIC_SIGNUP=1 (mode=signup)
     L-->>N: landing page HTML
     N->>S: GET /auth/auth0?next=/route
-    alt No Auth0 settings
-        S-->>N: 302 /login
+    alt Mode is not auth0
+        S-->>N: 404, nothing is set
     else Full settings
         Note over S: random state and code_verifier, PKCE S256 with arctic
         S-->>N: Set-Cookie auth0_oauth_state, auth0_code_verifier and auth_next (10 min)
@@ -325,6 +328,7 @@ sequenceDiagram
     N->>A: GET /authorize (Universal Login)
     A-->>N: 302 APP_URL/auth/auth0/callback with code and state
     N->>C: GET /auth/auth0/callback with cookies
+    Note over C: Mode is checked first: 404 unless auth0 is the active mode
     Note over C: Reads and deletes the OAuth cookies before validating
     alt state does not match or the verifier is missing
         C-->>N: 302 /login?error=state
@@ -333,16 +337,18 @@ sequenceDiagram
     else Code exchange
         C->>A: POST /oauth/token with code and code_verifier
         A-->>C: tokens with id_token
-        Note over C: Validates iss, aud or azp, exp and email of the id_token
+        Note over C: Validates iss, aud or azp, exp, sub and email of the id_token
         alt Exchange or claims invalid
             C-->>N: 302 /login?error=exchange
         else email_verified is not true
             C-->>N: 302 /login?error=unverified
-        else Email not allowed
+        else Refused by the access policy
             C-->>N: 302 /login?error=not_allowed
+        else Owner email with another sub while OWNER_SUB is set
+            C-->>N: 302 /login?error=owner_mismatch
         else Allowed
             C->>D: invalidateSession of the previous cookie and createSession
-            Note over D: id = sha256 of the token, email, name, picture, expires_at = now + 30 days
+            Note over D: id = sha256 of the token, email, name, picture, sub, expires_at = now + 30 days
             C-->>N: Set-Cookie germar_session (HttpOnly, SameSite=Lax, 30 days)
             C-->>N: 302 to the sanitized next or /
         end
@@ -359,7 +365,7 @@ sequenceDiagram
     end
 ```
 
-It is OAuth 2.0 with state and PKCE S256 (the `arctic` library). With Auth0, an email gets in if `ALLOW_PUBLIC_SIGNUP=1`, if it is `OWNER_EMAIL`, or if it is in `ALLOWED_EMAILS` (with Google, `OWNER_EMAIL` is not enough: only `ALLOWED_EMAILS` or open sign-up counts). The ID token is not verified by signature: it arrives from the token endpoint over direct TLS (OIDC 3.1.3.7). The session lasts 30 days and renews itself when fewer than 15 are left. The `userId` is not stored in the session: it is computed on every request.
+It is OAuth 2.0 with state and PKCE S256 (the `arctic` library), for Auth0 and for Google alike. Both use the same access policy (`accessDenial`): an email gets in if it is the owner's, if it is in `ALLOWED_EMAILS`, or if `ALLOW_PUBLIC_SIGNUP=1`. With `OWNER_SUB` set, the owner's email counts only together with that subject (`owner_mismatch` otherwise). Both callbacks refuse an email the identity provider has not verified (`email_verified` must be `true`). `/auth/auth0*` answers 404 outside auth0 mode, and `/auth/google*` outside google mode. The ID token is not verified by signature: it arrives from the token endpoint over direct TLS (OIDC 3.1.3.7). The session lasts 30 days and renews itself when fewer than 15 are left. The `userId` is not stored in the session: it is computed on every request, and the policy is checked on every request too.
 
 ## 5. Per-user isolation
 
@@ -367,12 +373,13 @@ It is OAuth 2.0 with state and PKCE S256 (the `arctic` library). With Auth0, an 
 flowchart LR
     COOKIE["germar_session cookie"] --> ASDB["auth_sessions<br/>no user_id: email, name, picture"]
     ASDB --> RUID["resolveUserIdForEmail(email)<br/>on every request"]
-    RUID --> OWN{"email = getOwnerEmail()?<br/>OWNER_EMAIL or first ALLOWED_EMAILS"}
+    RUID --> OWN{"email is the owner (OWNER_EMAIL or first ALLOWED_EMAILS)<br/>and sub matches OWNER_SUB when it is set"}
     OWN -->|"yes"| DEF["userId = default<br/>root feed and earlier data"]
     OWN -->|"no"| EML["userId = email in lowercase"]
     DEF --> LOC["locals.user.userId and isOwner"]
     EML --> LOC
     LOC --> REQU["requestUser(locals)<br/>in pages and API"]
+    NOSESS["no session, auth0 or google<br/>anonymous: owns no data"] --> REQU
     REQU --> FEEDU{"getUserOutputDir(userId)"}
     FEEDU -->|"default"| ROOT["FEED_OUTPUT_DIR root"]
     FEEDU -->|"other user"| SUB["FEED_OUTPUT_DIR/.users/hash<br/>sha256 of the userId, 24 hex"]
@@ -571,7 +578,7 @@ The DB has only three `status` values (`running`, `success` and `error`, with a 
 
 ## 7. Data
 
-### Database schema (`user_version` 6)
+### Database schema (`user_version` 7)
 
 ```mermaid
 erDiagram
@@ -606,6 +613,7 @@ erDiagram
         TEXT email
         TEXT name "nullable"
         TEXT picture "nullable"
+        TEXT sub "nullable, identity-provider subject (v7)"
         INTEGER created_at "epoch ms"
         INTEGER expires_at "epoch ms"
     }
@@ -681,12 +689,15 @@ flowchart TD
     K -->|"no"| N{"less than 6?"}
     K1 --> N
     N -->|"yes"| N1["v6 ai_usage, CREATE TABLE IF NOT EXISTS"]
-    N -->|"no"| L["PRAGMA user_version = 6"]
-    N1 --> L
+    N -->|"no"| O{"less than 7?"}
+    N1 --> O
+    O -->|"yes"| O1["v7 auth_sessions.sub, ADD COLUMN when hasColumn is false"]
+    O -->|"no"| L["PRAGMA user_version = 7"]
+    O1 --> L
     L --> M["Indexes, including the user_id ones<br/>and the partial unique index for scheduled runs"]
 ```
 
-The version lives in the SQLite file header (`PRAGMA user_version`). Tables are created first in their final shape, and then the missing blocks are applied according to the version. There is no v4 block: v4 only created the app's tables, and today `APP_TABLES_SQL` does that on every open. Indexes come last because the `user_id` ones need the column that v5 adds. `migrateToV5` checks each step with `hasColumn`, so re-running it after an interruption does not alter data. v6 only creates `ai_usage` with `CREATE TABLE IF NOT EXISTS`, as v3 did for `practice_log`, so it is additive and running it again changes nothing.
+The version lives in the SQLite file header (`PRAGMA user_version`). Tables are created first in their final shape, and then the missing blocks are applied according to the version. There is no v4 block: v4 only created the app's tables, and today `APP_TABLES_SQL` does that on every open. Indexes come last because the `user_id` ones need the column that v5 adds. `migrateToV5` checks each step with `hasColumn`, so re-running it after an interruption does not alter data. v6 only creates `ai_usage` with `CREATE TABLE IF NOT EXISTS`, as v3 did for `practice_log`, so it is additive and running it again changes nothing. v7 adds `auth_sessions.sub` (nullable) with an `ALTER TABLE ... ADD COLUMN` guarded by `hasColumn`: `APP_TABLES_SQL` already creates the column for new databases, so the guard applies it once to legacy ones.
 
 ### The feed on disk
 
@@ -1155,7 +1166,7 @@ flowchart LR
   P1(["1 · Sign-in<br/>state and PKCE S256"])
   P2(["2 · Callback<br/>code exchange and claims validation"])
   P3(["3 · Create session<br/>256-bit token, stores its sha256"])
-  D1[("auth_sessions<br/>sha256, email, name, picture, expires_at")]
+  D1[("auth_sessions<br/>sha256, email, name, picture, sub, expires_at")]
   P4(["4 · Middleware<br/>validates and renews"])
   P5(["5 · resolveUserIdForEmail<br/>owner = default, rest = email"])
   D2[("Seven tables with user_id")]
@@ -1186,13 +1197,13 @@ flowchart LR
   P6 -->|"deletes the cookie"| U
 ```
 
-The personal data the app stores is the email, name and photo from the identity provider, in `auth_sessions`, and the email in lowercase as `user_id` in seven tables. The email is not sent to AI, search engines or logs. There is no account deletion: removing an email from `ALLOWED_EMAILS` cuts off its access but does not delete its vocabulary, keys or feed, and `generation_runs` is never purged.
+The personal data the app stores is the email, name and photo from the identity provider, plus its subject (`sub`), in `auth_sessions`, and the email in lowercase as `user_id` in seven tables. The email is not sent to AI, search engines or logs. There is no account deletion: removing an email from `ALLOWED_EMAILS` cuts off its access but does not delete its vocabulary, keys or feed, and `generation_runs` is never purged.
 
 ### Which data goes where
 
 | Data | Where it is stored | Who it is sent to |
 |---|---|---|
-| Email, name and photo | `auth_sessions` (30 days); the email is `user_id` in seven tables | Only to the user's browser; the browser requests the photo from the CDN |
+| Email, name, photo and identity subject (`sub`) | `auth_sessions` (30 days); the email is `user_id` in seven tables | Only to the user's browser; the browser requests the photo from the CDN |
 | Session token | `germar_session` cookie (HttpOnly); its sha256 in `auth_sessions` | Only to the user's browser |
 | API keys | `provider_credentials.api_key_enc` (AES-256-GCM) | To that key's provider, in a header; never to the browser |
 | Key hint (last 4) | `provider_credentials.key_hint`, in plain text | To the browser, on the Ajustes (settings) page |

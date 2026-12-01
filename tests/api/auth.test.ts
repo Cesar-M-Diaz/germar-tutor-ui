@@ -6,14 +6,17 @@ import path from 'node:path';
 import { OAuth2Tokens } from 'arctic';
 import { GET as startGet, ALL as startAll } from '../../src/pages/auth/google';
 import { GET as callbackGet, ALL as callbackAll } from '../../src/pages/auth/google/callback';
+import { GET as auth0Start } from '../../src/pages/auth/auth0';
+import { GET as auth0CallbackGet } from '../../src/pages/auth/auth0/callback';
 import { POST as logoutPost, ALL as logoutAll } from '../../src/pages/auth/logout';
 import { sanitizeNextPath } from '../../src/lib/auth/google';
 import { SESSION_COOKIE, createSession, hashSessionToken } from '../../src/lib/auth/sessions';
 import { getDb, resetDb } from '../../src/lib/database';
 
-// Only the HTTP call to the token endpoint is replaced. The authorization URL
+// Only the HTTP call to the token endpoint is replaced (Google and Auth0). The authorization URL
 // (PKCE, scopes, redirect_uri) is still the real one from arctic.
 const exchange = vi.hoisted(() => vi.fn());
+const exchangeAuth0 = vi.hoisted(() => vi.fn());
 
 vi.mock('arctic', async (importOriginal) => {
   const actual = await importOriginal<typeof import('arctic')>();
@@ -22,7 +25,12 @@ vi.mock('arctic', async (importOriginal) => {
       return exchange(code, codeVerifier);
     }
   }
-  return { ...actual, Google: GoogleWithStubbedExchange };
+  class Auth0WithStubbedExchange extends actual.Auth0 {
+    validateAuthorizationCode(code: string, codeVerifier: string) {
+      return exchangeAuth0(code, codeVerifier);
+    }
+  }
+  return { ...actual, Google: GoogleWithStubbedExchange, Auth0: Auth0WithStubbedExchange };
 });
 
 const CLIENT_ID = 'test-client-id';
@@ -30,7 +38,19 @@ const ALLOWED = 'alumno@example.com';
 const APP_URL = 'https://tutor.example.com';
 const ORIGIN = 'http://localhost:4321';
 const SESSION_MAX_AGE = 30 * 24 * 60 * 60;
-const AUTH_ENV = ['GOOGLE_CLIENT_ID', 'GOOGLE_CLIENT_SECRET', 'ALLOWED_EMAILS', 'APP_URL', 'DATA_DIR'];
+const AUTH_ENV = [
+  'GOOGLE_CLIENT_ID',
+  'GOOGLE_CLIENT_SECRET',
+  'ALLOWED_EMAILS',
+  'APP_URL',
+  'DATA_DIR',
+  'OWNER_EMAIL',
+  'OWNER_SUB',
+  'ALLOW_PUBLIC_SIGNUP',
+  'AUTH0_DOMAIN',
+  'AUTH0_CLIENT_ID',
+  'AUTH0_CLIENT_SECRET',
+];
 
 let tempDir: string;
 
@@ -43,6 +63,7 @@ beforeEach(() => {
   process.env.APP_URL = APP_URL;
   resetDb();
   exchange.mockReset();
+  exchangeAuth0.mockReset();
   vi.spyOn(console, 'warn').mockImplementation(() => {});
 });
 
@@ -220,11 +241,12 @@ describe('GET /auth/google', () => {
     },
   );
 
-  it('sends visitors to /login when Google is not configured', async () => {
+  it('answers 404 when Google is not the active mode, without setting any cookie', async () => {
     delete process.env.GOOGLE_CLIENT_SECRET;
-    const res = await startGet(ctx(`${ORIGIN}/auth/google`, cookieJar()));
-    expect(res.status).toBe(302);
-    expect(res.headers.get('Location')).toBe('/login');
+    const cookies = cookieJar();
+    const res = await startGet(ctx(`${ORIGIN}/auth/google`, cookies));
+    expect(res.status).toBe(404);
+    expect(cookies.sets).toHaveLength(0);
   });
 
   it('answers 405 to POST', async () => {
@@ -289,6 +311,8 @@ describe('GET /auth/google/callback', () => {
     ['a token issued for another client', { aud: 'otro-cliente', azp: 'otro-cliente' }, 'exchange'],
     ['an expired token', { exp: Math.floor(Date.now() / 1000) - 60 }, 'exchange'],
     ['a token without an email claim', { email: undefined }, 'exchange'],
+    ['a token without a subject claim', { sub: undefined }, 'exchange'],
+    ['a subject longer than 255 characters', { sub: 'a'.repeat(256) }, 'exchange'],
     ['an account outside ALLOWED_EMAILS', { email: 'intruso@example.com' }, 'not_allowed'],
   ])('rejects %s and creates no session', async (_label, overrides, expected) => {
     exchange.mockResolvedValueOnce(tokensFor(validClaims(overrides)));
@@ -398,5 +422,187 @@ describe('POST /auth/logout', () => {
     const res = await logoutAll(ctx(`${ORIGIN}/auth/logout`));
     expect(res.status).toBe(405);
     expect(res.headers.get('Allow')).toBe('POST');
+  });
+});
+
+describe('OWNER_SUB pins the owner (Google)', () => {
+  const OWNER_SUB = '112233445566778899';
+
+  beforeEach(() => {
+    process.env.OWNER_SUB = OWNER_SUB;
+  });
+
+  it('signs the owner in with the matching subject and stores it with the session', async () => {
+    exchange.mockResolvedValueOnce(tokensFor(validClaims()));
+    const res = await callback('code=auth-code&state=state-ok', oauthCookies());
+    expect(res.headers.get('Location')).toBe('/');
+    expect(getDb().prepare('SELECT email, sub FROM auth_sessions').all()).toEqual([
+      { email: ALLOWED, sub: OWNER_SUB },
+    ]);
+  });
+
+  it('refuses the owner email with another subject and logs the refusal', async () => {
+    exchange.mockResolvedValueOnce(tokensFor(validClaims({ sub: 'google-oauth2|otra-cuenta' })));
+    const cookies = oauthCookies();
+    const res = await callback('code=auth-code&state=state-ok', cookies);
+    expect(res.headers.get('Location')).toBe('/login?error=owner_mismatch');
+    expect(cookies.has(SESSION_COOKIE)).toBe(false);
+    expect(countSessions()).toBe(0);
+    expect(console.warn).toHaveBeenCalledWith('[auth] sign-in rejected: owner_mismatch');
+  });
+
+  it('lets another allowed account sign in with its own subject', async () => {
+    process.env.ALLOWED_EMAILS = `${ALLOWED}, amiga@example.com`;
+    exchange.mockResolvedValueOnce(
+      tokensFor(validClaims({ email: 'amiga@example.com', sub: '998877665544332211' })),
+    );
+    const res = await callback('code=auth-code&state=state-ok', oauthCookies());
+    expect(res.headers.get('Location')).toBe('/');
+    expect(getDb().prepare('SELECT email, sub FROM auth_sessions').all()).toEqual([
+      { email: 'amiga@example.com', sub: '998877665544332211' },
+    ]);
+  });
+});
+
+/** Auth0 tenant for the Auth0 tests: AUTH0_* decide the mode, and auth0 wins over google. */
+const AUTH0_DOMAIN = 'mi-tenant.eu.auth0.com';
+const AUTH0_CLIENT_ID = 'auth0-client-id';
+const AUTH0_SUB = 'google-oauth2|112233445566778899';
+
+function auth0Claims(overrides: Record<string, unknown> = {}): Record<string, unknown> {
+  const now = Math.floor(Date.now() / 1000);
+  return {
+    iss: `https://${AUTH0_DOMAIN}/`,
+    aud: AUTH0_CLIENT_ID,
+    sub: AUTH0_SUB,
+    email: ALLOWED,
+    email_verified: true,
+    name: 'Alumno Ejemplo',
+    picture: 'https://lh3.example.com/a.png',
+    iat: now,
+    exp: now + 3600,
+    ...overrides,
+  };
+}
+
+function auth0Tokens(claims: Record<string, unknown>): OAuth2Tokens {
+  return new OAuth2Tokens({ token_type: 'Bearer', access_token: 'access-token', expires_in: 3600, id_token: idToken(claims) });
+}
+
+/** Cookies that /auth/auth0 sets before Auth0 sends the user back. */
+function auth0Cookies(extra: Record<string, string> = {}): Jar {
+  return cookieJar({ auth0_oauth_state: 'state-ok', auth0_code_verifier: 'verifier-ok', ...extra });
+}
+
+function auth0Callback(query: string, cookies: Jar) {
+  return auth0CallbackGet(ctx(`${ORIGIN}/auth/auth0/callback?${query}`, cookies));
+}
+
+describe('Auth0 sign-in', () => {
+  beforeEach(() => {
+    process.env.AUTH0_DOMAIN = AUTH0_DOMAIN;
+    process.env.AUTH0_CLIENT_ID = AUTH0_CLIENT_ID;
+    process.env.AUTH0_CLIENT_SECRET = 'auth0-secret';
+    exchangeAuth0.mockReset();
+  });
+
+  it('redirects to Auth0 with state, PKCE S256 and the APP_URL callback', async () => {
+    const cookies = cookieJar();
+    const res = await auth0Start(ctx(`${ORIGIN}/auth/auth0?next=/vocab`, cookies));
+    expect(res.status).toBe(302);
+    const location = new URL(res.headers.get('Location') as string);
+    expect(location.origin).toBe(`https://${AUTH0_DOMAIN}`);
+    expect(location.searchParams.get('state')).toBe(cookies.values.get('auth0_oauth_state'));
+    expect(location.searchParams.get('redirect_uri')).toBe(`${APP_URL}/auth/auth0/callback`);
+    expect(location.searchParams.get('code_challenge_method')).toBe('S256');
+    expect(cookies.values.get('auth_next')).toBe('/vocab');
+  });
+
+  it.each([
+    ['an unverified email', { email_verified: false }, 'unverified'],
+    ['an issuer that is not the tenant', { iss: 'https://evil.example/' }, 'exchange'],
+    ['a token without a subject claim', { sub: undefined }, 'exchange'],
+    ['an account outside the access policy', { email: 'intruso@example.com' }, 'not_allowed'],
+  ])('rejects %s and creates no session', async (_label, overrides, expected) => {
+    exchangeAuth0.mockResolvedValueOnce(auth0Tokens(auth0Claims(overrides)));
+    const cookies = auth0Cookies();
+    const res = await auth0Callback('code=abc&state=state-ok', cookies);
+    expect(res.headers.get('Location')).toBe(`/login?error=${expected}`);
+    expect(cookies.has(SESSION_COOKIE)).toBe(false);
+    expect(countSessions()).toBe(0);
+  });
+
+  it('creates the session with the Auth0 subject and redirects to the saved next path', async () => {
+    exchangeAuth0.mockResolvedValueOnce(auth0Tokens(auth0Claims({ email: 'ALUMNO@Example.com' })));
+    const cookies = auth0Cookies({ auth_next: '/vocab?tab=due' });
+
+    const res = await auth0Callback('code=auth-code&state=state-ok', cookies);
+
+    expect(exchangeAuth0).toHaveBeenCalledWith('auth-code', 'verifier-ok');
+    expect(res.headers.get('Location')).toBe('/vocab?tab=due');
+    const token = cookies.sets.find((s) => s.name === SESSION_COOKIE)?.value as string;
+    expect(getDb().prepare('SELECT id, email, sub FROM auth_sessions').all()).toEqual([
+      { id: hashSessionToken(token), email: ALLOWED, sub: AUTH0_SUB },
+    ]);
+    for (const name of ['auth0_oauth_state', 'auth0_code_verifier', 'auth_next']) {
+      expect(cookies.has(name)).toBe(false);
+    }
+  });
+
+  it('keeps recognising the owner by email when OWNER_SUB is not set', async () => {
+    exchangeAuth0.mockResolvedValueOnce(auth0Tokens(auth0Claims({ sub: 'auth0|cualquiera' })));
+    const res = await auth0Callback('code=abc&state=state-ok', auth0Cookies());
+    expect(res.headers.get('Location')).toBe('/');
+    expect(countSessions()).toBe(1);
+  });
+
+  it('refuses the owner email with another subject when OWNER_SUB is set', async () => {
+    process.env.OWNER_SUB = 'auth0|otra-persona';
+    exchangeAuth0.mockResolvedValueOnce(auth0Tokens(auth0Claims()));
+    const cookies = auth0Cookies();
+    const res = await auth0Callback('code=abc&state=state-ok', cookies);
+    expect(res.headers.get('Location')).toBe('/login?error=owner_mismatch');
+    expect(cookies.has(SESSION_COOKIE)).toBe(false);
+    expect(countSessions()).toBe(0);
+    expect(console.warn).toHaveBeenCalledWith('[auth] Auth0 sign-in rejected: owner_mismatch');
+  });
+
+  it('signs the owner in when the subject matches OWNER_SUB', async () => {
+    process.env.OWNER_SUB = AUTH0_SUB;
+    exchangeAuth0.mockResolvedValueOnce(auth0Tokens(auth0Claims()));
+    const res = await auth0Callback('code=abc&state=state-ok', auth0Cookies());
+    expect(res.headers.get('Location')).toBe('/');
+    expect(getDb().prepare('SELECT email, sub FROM auth_sessions').all()).toEqual([{ email: ALLOWED, sub: AUTH0_SUB }]);
+  });
+});
+
+describe('auth routes answer 404 outside their own mode', () => {
+  it('serves the Auth0 routes as 404 in google mode, before touching cookies or Auth0', async () => {
+    const cookies = cookieJar();
+    const start = await auth0Start(ctx(`${ORIGIN}/auth/auth0`, cookies));
+    expect(start.status).toBe(404);
+    const callbackCookies = auth0Cookies();
+    const back = await auth0Callback('code=abc&state=state-ok', callbackCookies);
+    expect(back.status).toBe(404);
+    expect(exchangeAuth0).not.toHaveBeenCalled();
+    expect(cookies.sets).toHaveLength(0);
+    expect(callbackCookies.deletes).toHaveLength(0);
+    expect(countSessions()).toBe(0);
+  });
+
+  it('serves the Google routes as 404 in auth0 mode', async () => {
+    process.env.AUTH0_DOMAIN = AUTH0_DOMAIN;
+    process.env.AUTH0_CLIENT_ID = AUTH0_CLIENT_ID;
+    process.env.AUTH0_CLIENT_SECRET = 'auth0-secret';
+    const cookies = cookieJar();
+    const start = await startGet(ctx(`${ORIGIN}/auth/google`, cookies));
+    expect(start.status).toBe(404);
+    const callbackCookies = oauthCookies();
+    const back = await callback('code=abc&state=state-ok', callbackCookies);
+    expect(back.status).toBe(404);
+    expect(exchange).not.toHaveBeenCalled();
+    expect(cookies.sets).toHaveLength(0);
+    expect(callbackCookies.deletes).toHaveLength(0);
+    expect(countSessions()).toBe(0);
   });
 });

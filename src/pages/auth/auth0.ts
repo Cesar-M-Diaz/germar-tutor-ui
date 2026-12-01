@@ -14,12 +14,16 @@ import {
 } from '../../lib/auth/auth0';
 import { NEXT_COOKIE, sanitizeNextPath } from '../../lib/auth/google';
 import { methodNotAllowed } from '../../lib/api';
+import { requireAuthMode } from '../../lib/auth/routeMode';
 
 /**
  * GET /auth/auth0?next=/path[&mode=signup] — saves state and code_verifier in cookies
- * with a short lifetime and redirects to Auth0 Universal Login.
+ * with a short lifetime and redirects to Auth0 Universal Login. It exists only in
+ * 'auth0' mode (404 otherwise).
  */
 export const GET: APIRoute = ({ request, cookies }) => {
+  const denied = requireAuthMode('auth0');
+  if (denied) return denied;
   const settings = getAuth0Settings(process.env);
   if (!settings) return new Response(null, { status: 302, headers: { Location: '/login' } });
 

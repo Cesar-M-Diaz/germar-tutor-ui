@@ -33,11 +33,13 @@ describe('openDatabase', () => {
     db.close();
   });
 
-  it('sets PRAGMA user_version to 6 after opening and creates ai_usage', () => {
+  it('sets PRAGMA user_version to 7 after opening, creates ai_usage and adds auth_sessions.sub', () => {
     const db = openDatabase(':memory:');
-    expect(db.pragma('user_version', { simple: true })).toBe(6);
+    expect(db.pragma('user_version', { simple: true })).toBe(7);
     const columns = db.prepare('PRAGMA table_info(ai_usage)').all() as { name: string }[];
     expect(columns.map((c) => c.name)).toEqual(['user_id', 'bucket', 'day', 'count']);
+    const sessionColumns = db.prepare('PRAGMA table_info(auth_sessions)').all() as { name: string }[];
+    expect(sessionColumns.map((c) => c.name)).toContain('sub');
     db.close();
   });
 
@@ -88,7 +90,7 @@ describe('openDatabase', () => {
     expect(columnNames).toEqual(
       expect.arrayContaining(['user_id', 'ease_factor', 'interval_days', 'repetitions', 'due_at', 'last_reviewed', 'cloze_sentence']),
     );
-    expect(migrated.pragma('user_version', { simple: true })).toBe(6);
+    expect(migrated.pragma('user_version', { simple: true })).toBe(7);
 
     // The legacy row survives with default SRS values.
     const row = migrated.prepare('SELECT * FROM vocabulary WHERE id = ?').get('legacy-1') as {
@@ -100,6 +102,44 @@ describe('openDatabase', () => {
     expect(row.repetitions).toBe(0);
     expect(row.due_at).toBeNull();
     migrated.close();
+    fs.rmSync(tempDir, { recursive: true, force: true });
+  });
+
+  it('migrates a v6 database to v7 by adding auth_sessions.sub, keeps its sessions and is idempotent', () => {
+    const tempDir = fs.mkdtempSync(path.join(os.tmpdir(), 'v7-migrate-'));
+    const dbPath = path.join(tempDir, 'v6.db');
+    const legacy = new Database(dbPath);
+    legacy.exec(`
+      CREATE TABLE auth_sessions (
+        id TEXT PRIMARY KEY, email TEXT NOT NULL, name TEXT, picture TEXT,
+        created_at INTEGER NOT NULL, expires_at INTEGER NOT NULL
+      );
+      PRAGMA user_version = 6;
+    `);
+    legacy
+      .prepare('INSERT INTO auth_sessions (id, email, created_at, expires_at) VALUES (?, ?, ?, ?)')
+      .run('legacy-session', 'alumno@example.com', 1000, 9_999_999_999_999);
+    legacy.close();
+
+    const migrated = openDatabase(dbPath);
+    expect(migrated.pragma('user_version', { simple: true })).toBe(7);
+    expect(migrated.prepare('SELECT email, sub FROM auth_sessions').all()).toEqual([
+      { email: 'alumno@example.com', sub: null },
+    ]);
+    migrated.close();
+
+    // A second open (a restart) finds the column and changes nothing.
+    const again = openDatabase(dbPath);
+    expect(again.pragma('user_version', { simple: true })).toBe(7);
+    again.close();
+
+    // A version reset to 6 on a file that already has the column is accepted as is.
+    const reset = new Database(dbPath);
+    reset.pragma('user_version = 6');
+    reset.close();
+    const reopened = openDatabase(dbPath);
+    expect(reopened.pragma('user_version', { simple: true })).toBe(7);
+    reopened.close();
     fs.rmSync(tempDir, { recursive: true, force: true });
   });
 

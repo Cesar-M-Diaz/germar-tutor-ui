@@ -2,8 +2,10 @@
  * Access control for the whole app (pages, API and audio). The mode is decided by
  * getAuthMode (src/lib/auth/config.ts):
  *
- * - 'google': without a valid session (germar_session cookie), pages redirect to
- *   /login and the API responds with 401 JSON. With a session it exposes context.locals.user and
+ * - 'auth0' and 'google': without a valid session (germar_session cookie), pages redirect to
+ *   /login and the API responds with 401 JSON. A session is valid only while the access policy
+ *   (accessDenial in src/lib/auth/config.ts) still admits its account; it is checked on every
+ *   request, and a session it refuses is ended. With a session it exposes context.locals.user and
  *   renews the cookie when the session is extended.
  * - 'basic': APP_PASSWORD with HTTP Basic (checkAuth, unchanged).
  * - 'none': no access configured. If outside traffic arrives, a warning is logged once.
@@ -17,8 +19,8 @@
 import type { APIContext, MiddlewareHandler } from 'astro';
 import { createHash, timingSafeEqual } from 'node:crypto';
 import { jsonError } from './lib/api';
-import { authCookieAttributes, getAppUrl, getAuthMode } from './lib/auth/config';
-import { SESSION_COOKIE, sessionCookieOptions, validateSession } from './lib/auth/sessions';
+import { accessDenial, authCookieAttributes, getAppUrl, getAuthMode, isProduction } from './lib/auth/config';
+import { invalidateSession, SESSION_COOKIE, sessionCookieOptions, validateSession } from './lib/auth/sessions';
 import { isOwnerUser, resolveUserIdForEmail } from './lib/auth/user';
 import { getDb } from './lib/database';
 import { ensureSchedulerStarted } from './lib/generator/scheduler';
@@ -129,7 +131,7 @@ function normalizePath(pathname: string): string {
 function isPublicPath(pathname: string): boolean {
   if (PUBLIC_PATHS.has(normalizePath(pathname))) return true;
   if (PUBLIC_PREFIXES.some((prefix) => pathname.startsWith(prefix))) return true;
-  return process.env.NODE_ENV !== 'production' && DEV_ONLY_PREFIXES.some((prefix) => pathname.startsWith(prefix));
+  return !isProduction(process.env) && DEV_ONLY_PREFIXES.some((prefix) => pathname.startsWith(prefix));
 }
 
 function isApiPath(pathname: string): boolean {
@@ -140,7 +142,12 @@ function redirectTo(location: string): Response {
   return new Response(null, { status: 302, headers: { Location: location } });
 }
 
-/** 'auth0' or 'google' mode: public routes pass; the rest needs a valid session. */
+/**
+ * 'auth0' or 'google' mode: public routes pass; the rest needs a valid session. The access
+ * policy is checked on every request, not only at sign-in: an account that is no longer
+ * allowed (removed from ALLOWED_EMAILS, public signup switched off, owner subject changed)
+ * loses its session at once.
+ */
 async function authorizeSession(context: APIContext, next: MiddlewareNext): Promise<Response> {
   const url = new URL(context.request.url);
   const publicPath = isPublicPath(url.pathname);
@@ -149,20 +156,23 @@ async function authorizeSession(context: APIContext, next: MiddlewareNext): Prom
   // there is a user to save the language for (without a session it only writes the cookie).
   const token = context.cookies.get(SESSION_COOKIE)?.value;
   if (token) {
-    const session = validateSession(getDb(), token, Date.now());
-    if (session) {
-      const userId = resolveUserIdForEmail(session.user.email, process.env);
-      context.locals.user = {
-        ...session.user,
-        userId,
-        isOwner: isOwnerUser(userId),
-      };
+    const db = getDb();
+    const session = validateSession(db, token, Date.now());
+    if (session && accessDenial(session.user, process.env) === null) {
+      const { email, name, picture } = session.user;
+      const userId = resolveUserIdForEmail(email, process.env);
+      context.locals.user = { email, name, picture, userId, isOwner: isOwnerUser(userId) };
       if (session.renewed) {
         context.cookies.set(SESSION_COOKIE, token, sessionCookieOptions(getAppUrl()));
       }
       return next();
     }
-    // Expired or unknown: it is cleared so it is not sent again on every request.
+    if (session) {
+      // The policy no longer admits this account: its session ends here (the row is deleted).
+      invalidateSession(db, token);
+      console.warn('[auth] session ended: the account is no longer allowed by the access policy');
+    }
+    // Expired, unknown or ended: the cookie is cleared so it is not sent again on every request.
     context.cookies.delete(SESSION_COOKIE, authCookieAttributes(getAppUrl()));
   }
 
@@ -194,10 +204,14 @@ function withSecurityHeaders(response: Response): Response {
 /**
  * Production without any access configured (e.g. a Google secret forgotten in
  * Fly): it responds 503 instead of serving the app open. It fails closed; /api/health
- * keeps responding so the platform does not restart the machine in a loop.
+ * keeps responding so the platform does not restart the machine in a loop. Production is
+ * the build flag or NODE_ENV (see isProduction); the build flag is a parameter for the tests.
  */
-export function isMisconfiguredProduction(env: NodeJS.ProcessEnv = process.env): boolean {
-  return env.NODE_ENV === 'production' && getAuthMode(env) === 'none';
+export function isMisconfiguredProduction(
+  env: NodeJS.ProcessEnv = process.env,
+  buildIsProduction: boolean = import.meta.env.PROD,
+): boolean {
+  return isProduction(env, buildIsProduction) && getAuthMode(env) === 'none';
 }
 
 async function authorize(context: APIContext, next: MiddlewareNext): Promise<Response> {

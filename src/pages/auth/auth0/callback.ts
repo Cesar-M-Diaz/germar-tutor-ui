@@ -23,13 +23,19 @@ import {
 } from '../../../lib/auth/auth0';
 import { type AuthErrorCode, NEXT_COOKIE, sanitizeNextPath } from '../../../lib/auth/google';
 import { methodNotAllowed } from '../../../lib/api';
+import { requireAuthMode } from '../../../lib/auth/routeMode';
 
 function redirectTo(location: string): Response {
   return new Response(null, { status: 302, headers: { Location: location } });
 }
 
-/** GET /auth/auth0/callback — returns from Auth0: validates state, exchanges the PKCE code and opens a session. */
+/**
+ * GET /auth/auth0/callback — returns from Auth0: validates state, exchanges the PKCE code and opens a session.
+ * It exists only in 'auth0' mode (404 otherwise), checked before the flow cookies are read.
+ */
 export const GET: APIRoute = async ({ request, cookies }) => {
+  const denied = requireAuthMode('auth0');
+  if (denied) return denied;
   const appUrl = getAppUrl(process.env);
   const url = new URL(request.url);
 

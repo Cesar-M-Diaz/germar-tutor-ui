@@ -5,7 +5,7 @@
 import { Google, decodeIdToken, generateCodeVerifier, generateState } from 'arctic';
 import type { APIContext } from 'astro';
 import { timingSafeEqual } from 'node:crypto';
-import { authCookieAttributes, type GoogleSettings } from './config';
+import { accessDenial, authCookieAttributes, type Env, type GoogleSettings, MAX_SUB_LENGTH } from './config';
 
 /** Single-use cookies of the OAuth flow. */
 export const OAUTH_STATE_COOKIE = 'google_oauth_state';
@@ -18,7 +18,7 @@ export const GOOGLE_SCOPES = ['openid', 'email', 'profile'];
 const GOOGLE_ISSUERS = new Set(['https://accounts.google.com', 'accounts.google.com']);
 
 /** Codes the user sees at /login?error=… (never provider text). */
-export type AuthErrorCode = 'state' | 'exchange' | 'unverified' | 'not_allowed';
+export type AuthErrorCode = 'state' | 'exchange' | 'unverified' | 'not_allowed' | 'owner_mismatch';
 
 export class GoogleAuthError extends Error {
   readonly code: AuthErrorCode;
@@ -32,11 +32,13 @@ export class GoogleAuthError extends Error {
 
 export interface GoogleIdentity {
   email: string;
+  /** Google account subject (ID token `sub`), stable for the account. */
+  sub: string;
   name: string | null;
   picture: string | null;
 }
 
-export interface GoogleLoginConfig extends GoogleSettings {
+export interface GoogleLoginConfig extends Pick<GoogleSettings, 'clientId' | 'clientSecret'> {
   redirectUri: string;
 }
 
@@ -71,8 +73,8 @@ export function verifyIdTokenClaims(
   claims: Record<string, unknown>,
   clientId: string,
   nowMs: number = Date.now(),
-): { email: string; emailVerified: boolean; name: string | null; picture: string | null } {
-  const { iss, aud, azp, exp, email } = claims;
+): { email: string; sub: string; emailVerified: boolean; name: string | null; picture: string | null } {
+  const { iss, aud, azp, exp, email, sub } = claims;
   if (typeof iss !== 'string' || !GOOGLE_ISSUERS.has(iss)) throw new GoogleAuthError('exchange');
   const audienceOk = aud === clientId || (Array.isArray(aud) && aud.includes(clientId) && azp === clientId);
   if (!audienceOk) throw new GoogleAuthError('exchange');
@@ -80,28 +82,28 @@ export function verifyIdTokenClaims(
     throw new GoogleAuthError('exchange');
   }
   if (typeof email !== 'string' || email.trim() === '') throw new GoogleAuthError('exchange');
+  if (typeof sub !== 'string' || sub.length === 0 || sub.length > MAX_SUB_LENGTH) {
+    throw new GoogleAuthError('exchange');
+  }
   return {
     email: email.trim().toLowerCase(),
+    sub,
     emailVerified: claims.email_verified === true,
     name: nonEmptyString(claims.name),
     picture: nonEmptyString(claims.picture),
   };
 }
 
-/** The account is listed in ALLOWED_EMAILS. With an empty list, nobody gets in. */
-export function isEmailAllowed(email: string, allowedEmails: readonly string[]): boolean {
-  const normalized = email.trim().toLowerCase();
-  return allowedEmails.some((allowed) => allowed.trim().toLowerCase() === normalized);
-}
-
 /**
- * Step 2: exchanges the code (with the code_verifier from the cookie) and decides access.
- * Throws GoogleAuthError; its code is the one shown at /login?error=….
+ * Step 2: exchanges the code (with the code_verifier from the cookie) and decides access
+ * with the shared policy (accessDenial). Throws GoogleAuthError; its code is the one shown at
+ * /login?error=….
  */
 export async function completeGoogleLogin(
   config: GoogleLoginConfig,
   input: { code: string; codeVerifier: string },
   nowMs: number = Date.now(),
+  env: Env = process.env,
 ): Promise<GoogleIdentity> {
   const google = new Google(config.clientId, config.clientSecret, config.redirectUri);
   let claims: Record<string, unknown>;
@@ -113,10 +115,9 @@ export async function completeGoogleLogin(
   }
   const identity = verifyIdTokenClaims(claims, config.clientId, nowMs);
   if (!identity.emailVerified) throw new GoogleAuthError('unverified');
-  if (!config.allowPublicSignup && !isEmailAllowed(identity.email, config.allowedEmails)) {
-    throw new GoogleAuthError('not_allowed');
-  }
-  return { email: identity.email, name: identity.name, picture: identity.picture };
+  const denial = accessDenial(identity, env);
+  if (denial) throw new GoogleAuthError(denial);
+  return { email: identity.email, sub: identity.sub, name: identity.name, picture: identity.picture };
 }
 
 const NEXT_BASE = 'http://next.invalid';

@@ -3,20 +3,29 @@
  * import time), so tests can set process.env.
  *
  * Modes, in priority order (see getAuthMode):
- * - 'auth0': AUTH0_DOMAIN, AUTH0_CLIENT_ID and AUTH0_CLIENT_SECRET. With
- *   ALLOW_PUBLIC_SIGNUP=1 any verified account gets in; otherwise only
- *   ALLOWED_EMAILS and OWNER_EMAIL.
- * - 'google': GOOGLE_CLIENT_ID and GOOGLE_CLIENT_SECRET. Only accounts in
- *   ALLOWED_EMAILS get in (or any verified account if ALLOW_PUBLIC_SIGNUP=1).
+ * - 'auth0': AUTH0_DOMAIN, AUTH0_CLIENT_ID and AUTH0_CLIENT_SECRET.
+ * - 'google': GOOGLE_CLIENT_ID and GOOGLE_CLIENT_SECRET.
  * - 'basic': APP_PASSWORD (HTTP Basic, see checkAuth in src/middleware.ts).
  * - 'none': no access configured (local development).
+ *
+ * Access policy (isEmailAllowed and accessDenial). The sign-in callbacks, the middleware (on
+ * every request) and the scheduler all apply the same rules:
+ * - the owner: OWNER_EMAIL, or the first ALLOWED_EMAILS entry when OWNER_EMAIL is not set;
+ * - ALLOWED_EMAILS: comma-separated emails that have access;
+ * - ALLOW_PUBLIC_SIGNUP=1: any account with a verified email.
+ * With OWNER_SUB set, the owner's email only counts together with that identity-provider
+ * subject (the ID token `sub`). Nobody gets in with an email the identity provider has not verified.
  */
-import { getOwnerEmail } from './user';
-
 export type AuthMode = 'auth0' | 'google' | 'basic' | 'none';
 
 /** Shape of process.env: any variable may be missing. */
 export type Env = Record<string, string | undefined>;
+
+/** Why the access policy refuses an identity: the codes shown at /login?error=…. */
+export type AccessDenial = 'not_allowed' | 'owner_mismatch';
+
+/** Longest identity-provider subject (ID token `sub`) that is accepted and stored. */
+export const MAX_SUB_LENGTH = 255;
 
 export interface GoogleSettings {
   clientId: string;
@@ -43,29 +52,76 @@ export const AUTH0_CALLBACK_PATH = '/auth/auth0/callback';
 
 const reported = new Set<string>();
 
-/** Logs a configuration problem once per process. */
-function reportOnce(key: string, message: string): void {
+/** Logs a configuration problem once per process (errors by default, warnings for advice). */
+function reportOnce(key: string, message: string, level: 'error' | 'warn' = 'error'): void {
   if (reported.has(key)) return;
   reported.add(key);
-  console.error(message);
+  if (level === 'warn') console.warn(message);
+  else console.error(message);
 }
 
 function clean(value: string | undefined): string {
   return (value ?? '').trim();
 }
 
+/** Lowercase email without surrounding spaces. */
+export function normalizeEmail(email: string): string {
+  return email.trim().toLowerCase();
+}
+
 /** ALLOWED_EMAILS: comma-separated list → lowercase emails, without empty entries. */
 export function parseAllowedEmails(raw: string | undefined): string[] {
   return (raw ?? '')
     .split(',')
-    .map((email) => email.trim().toLowerCase())
+    .map((email) => normalizeEmail(email))
     .filter((email) => email.length > 0);
+}
+
+/** Owner's email (OWNER_EMAIL, or the first email in ALLOWED_EMAILS), in lowercase. */
+export function getOwnerEmail(env: Env = process.env): string | null {
+  const explicit = normalizeEmail(env.OWNER_EMAIL ?? '');
+  if (explicit) return explicit;
+  return parseAllowedEmails(env.ALLOWED_EMAILS)[0] ?? null;
+}
+
+/** Owner's identity-provider subject (OWNER_SUB), or null if it is not set. */
+export function getOwnerSub(env: Env = process.env): string | null {
+  return clean(env.OWNER_SUB) || null;
 }
 
 /** ALLOW_PUBLIC_SIGNUP=1|true allows open signup with a verified email. */
 export function isPublicSignupAllowed(env: Env = process.env): boolean {
   const raw = clean(env.ALLOW_PUBLIC_SIGNUP).toLowerCase();
   return raw === '1' || raw === 'true';
+}
+
+/**
+ * Whether the email may use the app: the owner's email, an ALLOWED_EMAILS entry, or any
+ * account when ALLOW_PUBLIC_SIGNUP is on. The caller has already checked that the email is verified.
+ */
+export function isEmailAllowed(email: string, env: Env = process.env): boolean {
+  const normalized = normalizeEmail(email);
+  if (!normalized) return false;
+  if (isPublicSignupAllowed(env)) return true;
+  if (normalized === getOwnerEmail(env)) return true;
+  return parseAllowedEmails(env.ALLOWED_EMAILS).includes(normalized);
+}
+
+/**
+ * The access policy for one identity (its email is verified by the caller). Returns null when
+ * it is allowed. With OWNER_SUB set, the owner's email is allowed only with that subject, so
+ * the owner context always comes with the pinned identity.
+ */
+export function accessDenial(
+  identity: { email: string; sub: string | null | undefined },
+  env: Env = process.env,
+): AccessDenial | null {
+  if (!isEmailAllowed(identity.email, env)) return 'not_allowed';
+  const ownerSub = getOwnerSub(env);
+  if (ownerSub !== null && normalizeEmail(identity.email) === getOwnerEmail(env) && identity.sub !== ownerSub) {
+    return 'owner_mismatch';
+  }
+  return null;
 }
 
 function normalizeAuth0Domain(raw: string): string {
@@ -108,6 +164,36 @@ export function getGoogleSettings(env: Env = process.env): GoogleSettings | null
 }
 
 /**
+ * Production when the bundle was built for production (`import.meta.env.PROD`, fixed at build
+ * time) or when NODE_ENV says so at runtime. Either one is enough, so a missing runtime variable
+ * cannot downgrade a production build. The build flag is a parameter so tests can cover both branches.
+ */
+export function isProduction(env: Env = process.env, buildIsProduction: boolean = import.meta.env.PROD): boolean {
+  return buildIsProduction || env.NODE_ENV === 'production';
+}
+
+/** Advice about OWNER_SUB, logged once per process. */
+function reportOwnerSubState(env: Env): void {
+  const ownerEmail = getOwnerEmail(env);
+  const ownerSub = getOwnerSub(env);
+  if (ownerEmail && !ownerSub && isProduction(env)) {
+    reportOnce(
+      'owner-sub-unset',
+      '[auth] OWNER_SUB is not set: the owner is recognised by email alone. ' +
+        'Set OWNER_SUB to your identity provider subject (see DEPLOY.md).',
+      'warn',
+    );
+  }
+  if (ownerSub && !ownerEmail) {
+    reportOnce(
+      'owner-sub-without-owner',
+      '[auth] OWNER_SUB is set but there is no owner email (OWNER_EMAIL or ALLOWED_EMAILS): it has no effect.',
+      'warn',
+    );
+  }
+}
+
+/**
  * Active access mode: auth0 → google → basic → none.
  */
 export function getAuthMode(env: Env = process.env): AuthMode {
@@ -119,6 +205,7 @@ export function getAuthMode(env: Env = process.env): AuthMode {
         '[auth] Auth0 is enabled without ALLOW_PUBLIC_SIGNUP=1 or ALLOWED_EMAILS/OWNER_EMAIL: nobody can sign in.',
       );
     }
+    reportOwnerSubState(env);
     return 'auth0';
   }
   if (clean(env.AUTH0_DOMAIN) || clean(env.AUTH0_CLIENT_ID) || clean(env.AUTH0_CLIENT_SECRET)) {
@@ -130,12 +217,13 @@ export function getAuthMode(env: Env = process.env): AuthMode {
 
   const google = getGoogleSettings(env);
   if (google) {
-    if (!google.allowPublicSignup && google.allowedEmails.length === 0) {
+    if (!google.allowPublicSignup && google.allowedEmails.length === 0 && !getOwnerEmail(env)) {
       reportOnce(
         'empty-allowlist',
         '[auth] ALLOWED_EMAILS is empty: with Google sign-in enabled, nobody can sign in.',
       );
     }
+    reportOwnerSubState(env);
     return 'google';
   }
   if (clean(env.GOOGLE_CLIENT_ID) || clean(env.GOOGLE_CLIENT_SECRET)) {
@@ -179,7 +267,7 @@ export function getRedirectUri(
 ): string {
   const appUrl = getAppUrl(env);
   if (appUrl) return `${appUrl}${callbackPath}`;
-  if (env.NODE_ENV === 'production') {
+  if (isProduction(env)) {
     reportOnce(
       'missing-app-url',
       '[auth] APP_URL is not set in production: the redirect URI uses the request origin and will not match the one registered with the OAuth provider.',
@@ -188,9 +276,15 @@ export function getRedirectUri(
   return `${new URL(request.url).origin}${callbackPath}`;
 }
 
-/** Secure on the auth cookies: when APP_URL is https or the build is a production build. */
-export function isSecureCookies(appUrl: string | undefined, env: Env = process.env): boolean {
-  return /^https:\/\//i.test(appUrl ?? '') || env.NODE_ENV === 'production';
+/**
+ * Secure on the auth cookies: when APP_URL is https, or in production (see isProduction).
+ */
+export function isSecureCookies(
+  appUrl: string | undefined,
+  env: Env = process.env,
+  buildIsProduction: boolean = import.meta.env.PROD,
+): boolean {
+  return /^https:\/\//i.test(appUrl ?? '') || isProduction(env, buildIsProduction);
 }
 
 /**
