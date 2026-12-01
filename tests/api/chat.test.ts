@@ -26,7 +26,7 @@ vi.mock('../../src/lib/providers', async (importOriginal) => {
 
 import { streamText } from 'ai';
 import { buildSystemPrompt, MAX_TEXT_CHARS } from '../../src/lib/chat';
-import { MAX_USER_TEXT_CHARS } from '../../src/lib/chatMessages';
+import { MAX_ASSISTANT_TEXT_CHARS, MAX_TOTAL_CHAT_CHARS, MAX_USER_TEXT_CHARS } from '../../src/lib/chatMessages';
 import { getModel, getProviderConfig } from '../../src/lib/providers';
 import { POST, ALL } from '../../src/pages/api/chat';
 
@@ -195,11 +195,13 @@ describe('POST /api/chat contract', () => {
     expect(mockedStreamText).not.toHaveBeenCalled();
   });
 
-  it('rejects more than 200 messages', async () => {
+  it('keeps the newest 200 messages of a longer conversation instead of rejecting it', async () => {
     const res = await POST(req({ ...baseBody(), messages: turns(201) }));
 
-    expect(res.status).toBe(400);
-    expect(mockedStreamText).not.toHaveBeenCalled();
+    expect(res.status).toBe(200);
+    const sent = mockedStreamText.mock.calls[0][0].messages;
+    expect(sent).toHaveLength(200);
+    expect(sent[0].id).toBe('m1');
   });
 
   it('accepts exactly 200 messages', async () => {
@@ -449,6 +451,52 @@ describe('POST /api/chat message sanitization', () => {
     expect(res.status).toBe(413);
     expect(mockedGetModel).not.toHaveBeenCalled();
     expect(mockedStreamText).not.toHaveBeenCalled();
+  });
+
+  it('cuts an oversize assistant turn instead of rejecting the request', async () => {
+    const res = await POST(req({
+      ...baseBody(),
+      messages: [
+        { id: 'm1', role: 'user', parts: [{ type: 'text', text: 'Explícame el caso' }] },
+        { id: 'm2', role: 'assistant', parts: [{ type: 'text', text: 'x'.repeat(MAX_ASSISTANT_TEXT_CHARS + 5000) }] },
+        { id: 'm3', role: 'user', parts: [{ type: 'text', text: 'Gracias' }] },
+      ],
+    }));
+
+    expect(res.status).toBe(200);
+    expect(mockedStreamText.mock.calls[0][0].messages[1].parts[0].text).toHaveLength(MAX_ASSISTANT_TEXT_CHARS);
+  });
+
+  it('answers a long conversation by dropping its oldest turns and keeps the new message', async () => {
+    const history = Array.from({ length: 15 }, (_, i) => [
+      { id: `u${i}`, role: 'user', parts: [{ type: 'text', text: 'Pregunta' }] },
+      { id: `a${i}`, role: 'assistant', parts: [{ type: 'text', text: 'x'.repeat(MAX_ASSISTANT_TEXT_CHARS) }] },
+    ]).flat();
+    const res = await POST(req({
+      ...baseBody(),
+      messages: [...history, { id: 'last', role: 'user', parts: [{ type: 'text', text: 'Gracias' }] }],
+    }));
+
+    expect(res.status).toBe(200);
+    const sent = mockedStreamText.mock.calls[0][0].messages;
+    const total = sent.reduce((sum: number, m: { parts: Array<{ text: string }> }) => sum + m.parts[0].text.length, 0);
+    expect(total).toBeLessThanOrEqual(MAX_TOTAL_CHAT_CHARS);
+    expect(sent[0].role).toBe('user');
+    expect(sent.at(-1)).toEqual({ id: 'last', role: 'user', parts: [{ type: 'text', text: 'Gracias' }] });
+  });
+
+  it('removes the inline <think> reasoning of an assistant turn before it reaches the model', async () => {
+    const res = await POST(req({
+      ...baseBody(),
+      messages: [
+        { id: 'm1', role: 'user', parts: [{ type: 'text', text: 'Hola' }] },
+        { id: 'm2', role: 'assistant', parts: [{ type: 'text', text: '<think>pienso mucho</think>¡Hola!' }] },
+        { id: 'm3', role: 'user', parts: [{ type: 'text', text: 'Bien' }] },
+      ],
+    }));
+
+    expect(res.status).toBe(200);
+    expect(mockedStreamText.mock.calls[0][0].messages[1].parts).toEqual([{ type: 'text', text: '¡Hola!' }]);
   });
 
   it('streams only the sanitized text: assistant reasoning and step parts never reach the model', async () => {
