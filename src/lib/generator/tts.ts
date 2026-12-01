@@ -21,6 +21,15 @@ import { getProviderApiKey } from '../providers';
 import { alignSentences, type AlignmentResult } from './align';
 
 const OPENROUTER_SPEECH_URL = 'https://openrouter.ai/api/v1/audio/speech';
+/**
+ * Delivery direction sent with every OpenRouter request. Gemini 3.8 TTS reads `input` verbatim and
+ * detects its language on its own, so a short sentence, a proper noun or an English loanword could
+ * flip a part to English. OpenRouter forwards `instructions` as Gemini's `speech_metadata.style`,
+ * which steers the delivery without being spoken. The whole feed audio is German.
+ */
+export const GERMAN_DELIVERY_STYLE =
+  'Speak only German: a native German news presenter reading in standard German (Hochdeutsch), ' +
+  'with German pronunciation for every sentence, including names and loanwords.';
 const GOOGLE_MODELS_BASE_URL = 'https://generativelanguage.googleapis.com/v1beta/models';
 /** Gemini TTS returns PCM s16le, 24 kHz, mono (48,000 bytes per second). */
 const SAMPLE_RATE = 24_000;
@@ -424,6 +433,7 @@ async function requestOpenRouterPcmOnce(request: SpeechRequest): Promise<Buffer>
         model: request.model,
         input: request.input,
         voice: request.voice,
+        instructions: GERMAN_DELIVERY_STYLE,
         response_format: 'pcm',
       }),
     });

@@ -6,7 +6,7 @@ import os from 'node:os';
 import path from 'node:path';
 import { PassThrough, Writable } from 'node:stream';
 import { getProviderApiKey } from '../../../src/lib/providers';
-import { MP3_DELAY_SECONDS, synthesizePart, synthesizePreview } from '../../../src/lib/generator/tts';
+import { GERMAN_DELIVERY_STYLE, MP3_DELAY_SECONDS, synthesizePart, synthesizePreview } from '../../../src/lib/generator/tts';
 
 vi.mock('node:child_process', () => ({ spawn: vi.fn() }));
 vi.mock('../../../src/lib/providers', () => ({ getProviderApiKey: vi.fn(() => 'sk-or-test-key') }));
@@ -196,6 +196,7 @@ describe('synthesizePart: normal path', () => {
       model: MODEL,
       input: TEXT,
       voice: VOICE,
+      instructions: GERMAN_DELIVERY_STYLE,
       response_format: 'pcm',
     });
 
@@ -256,6 +257,10 @@ describe('synthesizePart: normal path', () => {
     expect(fetchMock).toHaveBeenCalledTimes(2 + SENTENCES.length);
     expect(logs).toHaveLength(1);
     expect(logs[0]).toMatch(/^Audio: frase a frase/);
+    // Short single-sentence requests are where language detection slips: each one carries the German style.
+    for (const [, init] of fetchMock.mock.calls) {
+      expect(JSON.parse(String(init?.body)).instructions).toBe(GERMAN_DELIVERY_STYLE);
+    }
 
     const pieces = SENTENCES.map(sentencePcm);
     const gap = pcmOf(silenceSamples(GAP));
@@ -420,6 +425,7 @@ describe('synthesizePreview', () => {
       model: MODEL,
       input: 'Hallo! So klingt diese Stimme.',
       voice: VOICE,
+      instructions: GERMAN_DELIVERY_STYLE,
       response_format: 'pcm',
     });
     expect(encodes).toHaveLength(1);
