@@ -3,6 +3,7 @@ import { requestUser } from '../../../lib/auth/user';
 import { getUserOutputDir } from '../../../lib/config';
 import { analyzeFeed, deleteFeedFiles } from '../../../lib/feedAdmin';
 import { jsonError, methodNotAllowed } from '../../../lib/api';
+import { logError } from '../../../lib/logSafe';
 
 const JSON_HEADERS = { 'Content-Type': 'application/json' };
 
@@ -12,7 +13,7 @@ export const GET: APIRoute = async ({ locals }) => {
     const report = analyzeFeed(getUserOutputDir(userId));
     return new Response(JSON.stringify(report), { headers: JSON_HEADERS });
   } catch (err) {
-    console.error('[admin/feed] GET /api/admin/feed error:', err);
+    logError('[admin/feed] GET /api/admin/feed error', '', err);
     return jsonError(500, 'Internal error');
   }
 };
@@ -35,7 +36,7 @@ export const DELETE: APIRoute = async ({ request, locals }) => {
     const result = deleteFeedFiles(getUserOutputDir(userId), files as string[]);
     return new Response(JSON.stringify(result), { headers: JSON_HEADERS });
   } catch (err) {
-    console.error('[admin/feed] DELETE /api/admin/feed error:', err);
+    logError('[admin/feed] DELETE /api/admin/feed error', '', err);
     return jsonError(500, 'Internal error');
   }
 };

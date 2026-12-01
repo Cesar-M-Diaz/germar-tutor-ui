@@ -14,6 +14,7 @@ import {
 } from '../../../lib/vocabulary';
 import { jsonError, methodNotAllowed } from '../../../lib/api';
 import type { NewVocabulary } from '../../../types/vocabulary';
+import { logError } from '../../../lib/logSafe';
 
 const OPTIONAL_TEXT_FIELDS: VocabTextField[] = ['translation', 'context', 'ai_note', 'cloze_sentence'];
 
@@ -40,7 +41,7 @@ export const GET: APIRoute = async ({ url, locals }) => {
       headers: { 'Content-Type': 'application/json' },
     });
   } catch (err) {
-    console.error('[vocabulary] GET /api/vocabulary error:', err);
+    logError('[vocabulary] GET /api/vocabulary error', '', err);
     return jsonError(500, 'Internal error');
   }
 };
@@ -134,7 +135,7 @@ export const POST: APIRoute = async ({ request, locals }) => {
       headers: { 'Content-Type': 'application/json' },
     });
   } catch (err) {
-    console.error('[vocabulary] POST /api/vocabulary error:', err);
+    logError('[vocabulary] POST /api/vocabulary error', '', err);
     return jsonError(500, 'Internal error');
   }
 };

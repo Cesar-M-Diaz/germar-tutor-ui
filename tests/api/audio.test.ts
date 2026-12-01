@@ -32,9 +32,15 @@ describe('GET /api/audio/[date]/[topic]/[part]', () => {
     expect(Number(response.headers.get('Content-Length'))).toBe(AUDIO_SIZE);
     expect(response.headers.get('Accept-Ranges')).toBe('bytes');
     expect(response.headers.get('ETag')).toBe(ETAG);
-    expect(response.headers.get('Cache-Control')).toBe('no-cache');
+    expect(response.headers.get('Cache-Control')).toBe('private, no-cache');
     const body = new Uint8Array(await response.arrayBuffer());
     expect(body.length).toBe(AUDIO_SIZE);
+  });
+
+  it('marks the audio private so that shared caches never store a user feed', async () => {
+    const response = await getAudio();
+    expect(response.headers.get('Cache-Control')).toContain('private');
+    await response.arrayBuffer();
   });
 
   it('returns 304 when the client has the current ETag', async () => {
@@ -43,15 +49,15 @@ describe('GET /api/audio/[date]/[topic]/[part]', () => {
     expect(await response.text()).toBe('');
   });
 
-  it('revalidates on every use: no-cache, and a matching If-None-Match still gets a 304', async () => {
+  it('revalidates on every use: private, no-cache, and a matching If-None-Match still gets a 304', async () => {
     const full = await getAudio();
     expect(full.status).toBe(200);
-    expect(full.headers.get('Cache-Control')).toBe('no-cache');
+    expect(full.headers.get('Cache-Control')).toBe('private, no-cache');
     await full.arrayBuffer();
 
     const revalidated = await getAudio({ 'If-None-Match': ETAG });
     expect(revalidated.status).toBe(304);
-    expect(revalidated.headers.get('Cache-Control')).toBe('no-cache');
+    expect(revalidated.headers.get('Cache-Control')).toBe('private, no-cache');
     expect(await revalidated.text()).toBe('');
   });
 

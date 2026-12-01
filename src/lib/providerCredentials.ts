@@ -3,6 +3,7 @@ import { DEFAULT_USER_ID, isOwnerUser } from './auth/user';
 import { decryptSecret, encryptSecret } from './secrets';
 import { getProviderConfig } from './providers';
 import type { KeySource, ProviderCredentialSummary } from '../types/provider';
+import { logError } from './logSafe';
 
 /** Visible hint of a key: "…" + last 4 characters. It is the only part shown in the UI. */
 export function keyHintOf(apiKey: string): string {
@@ -42,10 +43,6 @@ function assertKnownCredentialId(id: string): void {
   if (!isKnownCredentialId(id)) {
     throw new Error(`Proveedor desconocido: ${id}`);
   }
-}
-
-function errorMessageOf(err: unknown): string {
-  return err instanceof Error ? err.message : 'unknown error';
 }
 
 /** Saves (or replaces) a provider's or service's key for the user, encrypted at rest. */
@@ -124,7 +121,7 @@ export function resolveServiceKey(
     const stored = getProviderKey(db, service.id, userId);
     if (stored) return { apiKey: stored, source: 'db' };
   } catch (err) {
-    console.error(`[credentials] could not read the saved key for ${service.id}: ${errorMessageOf(err)}`);
+    logError('[credentials] could not read the saved key', service.id, err);
   }
   if (!isOwnerUser(userId)) return null;
   const fromEnv = process.env[service.envVar]?.trim();

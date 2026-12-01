@@ -10,6 +10,7 @@ import {
 } from '../../../lib/vocabulary';
 import type { ReviewGrade, VocabularyPatch } from '../../../types/vocabulary';
 import { jsonError, methodNotAllowed } from '../../../lib/api';
+import { logError } from '../../../lib/logSafe';
 
 const VALID_GRADES: ReviewGrade[] = ['again', 'hard', 'good', 'easy'];
 
@@ -95,7 +96,7 @@ export const PATCH: APIRoute = async ({ params, request, locals }) => {
       headers: { 'Content-Type': 'application/json' },
     });
   } catch (err) {
-    console.error('[vocabulary] PATCH /api/vocabulary/:id error:', err);
+    logError('[vocabulary] PATCH /api/vocabulary/:id error', '', err);
     return jsonError(500, 'Internal error');
   }
 };

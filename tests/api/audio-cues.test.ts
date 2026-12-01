@@ -34,10 +34,19 @@ describe('GET /api/audio/[date]/[topic]/[part]/cues', () => {
   it('sends Cache-Control and an ETag derived from the body', async () => {
     try {
       const response = await getCues();
-      expect(response.headers.get('Cache-Control')).toBe('public, max-age=300');
+      expect(response.headers.get('Cache-Control')).toBe('private, max-age=300');
       const body = await response.text();
       const expected = `"${crypto.createHash('sha1').update(body).digest('hex')}"`;
       expect(response.headers.get('ETag')).toBe(expected);
+    } finally {
+      delete process.env.FEED_OUTPUT_DIR;
+    }
+  });
+
+  it('marks the sidecar private so that shared caches never store a user feed', async () => {
+    try {
+      const response = await getCues();
+      expect(response.headers.get('Cache-Control')).toContain('private');
     } finally {
       delete process.env.FEED_OUTPUT_DIR;
     }

@@ -3,6 +3,7 @@ import { requestUser } from '../../lib/auth/user';
 import { getDb } from '../../lib/database';
 import { getStats } from '../../lib/stats';
 import { jsonError, methodNotAllowed } from '../../lib/api';
+import { logError } from '../../lib/logSafe';
 
 export const GET: APIRoute = async ({ locals }) => {
   try {
@@ -13,7 +14,7 @@ export const GET: APIRoute = async ({ locals }) => {
       headers: { 'Content-Type': 'application/json' },
     });
   } catch (err) {
-    console.error('[stats] GET /api/stats error:', err);
+    logError('[stats] GET /api/stats error', '', err);
     return jsonError(500, 'Internal error');
   }
 };

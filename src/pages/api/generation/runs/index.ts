@@ -3,6 +3,7 @@ import { requestUser } from '../../../../lib/auth/user';
 import { getDb } from '../../../../lib/database';
 import { listRuns } from '../../../../lib/generator/runs';
 import { jsonError, methodNotAllowed } from '../../../../lib/api';
+import { logError } from '../../../../lib/logSafe';
 
 const DEFAULT_LIMIT = 20;
 const MAX_LIMIT = 100;
@@ -24,7 +25,7 @@ export const GET: APIRoute = ({ url, locals }) => {
       headers: { 'Content-Type': 'application/json' },
     });
   } catch (err) {
-    console.error('[generation] GET /api/generation/runs error:', err);
+    logError('[generation] GET /api/generation/runs error', '', err);
     return jsonError(500, 'Internal error');
   }
 };

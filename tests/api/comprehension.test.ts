@@ -329,6 +329,44 @@ describe('POST /api/comprehension/generate-questions', () => {
     expect(body).not.toContain('SECRET_LEAK_MARKER');
   });
 
+  it('logs a provider failure without the prompt, the response or the key', async () => {
+    const error = vi.spyOn(console, 'error').mockImplementation(() => {});
+    try {
+      // Shaped like an AI SDK APICallError: the request body carries the prompt, the URL the key.
+      mockedGenerateText.mockRejectedValueOnce(
+        Object.assign(new Error('Bad Request'), {
+          name: 'AI_APICallError',
+          statusCode: 400,
+          url: 'https://openrouter.ai/api/v1/chat/completions?key=sk-or-v1-LOGGEDKEY0123456789',
+          requestBodyValues: { messages: [{ role: 'user', content: 'LOG_PROMPT_MARKER' }] },
+          responseBody: 'LOG_RESPONSE_MARKER',
+        }),
+      );
+      const res = await generatePost(
+        req(GENERATE_URL, {
+          date: '2026-06-12',
+          topic: 'llm-hardware',
+          part: 'part1',
+          mode: 'open',
+          providerId: 'test',
+          modelId: 'm',
+        }),
+      );
+
+      expect(res.status).toBe(502);
+      expect(error).toHaveBeenCalledTimes(1);
+      const logged = String(error.mock.calls[0][0]);
+      expect(logged).toBe(
+        '[comprehension/generate] error: AI_APICallError: Bad Request (HTTP 400)',
+      );
+      expect(logged).not.toContain('LOG_PROMPT_MARKER');
+      expect(logged).not.toContain('LOG_RESPONSE_MARKER');
+      expect(logged).not.toContain('LOGGEDKEY');
+    } finally {
+      error.mockRestore();
+    }
+  });
+
   it('asks the model to generate questions/statements in German', async () => {
     mockedGenerateText.mockResolvedValueOnce({
       text: '{"questions": ["Frage?"]}',

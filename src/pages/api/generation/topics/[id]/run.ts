@@ -10,6 +10,7 @@ import {
   TopicNotFoundError,
 } from '../../../../../lib/generator/queue';
 import { jsonError, methodNotAllowed } from '../../../../../lib/api';
+import { logError } from '../../../../../lib/logSafe';
 
 /**
  * POST /api/generation/topics/:id/run → 202 { run }. Starts a manual generation
@@ -42,7 +43,7 @@ export const POST: APIRoute = ({ params, locals }) => {
     if (err instanceof DailyManualLimitError) {
       return jsonError(429, `Has alcanzado el máximo de ${MAX_MANUAL_RUNS_PER_DAY} generaciones manuales por día.`);
     }
-    console.error('[generation] POST /api/generation/topics/:id/run error:', err);
+    logError('[generation] POST /api/generation/topics/:id/run error', '', err);
     return jsonError(500, 'Internal error');
   }
 };

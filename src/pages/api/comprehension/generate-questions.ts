@@ -17,6 +17,7 @@ import {
 } from '../../../lib/api';
 import { aiLimitResponse, consumeAiQuota } from '../../../lib/rateLimit';
 import type { GenerateResponse } from '../../../types/comprehension';
+import { logError } from '../../../lib/logSafe';
 
 /** Output and retry caps for the model call (AGENTS.md security rule 8). */
 const MAX_OUTPUT_TOKENS = 4096;
@@ -144,7 +145,7 @@ export const POST: APIRoute = async ({ request, locals, cookies }) => {
     // Each exercise is an independent conversation: new session per request.
     model = getModel(providerId, modelId, { sessionId: randomUUID(), userId });
   } catch (err) {
-    console.error('[comprehension/generate] getModel error:', err);
+    logError('[comprehension/generate] getModel error', '', err);
     return jsonError(400, 'Proveedor no disponible o no configurado.');
   }
 
@@ -186,7 +187,7 @@ export const POST: APIRoute = async ({ request, locals, cookies }) => {
       headers: { 'Content-Type': 'application/json' },
     });
   } catch (err) {
-    console.error('[comprehension/generate] error:', err);
+    logError('[comprehension/generate] error', '', err);
     return jsonError(502, 'La IA no pudo generar el ejercicio.');
   }
 };

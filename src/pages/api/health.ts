@@ -3,6 +3,7 @@ import fs from 'node:fs';
 import { getDb } from '../../lib/database';
 import { getOutputDir } from '../../lib/config';
 import { methodNotAllowed } from '../../lib/api';
+import { logError } from '../../lib/logSafe';
 
 /**
  * Health check for Fly.io (`[[http_service.checks]]` in fly.toml) and monitoring.
@@ -21,7 +22,7 @@ function checkDb(): boolean {
     return getDb().prepare('SELECT 1').get() !== undefined;
   } catch (err) {
     // Only to the server log: the response does not expose the detail.
-    console.error('[health] database check failed:', err);
+    logError('[health] database check failed', '', err);
     return false;
   }
 }

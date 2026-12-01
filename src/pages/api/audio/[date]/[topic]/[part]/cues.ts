@@ -5,7 +5,8 @@ import { requestUser } from '../../../../../../lib/auth/user';
 import { getUserOutputDir, getAllowedAudioDir } from '../../../../../../lib/config';
 import { loadAudioCues } from '../../../../../../lib/sessions';
 
-const CACHE_CONTROL = 'public, max-age=300';
+// The sidecar belongs to one user's feed: `private` keeps shared caches from storing it.
+const CACHE_CONTROL = 'private, max-age=300';
 
 /** Weak entity-tag comparison (RFC 7232 §2.3.2): ignores the W/ prefix. */
 function weakEtagEqual(a: string, b: string): boolean {

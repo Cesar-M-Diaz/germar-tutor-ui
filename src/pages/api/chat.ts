@@ -11,6 +11,7 @@ import { parseBaseLanguage, resolveRequestLanguage } from '../../lib/preferences
 import { isNonEmptyString, isRecord, jsonError, methodNotAllowed } from '../../lib/api';
 import { sanitizeChatMessages } from '../../lib/chatMessages';
 import { aiLimitResponse, consumeAiQuota } from '../../lib/rateLimit';
+import { logError } from '../../lib/logSafe';
 
 /** Output token cap per response: bounds the cost and duration of each request. */
 const MAX_OUTPUT_TOKENS = 8192;
@@ -56,7 +57,7 @@ export const POST: APIRoute = async ({ request, locals, cookies }) => {
   try {
     session = loadSession(getUserOutputDir(userId), sessionDate, sessionTopic);
   } catch (err) {
-    console.error('[chat] loadSession error:', err);
+    logError('[chat] loadSession error', '', err);
     return jsonError(500, 'Failed to load session content');
   }
   if (!session) {
@@ -81,7 +82,7 @@ export const POST: APIRoute = async ({ request, locals, cookies }) => {
   try {
     model = getModel(providerId, modelId, { sessionId, userId });
   } catch (err) {
-    console.error('[chat] getModel error:', err);
+    logError('[chat] getModel error', '', err);
     return jsonError(400, 'Model configuration error');
   }
 
@@ -107,12 +108,12 @@ export const POST: APIRoute = async ({ request, locals, cookies }) => {
 
     return result.toUIMessageStreamResponse({
       onError: (err) => {
-        console.error('[chat] stream error:', err);
+        logError('[chat] stream error', '', err);
         return 'Streaming error';
       },
     });
   } catch (err) {
-    console.error('[chat] streamText error:', err);
+    logError('[chat] streamText error', '', err);
     return jsonError(500, 'Failed to start chat stream');
   }
 };

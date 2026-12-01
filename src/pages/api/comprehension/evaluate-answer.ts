@@ -17,6 +17,7 @@ import {
 } from '../../../lib/api';
 import { aiLimitResponse, consumeAiQuota } from '../../../lib/rateLimit';
 import type { EvaluateResponse } from '../../../types/comprehension';
+import { logError } from '../../../lib/logSafe';
 
 /** Body limits: the route must not act as an LLM proxy for arbitrary texts. */
 const MAX_QUESTION_CHARS = 500;
@@ -90,7 +91,7 @@ export const POST: APIRoute = async ({ request, locals, cookies }) => {
     // Each evaluation is an independent request: new session per request.
     model = getModel(providerId, modelId, { sessionId: randomUUID(), userId });
   } catch (err) {
-    console.error('[comprehension/evaluate] getModel error:', err);
+    logError('[comprehension/evaluate] getModel error', '', err);
     return jsonError(400, 'Proveedor no disponible o no configurado.');
   }
 
@@ -121,7 +122,7 @@ TEXTO EN ALEMÁN (fuente de verdad): ${germanText}`,
       headers: { 'Content-Type': 'application/json' },
     });
   } catch (err) {
-    console.error('[comprehension/evaluate] error:', err);
+    logError('[comprehension/evaluate] error', '', err);
     return jsonError(502, 'La IA no pudo evaluar la respuesta.');
   }
 };

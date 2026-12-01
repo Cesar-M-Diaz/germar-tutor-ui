@@ -13,6 +13,7 @@ import type { Database as DatabaseType } from 'better-sqlite3';
 import { isRecord } from './api';
 import { getAppUrl, isSecureCookies } from './auth/config';
 import { DEFAULT_USER_ID } from './auth/user';
+import { logError } from './logSafe';
 
 export const BASE_LANGUAGES = ['es', 'en'] as const;
 export type BaseLanguage = (typeof BASE_LANGUAGES)[number];
@@ -135,7 +136,7 @@ export function resolveRequestLanguage(options: ResolveLanguageOptions = {}): Ba
       if (stored) return stored.baseLanguage;
     } catch (err) {
       // An unavailable DB must not take the page down: it falls back to the cookie.
-      console.error('[preferences] could not read the preferences:', err);
+      logError('[preferences] could not read the preferences', '', err);
     }
   }
 

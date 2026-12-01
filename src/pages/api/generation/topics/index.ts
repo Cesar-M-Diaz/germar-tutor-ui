@@ -9,6 +9,7 @@ import {
   TopicValidationError,
 } from '../../../../lib/generator/topics';
 import { isRecord, jsonError, methodNotAllowed } from '../../../../lib/api';
+import { logError } from '../../../../lib/logSafe';
 
 function json(body: unknown, status = 200): Response {
   return new Response(JSON.stringify(body), { status, headers: { 'Content-Type': 'application/json' } });
@@ -44,7 +45,7 @@ export const GET: APIRoute = ({ locals }) => {
     const { userId } = requestUser(locals);
     return json({ topics: listTopics(getDb(), userId) });
   } catch (err) {
-    console.error('[generation] GET /api/generation/topics error:', err);
+    logError('[generation] GET /api/generation/topics error', '', err);
     return jsonError(500, 'Internal error');
   }
 };
@@ -65,7 +66,7 @@ export const POST: APIRoute = async ({ request, locals }) => {
     if (err instanceof TopicLimitError) {
       return jsonError(409, `Has alcanzado el máximo de ${MAX_TOPICS_PER_USER} temas.`);
     }
-    console.error('[generation] POST /api/generation/topics error:', err);
+    logError('[generation] POST /api/generation/topics error', '', err);
     return jsonError(500, 'Internal error');
   }
 };
