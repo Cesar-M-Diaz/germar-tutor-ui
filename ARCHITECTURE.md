@@ -36,7 +36,7 @@ flowchart LR
     SEC["src/lib/secrets.ts and providerCredentials.ts<br/>encrypted keys"]
     DBM["src/lib/database.ts<br/>getDb and migrations"]
     SCHED["src/lib/generator/scheduler.ts<br/>tick every 60 s"]
-    QUEUE["src/lib/generator/queue.ts<br/>one generation at a time"]
+    QUEUE["src/lib/generator/queue.ts<br/>one run at a time, per-user caps, 20 min deadline"]
     PIPE["src/lib/generator/pipeline.ts<br/>runGeneration"]
     RES["src/lib/generator/research.ts and htmlText.ts<br/>news, reading and HTML text"]
     TTS["src/lib/generator/tts.ts and align.ts<br/>audio, cues, ffmpeg"]
@@ -395,8 +395,10 @@ flowchart TD
     subgraph DISPARO ["Trigger"]
         A["scheduler.ts runSchedulerTick<br/>every 60 s, per user"]
         B["POST /api/generation/topics/:id/run<br/>Generar ahora button"]
+        CANC["POST /api/generation/runs/:id/cancel"]
     end
     C["queue.ts enqueueRun and runJob<br/>run running with step NULL (queued)"]
+    CAP["429 over the caps<br/>3 queued or running per user, 10 manual runs a day"]
     subgraph INV ["Research (research.ts)"]
         E{"Google Search?<br/>google mode, or auto with a Google key and (Google model or no Tavily)"}
         F["researchWithGoogle<br/>Google Search and URL Context"]
@@ -416,8 +418,10 @@ flowchart TD
     S["feedFiles.ts commitFiles<br/>renames into the feed, .md last"]
     T["generation_runs: status success<br/>step done and session_topic"]
     U["generation_runs: status error<br/>short message, temp files deleted"]
-    A -->|"enqueues due topics"| C
+    A -->|"enqueues due topics, skipped at the queue cap"| C
     B -->|"manual trigger, 409 if a run for the topic already exists"| C
+    B -->|"over the caps"| CAP
+    CANC -->|"cancelRun, 409 if already finished"| C
     C -->|"runGeneration, step research"| E
     C -->|"fails before research: validation, voice key, quota"| U
     E -->|"yes"| F
@@ -446,9 +450,10 @@ flowchart TD
     R -->|"all parts"| S
     S -->|"commit OK"| T
     S -->|"rename error, rollback"| U
+    C -->|"deadline 20 min or cancel aborts the signal"| U
 ```
 
-Two triggers, the scheduler tick and the *Generar ahora* button, both converge on `enqueueRun`, which creates the row in `generation_runs` and processes it in a FIFO queue that runs one run at a time. Research uses Google Search only in the cases the decision diamond sends there; otherwise the model searches and reads using tools, and the search falls back through Tavily → SearXNG → Bing News RSS → Google News RSS. A search or read failure is not fatal, but if no source gets read, the run fails. Audio is encoded as MP3 even though the file is named `.ogg`: that is the feed contract (`tts.ts`). Nothing is published until `commitFiles`, which renames the temp files, with the `.md` ones last, and rolls back if anything fails.
+Two triggers, the scheduler tick and the *Generar ahora* button, both converge on `enqueueRun`, which creates the row in `generation_runs` and processes it in a queue that runs one run at a time, picking the next run fairly (the owner first, then turns between users). The per-user caps are checked before the row is created, and the cancel route and the 20-minute deadline both abort a run through its signal. Research uses Google Search only in the cases the decision diamond sends there; otherwise the model searches and reads using tools, and the search falls back through Tavily → SearXNG → Bing News RSS → Google News RSS. A search or read failure is not fatal, but if no source gets read, the run fails. Audio is encoded as MP3 even though the file is named `.ogg`: that is the feed contract (`tts.ts`). Nothing is published until `commitFiles`, which renames the temp files, with the `.md` ones last, and rolls back if anything fails.
 
 ### One run, step by step
 
@@ -472,9 +477,11 @@ sequenceDiagram
     Sched->>Sched: runSchedulerTick now, then every 60 s
     Sched->>Queue: enqueueRun trigger schedule for each due topic
     Api->>Queue: enqueueRun trigger manual
+    Note over Queue: Caps checked first, 3 per user and 10 manual a day, else 429
     Queue->>DB: createRun INSERT status running, step NULL
-    Note over Queue: One run at a time, in-memory FIFO queue
+    Note over Queue: One run at a time, in-memory queue with a fair pick between users
     Queue->>Pipe: runGeneration
+    Note over Queue: Deadline of 20 min from the start, then the signal is aborted
     Pipe->>Pipe: validateInput, requireTtsKey, enforceUserDiskQuota
     Pipe->>DB: onStep research
     Pipe->>Res: researchTopic
@@ -516,6 +523,13 @@ sequenceDiagram
     alt any step fails
         Pipe->>Feed: removeTempFiles deletes .tmp-runId-...
         Queue->>DB: finishRun status error with short message
+    else the deadline or a user cancel aborts the signal
+        Pipe->>Feed: removeTempFiles deletes .tmp-runId-...
+        Queue->>DB: finishRun status error with the deadline message or Cancelado
+    end
+    opt a user cancels a queued or running run
+        Api->>Queue: cancelRun from POST runs id cancel
+        Queue->>DB: a queued run ends at once with Cancelado
     end
 ```
 
@@ -526,6 +540,8 @@ stateDiagram-v2
     state "success (step done)" as success
     state "error (failure message)" as error
     state "error (Interrumpido, server restart)" as interrumpido
+    state "error (Cancelado, user cancel)" as cancelado
+    state "error (Tiempo máximo superado, 20 min)" as tiempo_agotado
     [*] --> running : createRun
     state running {
         state "queued (step NULL)" as en_cola
@@ -540,12 +556,16 @@ stateDiagram-v2
     running --> success : finishRun success
     running --> error : failure in a step
     running --> interrumpido : recoverInterruptedRuns on startup
+    running --> cancelado : user cancel, queued or running
+    running --> tiempo_agotado : deadline MAX_RUN_MS
     success --> [*]
     error --> [*]
     interrumpido --> [*]
+    cancelado --> [*]
+    tiempo_agotado --> [*]
 ```
 
-The DB has only three `status` values (`running`, `success` and `error`, with a CHECK on `generation_runs`) plus the `step` column. There is no separate "queued" state: a queued run is `running` with `step` NULL, and the queue lives in memory. A server restart leaves half-finished runs as `error` with the message *Interrumpido (reinicio del servidor)* (Interrupted, server restart). A scheduled run that fails is not retried that day: `getScheduledTopicIds` counts `schedule` runs in any state, and so do the manual runs from that day that finished successfully or are still running, so *Generar ahora* suppresses that day's scheduled run.
+The DB has only three `status` values (`running`, `success` and `error`, with a CHECK on `generation_runs`) plus the `step` column. There is no separate "queued" state: a queued run is `running` with `step` NULL, and the queue lives in memory. A server restart leaves half-finished runs as `error` with the message *Interrumpido (reinicio del servidor)* (Interrupted, server restart). A user cancel ends a run as `error` with *Cancelado*, and the 20-minute deadline ends it as `error` with *Tiempo máximo superado (20 min)*; the pipeline removes its temp files on either abort, and the queue records the end once the runner settles. A scheduled run that fails is not retried that day: `getScheduledTopicIds` counts `schedule` runs in any state, and so do the manual runs from that day that finished successfully or are still running, so *Generar ahora* suppresses that day's scheduled run.
 
 ## 7. Data
 
@@ -716,7 +736,7 @@ The feed is a flat directory with no index: a session is the pair `date-topic`, 
 | `provider_credentials` | `lib/providerCredentials.ts` | `lib/providerCredentials.ts`, via `lib/providers.ts` and `generator/research.ts` | `api/settings/providers/*`, `api/chat.ts`, generation and comprehension |
 | `app_settings` | `lib/generator/settings.ts` (key `generation`), `lib/preferences.ts` (key `preferences`) | the same | `api/generation/settings.ts`, `api/preferences.ts`, the queue and the scheduler, pages that use the language |
 | `generation_topics` | `lib/generator/topics.ts` | `lib/generator/topics.ts` | `api/generation/topics/*`, scheduler, queue |
-| `generation_runs` | `lib/generator/runs.ts`; `topics.ts` sets `topic_id` to NULL on delete | `lib/generator/runs.ts` | `api/generation/runs.ts`, `api/generation/topics/[id]/run.ts`, queue, scheduler |
+| `generation_runs` | `lib/generator/runs.ts`; `topics.ts` sets `topic_id` to NULL on delete | `lib/generator/runs.ts` | `api/generation/runs/index.ts`, `api/generation/runs/[id]/cancel.ts`, `api/generation/topics/[id]/run.ts`, queue, scheduler |
 | `ai_usage` | `lib/rateLimit.ts` `consumeAiQuota`, a check and an increment in one transaction; rows older than seven days are purged | `lib/rateLimit.ts` | `api/chat.ts`, `api/comprehension/*`, `api/sessions/[date]/[topic]/translate.ts`, `api/generation/voice-preview.ts`, `api/settings/providers/[providerId]/test.ts` |
 
 ## 8. Data flows

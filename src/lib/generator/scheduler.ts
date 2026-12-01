@@ -4,7 +4,7 @@ import { getDb } from '../database';
 import { getGenerationSettings, sessionDateFor } from './settings';
 import { listTopics, listTopicUserIds } from './topics';
 import { AlreadyScheduledError, getScheduledTopicIds, recoverInterruptedRuns } from './runs';
-import { enqueueRun, TopicNotFoundError } from './queue';
+import { enqueueRun, MAX_ACTIVE_RUNS_PER_USER, RunQueueFullError, TopicNotFoundError } from './queue';
 
 const TICK_INTERVAL_MS = 60_000;
 const SCHEDULER_STATE_KEY = '__germarGenerationScheduler__';
@@ -89,12 +89,21 @@ export function runSchedulerTick(deps: SchedulerTickDeps = {}): number {
       scheduledRunsToday: getScheduledTopicIds(db, sessionDate, userId),
     });
 
-    for (const topic of due) {
+    for (const [index, topic] of due.entries()) {
       try {
-        enqueue(userId === 'default' ? { topicId: topic.id, trigger: 'schedule' } : { topicId: topic.id, trigger: 'schedule', userId });
+        enqueue({ topicId: topic.id, trigger: 'schedule', userId });
         queued += 1;
         console.log(`[scheduler] enqueued "${topic.name}" for ${sessionDate}`);
       } catch (err) {
+        if (err instanceof RunQueueFullError) {
+          // The user's run slots are full and nothing frees up during this tick: the rest of
+          // their due topics wait for a later tick (no run row is created for them).
+          console.warn(
+            `[scheduler] ${due.length - index} due topic(s) wait: ` +
+              `${MAX_ACTIVE_RUNS_PER_USER} runs already queued or running for this user`,
+          );
+          break;
+        }
         // Another process or an earlier tick already scheduled it, or the topic was deleted: nothing to do.
         if (err instanceof AlreadyScheduledError || err instanceof TopicNotFoundError) continue;
         console.error(`[scheduler] could not enqueue "${topic.name}"`, err);

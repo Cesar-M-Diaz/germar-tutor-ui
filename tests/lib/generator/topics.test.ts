@@ -6,8 +6,10 @@ import {
   deleteTopic,
   getTopic,
   listTopics,
+  MAX_TOPICS_PER_USER,
   SLUG_PATTERN,
   slugify,
+  TopicLimitError,
   TopicValidationError,
   updateTopic,
 } from '../../../src/lib/generator/topics';
@@ -202,5 +204,17 @@ describe('deleteTopic', () => {
 
   it('returns false for an unknown id', () => {
     expect(deleteTopic(db, 'missing')).toBe(false);
+  });
+});
+
+describe('the topic cap per user', () => {
+  it('refuses the 21st topic of a user with TopicLimitError, and other users are not affected', () => {
+    for (let n = 1; n <= MAX_TOPICS_PER_USER; n += 1) {
+      createTopic(db, { name: `Tema ${n}`, days: [1] });
+    }
+
+    expect(() => createTopic(db, { name: 'Tema 21', days: [1] })).toThrow(TopicLimitError);
+    expect(listTopics(db)).toHaveLength(MAX_TOPICS_PER_USER);
+    expect(createTopic(db, { name: 'Tema 21', days: [1] }, 'alice@example.com').name).toBe('Tema 21');
   });
 });

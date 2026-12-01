@@ -3,12 +3,15 @@ import fs from 'node:fs';
 import path from 'node:path';
 import os from 'node:os';
 import { DEFAULT_GENERATION_SETTINGS, type RunGenerationResult, type TtsModel } from '../../src/types/generation';
-import { resetDb } from '../../src/lib/database';
-import { waitForGenerationIdle } from '../../src/lib/generator/queue';
+import { getDb, resetDb } from '../../src/lib/database';
+import { MAX_MANUAL_RUNS_PER_DAY, waitForGenerationIdle } from '../../src/lib/generator/queue';
+import { createRun } from '../../src/lib/generator/runs';
+import { createTopic, MAX_TOPICS_PER_USER } from '../../src/lib/generator/topics';
 import { GET as topicsGet, POST as topicsPost, ALL as topicsAll } from '../../src/pages/api/generation/topics/index';
 import { PATCH as topicPatch, DELETE as topicDelete, ALL as topicItemAll } from '../../src/pages/api/generation/topics/[id]';
 import { POST as runPost, ALL as runAll } from '../../src/pages/api/generation/topics/[id]/run';
-import { GET as runsGet, ALL as runsAll } from '../../src/pages/api/generation/runs';
+import { GET as runsGet, ALL as runsAll } from '../../src/pages/api/generation/runs/index';
+import { POST as cancelPost, ALL as cancelAll } from '../../src/pages/api/generation/runs/[id]/cancel';
 import { GET as settingsGet, PUT as settingsPut, ALL as settingsAll } from '../../src/pages/api/generation/settings';
 import { GenerationApiError, previewVoice } from '../../src/lib/generationClient';
 
@@ -472,5 +475,164 @@ describe('generationClient.previewVoice', () => {
     fetchMock.mockRejectedValueOnce(new TypeError('fetch failed'));
 
     await expect(previewVoice(PREVIEW)).rejects.toThrow('No se pudo conectar con el servidor.');
+  });
+});
+
+describe('per-user limits on topics and runs', () => {
+  it('answers 409 for a 21st topic', async () => {
+    for (let n = 1; n <= MAX_TOPICS_PER_USER; n += 1) await createTopicViaApi(`Tema ${n}`);
+
+    const res = await topicsPost(ctx(request(TOPICS_URL, 'POST', { name: 'Tema 21', days: [1] })));
+
+    expect(res.status).toBe(409);
+    expect(await res.json()).toEqual({ error: 'Has alcanzado el máximo de 20 temas.' });
+  });
+
+  it('answers 429 for a fourth run queued or running at the same time', async () => {
+    const gate = deferred<RunGenerationResult>();
+    pipeline.runGeneration.mockImplementation(() => gate.promise);
+    const topics: { id: string }[] = [];
+    for (const name of ['Alfa', 'Beta', 'Gamma', 'Delta']) topics.push(await createTopicViaApi(name));
+
+    try {
+      for (const topic of topics.slice(0, 3)) {
+        const res = await runPost(ctx(request(`${TOPICS_URL}/${topic.id}/run`, 'POST'), { id: topic.id }));
+        expect(res.status).toBe(202);
+      }
+      const res = await runPost(ctx(request(`${TOPICS_URL}/${topics[3].id}/run`, 'POST'), { id: topics[3].id }));
+
+      expect(res.status).toBe(429);
+      expect(await res.json()).toEqual({ error: 'Ya tienes 3 generaciones en cola. Espera a que terminen.' });
+    } finally {
+      gate.resolve({ sessionDate: '2026-06-15', sessionTopic: 'alfa', files: [] });
+      await waitForGenerationIdle();
+    }
+  });
+
+  it('answers 429 once the user has requested the daily maximum of manual runs', async () => {
+    const topic = await createTopicViaApi('Historia');
+    for (let n = 0; n < MAX_MANUAL_RUNS_PER_DAY; n += 1) {
+      const res = await runPost(ctx(request(`${TOPICS_URL}/${topic.id}/run`, 'POST'), { id: topic.id }));
+      expect(res.status).toBe(202);
+      await waitForGenerationIdle();
+    }
+
+    const res = await runPost(ctx(request(`${TOPICS_URL}/${topic.id}/run`, 'POST'), { id: topic.id }));
+
+    expect(res.status).toBe(429);
+    expect(await res.json()).toEqual({ error: 'Has alcanzado el máximo de 10 generaciones manuales por día.' });
+  });
+});
+
+describe('POST /api/generation/runs/:id/cancel', () => {
+  const cancelUrl = (id: string) => `${RUNS_URL}/${id}/cancel`;
+
+  it('drops a queued run without starting it, and answers 200', async () => {
+    const gate = deferred<RunGenerationResult>();
+    pipeline.runGeneration.mockImplementation(() => gate.promise);
+    const first = await createTopicViaApi('Alfa');
+    const second = await createTopicViaApi('Beta');
+
+    try {
+      await runPost(ctx(request(`${TOPICS_URL}/${first.id}/run`, 'POST'), { id: first.id }));
+      const { run: queued } = await (
+        await runPost(ctx(request(`${TOPICS_URL}/${second.id}/run`, 'POST'), { id: second.id }))
+      ).json();
+      await vi.waitFor(() => expect(pipeline.runGeneration).toHaveBeenCalledTimes(1));
+
+      const res = await cancelPost(ctx(request(cancelUrl(queued.id), 'POST'), { id: queued.id }));
+
+      expect(res.status).toBe(200);
+      expect(await res.json()).toEqual({ ok: true });
+      const { body } = await listRunsViaApi();
+      expect(body.runs.find((run: { id: string }) => run.id === queued.id)).toMatchObject({
+        status: 'error',
+        error: 'Cancelado',
+      });
+      expect(pipeline.runGeneration).toHaveBeenCalledTimes(1);
+    } finally {
+      gate.resolve({ sessionDate: '2026-06-15', sessionTopic: 'alfa', files: [] });
+      await waitForGenerationIdle();
+    }
+  });
+
+  it('aborts the run in progress, which ends as Cancelado once the pipeline stops', async () => {
+    pipeline.runGeneration.mockImplementation(
+      (input: { signal?: AbortSignal }) =>
+        new Promise((_resolve, reject) => {
+          input.signal?.addEventListener('abort', () => reject(new Error('aborted')));
+        }),
+    );
+    const topic = await createTopicViaApi('Alfa');
+    const { run } = await (
+      await runPost(ctx(request(`${TOPICS_URL}/${topic.id}/run`, 'POST'), { id: topic.id }))
+    ).json();
+    await vi.waitFor(() => expect(pipeline.runGeneration).toHaveBeenCalledTimes(1));
+
+    const res = await cancelPost(ctx(request(cancelUrl(run.id), 'POST'), { id: run.id }));
+    await waitForGenerationIdle();
+
+    expect(res.status).toBe(200);
+    const { body } = await listRunsViaApi();
+    expect(body.runs[0]).toMatchObject({ id: run.id, status: 'error', error: 'Cancelado' });
+  });
+
+  it('answers 409 for a run that has already finished', async () => {
+    const topic = await createTopicViaApi('Alfa');
+    const { run } = await (
+      await runPost(ctx(request(`${TOPICS_URL}/${topic.id}/run`, 'POST'), { id: topic.id }))
+    ).json();
+    await waitForGenerationIdle();
+
+    const res = await cancelPost(ctx(request(cancelUrl(run.id), 'POST'), { id: run.id }));
+
+    expect(res.status).toBe(409);
+    expect((await res.json()).error).toMatch(/ya terminó/);
+  });
+
+  it('closes a running run that the queue does not hold as Cancelado', async () => {
+    const topic = await createTopicViaApi('Alfa');
+    // The queue is created first: its first use marks the runs of an earlier process as interrupted.
+    await waitForGenerationIdle();
+    const orphan = createRun(getDb(), {
+      topic: { id: topic.id, name: topic.name },
+      trigger: 'manual',
+      sessionDate: '2026-06-15',
+    });
+
+    const res = await cancelPost(ctx(request(cancelUrl(orphan.id), 'POST'), { id: orphan.id }));
+
+    expect(res.status).toBe(200);
+    const { body } = await listRunsViaApi();
+    expect(body.runs.find((run: { id: string }) => run.id === orphan.id)).toMatchObject({
+      status: 'error',
+      error: 'Cancelado',
+    });
+  });
+
+  it('answers 404 for an unknown run and for a run that belongs to another user', async () => {
+    const missing = await cancelPost(ctx(request(cancelUrl('missing'), 'POST'), { id: 'missing' }));
+    expect(missing.status).toBe(404);
+
+    const aliceTopic = createTopic(getDb(), { name: 'Alicia', days: [1] }, 'alice@example.com');
+    const aliceRun = createRun(getDb(), {
+      topic: aliceTopic,
+      trigger: 'manual',
+      sessionDate: '2026-06-15',
+      userId: 'alice@example.com',
+    });
+    const res = await cancelPost(ctx(request(cancelUrl(aliceRun.id), 'POST'), { id: aliceRun.id }));
+
+    expect(res.status).toBe(404);
+    expect(getDb().prepare('SELECT status FROM generation_runs WHERE id = ?').get(aliceRun.id)).toEqual({
+      status: 'running',
+    });
+  });
+
+  it('answers 405 with Allow for other methods', async () => {
+    const res = await cancelAll(ctx(request(cancelUrl('x'), 'GET'), { id: 'x' }));
+
+    expect(res.status).toBe(405);
+    expect(res.headers.get('Allow')).toBe('POST');
   });
 });

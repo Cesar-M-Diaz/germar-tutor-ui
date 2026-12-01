@@ -1,7 +1,13 @@
 import type { APIRoute } from 'astro';
 import { requestUser } from '../../../../lib/auth/user';
 import { getDb } from '../../../../lib/database';
-import { createTopic, listTopics, TopicValidationError } from '../../../../lib/generator/topics';
+import {
+  createTopic,
+  listTopics,
+  MAX_TOPICS_PER_USER,
+  TopicLimitError,
+  TopicValidationError,
+} from '../../../../lib/generator/topics';
 import { isRecord, jsonError, methodNotAllowed } from '../../../../lib/api';
 
 function json(body: unknown, status = 200): Response {
@@ -43,7 +49,10 @@ export const GET: APIRoute = ({ locals }) => {
   }
 };
 
-/** POST /api/generation/topics → 201 topic. Body: { name, days, instructions?, enabled? } */
+/**
+ * POST /api/generation/topics → 201 topic. Body: { name, days, instructions?, enabled? }.
+ * 409 when the user already has MAX_TOPICS_PER_USER topics.
+ */
 export const POST: APIRoute = async ({ request, locals }) => {
   const parsed = await readJsonObject(request);
   if (!parsed.ok) return parsed.response;
@@ -53,6 +62,9 @@ export const POST: APIRoute = async ({ request, locals }) => {
     return json(createTopic(getDb(), parsed.body, userId), 201);
   } catch (err) {
     if (err instanceof TopicValidationError) return fieldError(err);
+    if (err instanceof TopicLimitError) {
+      return jsonError(409, `Has alcanzado el máximo de ${MAX_TOPICS_PER_USER} temas.`);
+    }
     console.error('[generation] POST /api/generation/topics error:', err);
     return jsonError(500, 'Internal error');
   }

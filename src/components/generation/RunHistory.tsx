@@ -2,7 +2,7 @@ import { useEffect, useRef, useState } from 'react';
 import type { GenerationRun, GenerationStep } from '../../types/generation';
 import type { BaseLanguage } from '../../lib/preferences';
 import { t } from '../../lib/i18n';
-import { errorMessage, listRuns } from '../../lib/generationClient';
+import { cancelRun, errorMessage, listRuns } from '../../lib/generationClient';
 
 interface RunHistoryProps {
   /** Changing this value reloads the history immediately (e.g. after «Generar ahora»). */
@@ -33,7 +33,16 @@ const STEP_LABEL_KEYS = {
  */
 const COPY: Record<
   BaseLanguage,
-  { scheduled: string; manual: string; duration: string; refreshError: string; queued: string }
+  {
+    scheduled: string;
+    manual: string;
+    duration: string;
+    refreshError: string;
+    queued: string;
+    cancel: string;
+    canceling: string;
+    cancelError: string;
+  }
 > = {
   es: {
     scheduled: 'Programada',
@@ -41,6 +50,9 @@ const COPY: Record<
     duration: 'Duración',
     refreshError: 'No se pudo actualizar el historial',
     queued: 'En cola',
+    cancel: 'Cancelar',
+    canceling: 'Cancelando…',
+    cancelError: 'No se pudo cancelar',
   },
   en: {
     scheduled: 'Scheduled',
@@ -48,6 +60,9 @@ const COPY: Record<
     duration: 'Duration',
     refreshError: 'Could not refresh the history',
     queued: 'Queued',
+    cancel: 'Cancel',
+    canceling: 'Cancelling…',
+    cancelError: 'Could not cancel',
   },
 };
 
@@ -131,14 +146,19 @@ function statusView(run: GenerationRun, lang: BaseLanguage): StatusView {
 export function RunHistory({ refreshToken, onRunsChange, lang = 'es' }: RunHistoryProps) {
   const [runs, setRuns] = useState<GenerationRun[] | null>(null);
   const [error, setError] = useState<string | null>(null);
-  const [retry, setRetry] = useState(0);
+  // Bumped to reload the history: by «Reintentar» and after a cancel.
+  const [reload, setReload] = useState(0);
+  const [cancelingId, setCancelingId] = useState<string | null>(null);
+  // Runs whose cancel was accepted: a running one stays listed until its pipeline stops.
+  const [cancelRequested, setCancelRequested] = useState<ReadonlySet<string>>(() => new Set());
+  const [cancelFailure, setCancelFailure] = useState<{ runId: string; message: string } | null>(null);
   const onRunsChangeRef = useRef(onRunsChange);
 
   useEffect(() => {
     onRunsChangeRef.current = onRunsChange;
   }, [onRunsChange]);
 
-  // A single polling cycle: it restarts with refreshToken or with «Reintentar», and
+  // A single polling cycle: it restarts with refreshToken or with reload, and
   // it stops while the tab is hidden (it resumes on visibilitychange).
   useEffect(() => {
     let stopped = false;
@@ -189,7 +209,22 @@ export function RunHistory({ refreshToken, onRunsChange, lang = 'es' }: RunHisto
       clearTimer();
       document.removeEventListener('visibilitychange', onVisibilityChange);
     };
-  }, [refreshToken, retry]);
+  }, [refreshToken, reload]);
+
+  async function cancel(runId: string) {
+    setCancelingId(runId);
+    setCancelFailure(null);
+    try {
+      await cancelRun(runId);
+      setCancelRequested((requested) => new Set(requested).add(runId));
+    } catch (e) {
+      setCancelFailure({ runId, message: errorMessage(e) });
+    } finally {
+      setCancelingId(null);
+      // A queued run closes at once; a running one closes when its pipeline stops, and polling shows it.
+      setReload((n) => n + 1);
+    }
+  }
 
   return (
     <div className="space-y-3">
@@ -201,7 +236,7 @@ export function RunHistory({ refreshToken, onRunsChange, lang = 'es' }: RunHisto
           <span className="min-w-0 break-words">
             {COPY[lang].refreshError}: {error}
           </span>
-          <button type="button" onClick={() => setRetry((n) => n + 1)} className={GHOST}>
+          <button type="button" onClick={() => setReload((n) => n + 1)} className={GHOST}>
             {t(lang, 'common.retry')}
           </button>
         </div>
@@ -223,7 +258,16 @@ export function RunHistory({ refreshToken, onRunsChange, lang = 'es' }: RunHisto
           className="divide-y divide-[var(--bh-border)] overflow-hidden rounded-[4px] border border-[var(--bh-border)] bg-[var(--bh-surface)]"
         >
           {runs.map((run) => (
-            <RunRow key={run.id} run={run} now={Date.now()} lang={lang} />
+            <RunRow
+              key={run.id}
+              run={run}
+              now={Date.now()}
+              lang={lang}
+              cancelling={cancelingId === run.id || cancelRequested.has(run.id)}
+              cancelDisabled={cancelingId !== null}
+              cancelMessage={cancelFailure?.runId === run.id ? cancelFailure.message : null}
+              onCancel={() => void cancel(run.id)}
+            />
           ))}
         </ul>
       )}
@@ -231,7 +275,20 @@ export function RunHistory({ refreshToken, onRunsChange, lang = 'es' }: RunHisto
   );
 }
 
-function RunRow({ run, now, lang }: { run: GenerationRun; now: number; lang: BaseLanguage }) {
+interface RunRowProps {
+  run: GenerationRun;
+  now: number;
+  lang: BaseLanguage;
+  /** The cancel of this row is being sent, or was accepted and the run has not stopped yet. */
+  cancelling: boolean;
+  /** Any cancel request is being sent: the cancel buttons are disabled meanwhile. */
+  cancelDisabled: boolean;
+  /** Message of the last failed cancel of this row, if any. */
+  cancelMessage: string | null;
+  onCancel: () => void;
+}
+
+function RunRow({ run, now, lang, cancelling, cancelDisabled, cancelMessage, onCancel }: RunRowProps) {
   const status = statusView(run, lang);
   const startedAt = new Date(run.started_at);
   const exact = startedAt.toLocaleString(lang === 'en' ? 'en-US' : 'es-ES', {
@@ -269,19 +326,40 @@ function RunRow({ run, now, lang }: { run: GenerationRun; now: number; lang: Bas
             {status.label}
           </p>
         </div>
-        {sessionHref && (
-          <a
-            href={sessionHref}
-            className="shrink-0 font-mono text-[10px] font-medium uppercase tracking-[0.08em] text-[var(--bh-text)] underline decoration-vermilion decoration-1 underline-offset-4 transition hover:text-vermilion focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-vermilion"
-          >
-            {t(lang, 'feed.open')} →
-          </a>
-        )}
+        <div className="flex shrink-0 flex-col items-end gap-2">
+          {sessionHref && (
+            <a
+              href={sessionHref}
+              className="font-mono text-[10px] font-medium uppercase tracking-[0.08em] text-[var(--bh-text)] underline decoration-vermilion decoration-1 underline-offset-4 transition hover:text-vermilion focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-vermilion"
+            >
+              {t(lang, 'feed.open')} →
+            </a>
+          )}
+          {run.status === 'running' && (
+            <button
+              type="button"
+              onClick={onCancel}
+              disabled={cancelDisabled || cancelling}
+              aria-label={`${COPY[lang].cancel}: ${run.topic_name}`}
+              className={`${GHOST} disabled:cursor-not-allowed disabled:opacity-50`}
+            >
+              {cancelling ? COPY[lang].canceling : COPY[lang].cancel}
+            </button>
+          )}
+        </div>
       </div>
 
       {run.status === 'error' && (
         <p className="mt-2 break-words rounded-[2px] border-l-2 border-l-red-500 bg-red-500/10 px-3 py-2 font-mono text-[11px] text-red-400 light:text-red-700">
           {run.error || t(lang, 'common.error')}
+        </p>
+      )}
+      {cancelMessage && (
+        <p
+          role="alert"
+          className="mt-2 break-words rounded-[2px] border-l-2 border-l-red-500 bg-red-500/10 px-3 py-2 font-mono text-[11px] text-red-400 light:text-red-700"
+        >
+          {COPY[lang].cancelError}: {cancelMessage}
         </p>
       )}
 

@@ -1,4 +1,4 @@
-import { describe, it, expect, afterEach } from 'vitest';
+import { describe, it, expect, afterEach, vi } from 'vitest';
 import {
   DEFAULT_GENERATION_SETTINGS,
   type GenerationSettings,
@@ -6,7 +6,7 @@ import {
 } from '../../../src/types/generation';
 import { openDatabase } from '../../../src/lib/database';
 import { computeDueTopics, runSchedulerTick } from '../../../src/lib/generator/scheduler';
-import { createQueue } from '../../../src/lib/generator/queue';
+import { createQueue, MAX_ACTIVE_RUNS_PER_USER } from '../../../src/lib/generator/queue';
 import { AlreadyScheduledError, listRuns } from '../../../src/lib/generator/runs';
 import { createTopic } from '../../../src/lib/generator/topics';
 
@@ -160,5 +160,26 @@ describe('runSchedulerTick', () => {
     };
 
     expect(runSchedulerTick({ getDb: () => db, now: () => new Date('2026-06-15T05:00:00Z'), enqueue })).toBe(0);
+  });
+
+  it('leaves the due topics of a user at the run cap for a later tick, without throwing', () => {
+    const db = openDatabase(':memory:');
+    cleanup = () => db.close();
+    const now = new Date('2026-06-15T05:00:00Z');
+    for (const name of ['Alfa', 'Beta', 'Gamma', 'Delta']) createTopic(db, { name, days: [1] });
+    // The runner never finishes: the user's runs keep their slots during the test.
+    const queue = createQueue({ getDb: () => db, runner: () => new Promise(() => {}), now: () => now, logger: { info: () => {}, error: () => {} } });
+    const warn = vi.spyOn(console, 'warn').mockImplementation(() => {});
+    const deps = { getDb: () => db, now: () => now, enqueue: queue.enqueueRun };
+
+    try {
+      expect(runSchedulerTick(deps)).toBe(MAX_ACTIVE_RUNS_PER_USER);
+      expect(runSchedulerTick(deps)).toBe(0);
+    } finally {
+      warn.mockRestore();
+    }
+
+    const scheduled = listRuns(db).filter((run) => run.trigger === 'schedule');
+    expect(scheduled.map((run) => run.topic_name).sort()).toEqual(['Alfa', 'Beta', 'Gamma']);
   });
 });
