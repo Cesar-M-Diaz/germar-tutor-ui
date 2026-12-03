@@ -161,7 +161,7 @@ Diagrams of the system, generation pipeline, auth, data model and data flows: [`
 The app is multi-user (Auth0 sign-in) and calls paid AI providers, so these rules are binding for every change, and the Claude PR review enforces them. They apply to code a PR adds or changes. Known gaps in existing code are tracked separately and are not review findings, but a PR must not widen them.
 
 **Users and access**
-1. Every page and API handler that touches per-user data gets the user from `requestUser(locals)` and passes `userId` explicitly to every lib call. Never rely on a `DEFAULT_USER_ID` default parameter, and never take a user id, email or owner flag from the body, query, params or headers. Every query on a table with `user_id` filters by it (the scheduler's user enumeration, the run-retention purge `purgeOldRuns` and migrations are the only exceptions).
+1. Every page and API handler that touches per-user data gets the user from `requestUser(locals)` and passes `userId` explicitly to every lib call. Never rely on a `DEFAULT_USER_ID` default parameter, and never take a user id, email or owner flag from the body, query, params or headers. Every query on a table with `user_id` filters by it (the scheduler's user enumeration and migrations are the only exceptions).
 2. Routes are private by default. A new entry in `PUBLIC_PATHS` or `PUBLIC_PREFIXES` is allowed only if its handler reads no DB or feed data. The access policy is checked on every request and scheduler tick, not only at login, and owner status never derives from an unverified email. `security.checkOrigin` stays on, and GET/HEAD handlers never write state or trigger a paid call.
 
 **Input, paths and processes**
