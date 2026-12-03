@@ -4,12 +4,14 @@ import {
   DEFAULT_GENERATION_SETTINGS,
   type GenerationRun,
   type GenerationTopic,
+  type RegenerateAudioResult,
   type RunGenerationResult,
 } from '../../../src/types/generation';
 import { DEFAULT_USER_ID } from '../../../src/lib/auth/user';
 import { openDatabase } from '../../../src/lib/database';
 import { createTopic, deleteTopic } from '../../../src/lib/generator/topics';
 import {
+  AudioRunBusyError,
   createQueue,
   DailyManualLimitError,
   MAX_MANUAL_RUNS_PER_DAY,
@@ -18,6 +20,7 @@ import {
   TopicBusyError,
   TopicNotFoundError,
   toShortError,
+  type AudioRunner,
   type GenerationRunner,
 } from '../../../src/lib/generator/queue';
 import {
@@ -632,5 +635,126 @@ describe('fair order, per-user caps and the run deadline', () => {
     } finally {
       vi.useRealTimers();
     }
+  });
+});
+
+describe('audio regeneration in the queue', () => {
+  const SESSION = { sessionDate: '2026-06-12', sessionTopic: 'llm-hardware' };
+
+  function makeAudioQueue(audioRunner: AudioRunner, runner: GenerationRunner = async () => RESULT) {
+    return createQueue({ getDb: () => db, runner, audioRunner, now: () => NOW, logger: silentLogger });
+  }
+
+  const finished = (input: { sessionDate: string; sessionTopic: string }): RegenerateAudioResult => ({
+    sessionDate: input.sessionDate,
+    sessionTopic: input.sessionTopic,
+    parts: 1,
+  });
+
+  it('queues the regeneration as an audio run without a topic, and runs it with the session and the settings', async () => {
+    const audioRunner = vi.fn<AudioRunner>(async (input) => finished(input));
+    const runner = vi.fn<GenerationRunner>(async () => RESULT);
+    const queue = makeAudioQueue(audioRunner, runner);
+
+    const run = queue.enqueueAudioRun(SESSION);
+    expect(run).toMatchObject({
+      trigger: 'audio',
+      status: 'running',
+      topic_id: null,
+      session_date: SESSION.sessionDate,
+      session_topic: SESSION.sessionTopic,
+    });
+
+    await queue.whenIdle();
+    expect(audioRunner).toHaveBeenCalledWith(
+      expect.objectContaining({
+        runId: run.id,
+        userId: DEFAULT_USER_ID,
+        sessionDate: SESSION.sessionDate,
+        sessionTopic: SESSION.sessionTopic,
+        settings: expect.objectContaining({ ttsVoice: 'Kore' }),
+        signal: expect.any(AbortSignal),
+      }),
+    );
+    expect(runner).not.toHaveBeenCalled();
+    expect(getRun(run.id)).toMatchObject({ status: 'success', step: 'done', error: null });
+  });
+
+  it('refuses a second regeneration of the same session while one is queued or running, not another session', async () => {
+    const gate = deferred<RegenerateAudioResult>();
+    const queue = makeAudioQueue(() => gate.promise);
+
+    const first = queue.enqueueAudioRun(SESSION);
+    expect(() => queue.enqueueAudioRun(SESSION)).toThrow(AudioRunBusyError);
+    expect(() => queue.enqueueAudioRun({ ...SESSION, sessionTopic: 'otro-tema' })).not.toThrow();
+
+    gate.resolve(finished(SESSION));
+    await queue.whenIdle();
+    expect(getRun(first.id).status).toBe('success');
+  });
+
+  it('counts audio regenerations toward the daily maximum of manual runs, for audio and topic runs alike', async () => {
+    for (let i = 0; i < MAX_MANUAL_RUNS_PER_DAY - 1; i += 1) {
+      const run = createRun(db, { topic: topicRef(), trigger: 'manual', sessionDate: '2026-06-15' });
+      finishRun(db, run.id, { status: 'error', error: 'fallo' });
+    }
+    const queue = makeAudioQueue(async (input) => finished(input));
+
+    expect(() => queue.enqueueAudioRun(SESSION)).not.toThrow();
+    expect(() => queue.enqueueAudioRun({ ...SESSION, sessionTopic: 'otro-tema' })).toThrow(DailyManualLimitError);
+    expect(() => queue.enqueueRun({ topicId: historia.id, trigger: 'manual' })).toThrow(DailyManualLimitError);
+    expect(() => queue.enqueueRun({ topicId: historia.id, trigger: 'schedule' })).not.toThrow();
+    await queue.whenIdle();
+  });
+
+  it('refuses a regeneration past the per-user cap of queued and running runs', async () => {
+    const gate = deferred<RunGenerationResult>();
+    const queue = createQueue({
+      getDb: () => db,
+      runner: () => gate.promise,
+      audioRunner: async (input) => finished(input),
+      now: () => NOW,
+      logger: silentLogger,
+    });
+    const ciencia = createTopic(db, { name: 'Ciencia', days: [1] });
+    queue.enqueueRun({ topicId: ia.id, trigger: 'manual' });
+    queue.enqueueRun({ topicId: historia.id, trigger: 'manual' });
+    queue.enqueueRun({ topicId: ciencia.id, trigger: 'manual' });
+
+    expect(() => queue.enqueueAudioRun(SESSION)).toThrow(RunQueueFullError);
+    expect(db.prepare("SELECT COUNT(*) AS n FROM generation_runs WHERE trigger = 'audio'").get()).toEqual({ n: 0 });
+
+    gate.resolve(RESULT);
+    await queue.whenIdle();
+  });
+
+  it('cancels a queued regeneration without running it, and the queue goes on', async () => {
+    const gate = deferred<RunGenerationResult>();
+    const audioRunner = vi.fn<AudioRunner>(async (input) => finished(input));
+    const queue = createQueue({ getDb: () => db, runner: () => gate.promise, audioRunner, now: () => NOW, logger: silentLogger });
+    const topicRun = queue.enqueueRun({ topicId: ia.id, trigger: 'manual' });
+    const audio = queue.enqueueAudioRun(SESSION);
+
+    expect(queue.cancelRun(audio.id)).toBe(true);
+    expect(getRun(audio.id)).toMatchObject({ status: 'error', error: 'Cancelado' });
+
+    gate.resolve(RESULT);
+    await queue.whenIdle();
+    expect(audioRunner).not.toHaveBeenCalled();
+    expect(getRun(topicRun.id).status).toBe('success');
+  });
+
+  it('records a failing regeneration as an error, and the next run still starts', async () => {
+    const runner = vi.fn<GenerationRunner>(async () => RESULT);
+    const queue = makeAudioQueue(async () => {
+      throw new Error('Regeneración del audio fallida: sin red');
+    }, runner);
+
+    const audio = queue.enqueueAudioRun(SESSION);
+    const topicRun = queue.enqueueRun({ topicId: ia.id, trigger: 'manual' });
+    await queue.whenIdle();
+
+    expect(getRun(audio.id)).toMatchObject({ status: 'error', error: 'Regeneración del audio fallida: sin red' });
+    expect(getRun(topicRun.id).status).toBe('success');
   });
 });

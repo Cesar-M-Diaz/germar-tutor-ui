@@ -405,10 +405,11 @@ flowchart TD
     subgraph DISPARO ["Trigger"]
         A["scheduler.ts runSchedulerTick<br/>every 60 s, per user"]
         B["POST /api/generation/topics/:id/run<br/>Generar ahora button"]
+        AUD["POST /api/sessions/:date/:topic/regenerate-audio<br/>Regenerar audio button"]
         CANC["POST /api/generation/runs/:id/cancel"]
     end
-    C["queue.ts enqueueRun and runJob<br/>run running with step NULL (queued)"]
-    CAP["429 over the caps<br/>3 queued or running per user, 10 manual runs a day"]
+    C["queue.ts enqueueRun, enqueueAudioRun and runJob<br/>run running with step NULL (queued)"]
+    CAP["429 over the caps<br/>3 queued or running per user, 10 manual runs and audio regenerations a day"]
     subgraph INV ["Research (research.ts)"]
         E{"Google Search?<br/>google mode, or auto with a Google key and (Google model or no Tavily)"}
         F["researchWithGoogle<br/>Google Search and URL Context"]
@@ -431,6 +432,8 @@ flowchart TD
     A -->|"enqueues due topics, skipped at the queue cap"| C
     B -->|"manual trigger, 409 if a run for the topic already exists"| C
     B -->|"over the caps"| CAP
+    AUD -->|"audio run with no topic, 409 if one is queued for that session"| C
+    AUD -->|"over the caps"| CAP
     CANC -->|"cancelRun, 409 if already finished"| C
     C -->|"runGeneration, step research"| E
     C -->|"fails before research: validation, voice key, quota"| U
@@ -463,7 +466,7 @@ flowchart TD
     C -->|"deadline 20 min or cancel aborts the signal"| U
 ```
 
-Two triggers, the scheduler tick and the *Generar ahora* button, both converge on `enqueueRun`, which creates the row in `generation_runs` and processes it in a queue that runs one run at a time, picking the next run fairly (the owner first, then turns between users). The per-user caps are checked before the row is created, and the cancel route and the 20-minute deadline both abort a run through its signal. Research uses Google Search only in the cases the decision diamond sends there; otherwise the model searches and reads using tools, and the search falls back through Tavily → SearXNG → Bing News RSS → Google News RSS. A search or read failure is not fatal, but if no source gets read, the run fails. Audio is encoded as MP3 even though the file is named `.ogg`: that is the feed contract (`tts.ts`). Nothing is published until `commitFiles`, which renames the temp files, with the `.md` ones last, and rolls back if anything fails.
+Three triggers feed the queue. The scheduler tick and the *Generar ahora* button converge on `enqueueRun`, and the *Regenerar audio* action of a session converges on `enqueueAudioRun`, which stores a run with trigger `audio` and no topic, so it never covers a topic for the scheduler. Both create the row in `generation_runs` and process it in a queue that runs one run at a time, picking the next run fairly (the owner first, then turns between users). The per-user caps are checked before the row is created, and the cancel route and the 20-minute deadline both abort a run through its signal. Research uses Google Search only in the cases the decision diamond sends there; otherwise the model searches and reads using tools, and the search falls back through Tavily → SearXNG → Bing News RSS → Google News RSS. A search or read failure is not fatal, but if no source gets read, the run fails. Audio is encoded as MP3 even though the file is named `.ogg`: that is the feed contract (`tts.ts`). Nothing is published until `commitFiles`, which renames the temp files, with the `.md` ones last, and rolls back if anything fails.
 
 ### One run, step by step
 
@@ -487,6 +490,7 @@ sequenceDiagram
     Sched->>Sched: runSchedulerTick now, then every 60 s
     Sched->>Queue: enqueueRun trigger schedule for each due topic
     Api->>Queue: enqueueRun trigger manual
+    Api->>Queue: enqueueAudioRun trigger audio, no topic
     Note over Queue: Caps checked first, 3 per user and 10 manual a day, else 429
     Queue->>DB: createRun INSERT status running, step NULL
     Note over Queue: One run at a time, in-memory queue with a fair pick between users
@@ -581,7 +585,7 @@ The DB has only three `status` values (`running`, `success` and `error`, with a 
 
 ## 7. Data
 
-### Database schema (`user_version` 8)
+### Database schema (`user_version` 9)
 
 ```mermaid
 erDiagram
@@ -649,7 +653,7 @@ erDiagram
         TEXT user_id
         TEXT topic_id "nullable, logical reference"
         TEXT topic_name "survives topic deletion"
-        TEXT trigger "schedule or manual"
+        TEXT trigger "schedule, manual or audio"
         TEXT status "running, success or error"
         TEXT step "nullable"
         TEXT session_date "nullable"
@@ -698,8 +702,11 @@ flowchart TD
     O -->|"no"| P{"less than 8?"}
     O1 --> P
     P -->|"yes"| P1["v8 DROP INDEX idx_generation_runs_scheduled_once"]
-    P -->|"no"| L["PRAGMA user_version = 8"]
-    P1 --> L
+    P -->|"no"| Q{"less than 9?"}
+    P1 --> Q
+    Q -->|"yes"| Q1["v9 rebuild generation_runs with the audio trigger, if its CHECK lacks it"]
+    Q -->|"no"| L["PRAGMA user_version = 9"]
+    Q1 --> L
     L --> M["Indexes, including the user_id ones<br/>and the partial unique index for scheduled runs (v8 form)"]
 ```
 
@@ -757,7 +764,7 @@ The feed is a flat directory with no index: a session is the pair `date-topic`, 
 | `provider_credentials` | `lib/providerCredentials.ts` | `lib/providerCredentials.ts`, via `lib/providers.ts` and `generator/research.ts` | `api/settings/providers/*`, `api/chat.ts`, generation and comprehension |
 | `app_settings` | `lib/generator/settings.ts` (key `generation`), `lib/preferences.ts` (key `preferences`) | the same | `api/generation/settings.ts`, `api/preferences.ts`, the queue and the scheduler, pages that use the language |
 | `generation_topics` | `lib/generator/topics.ts` | `lib/generator/topics.ts` | `api/generation/topics/*`, scheduler, queue |
-| `generation_runs` | `lib/generator/runs.ts`; `topics.ts` sets `topic_id` to NULL on delete | `lib/generator/runs.ts` | `api/generation/runs/index.ts`, `api/generation/runs/[id]/cancel.ts`, `api/generation/topics/[id]/run.ts`, queue, scheduler |
+| `generation_runs` | `lib/generator/runs.ts`; `topics.ts` sets `topic_id` to NULL on delete | `lib/generator/runs.ts` | `api/generation/runs/index.ts`, `api/generation/runs/[id]/cancel.ts`, `api/generation/topics/[id]/run.ts`, `api/sessions/[date]/[topic]/regenerate-audio.ts`, queue, scheduler |
 | `ai_usage` | `lib/rateLimit.ts` `consumeAiQuota`, a check and an increment in one transaction; rows older than seven days are purged | `lib/rateLimit.ts` | `api/chat.ts`, `api/comprehension/*`, `api/sessions/[date]/[topic]/translate.ts`, `api/sessions/[date]/[topic]/realign.ts`, `api/generation/voice-preview.ts`, `api/settings/providers/[providerId]/test.ts` |
 
 ## 8. Data flows
@@ -1010,7 +1017,7 @@ flowchart LR
     P1(["1 · POST .../realign<br/>session date and topic"])
     F1[("feed: -partN.ogg and -partN.cues.json")]
     P2(["2 · Parts on disk<br/>from part 1 up to the first incomplete pair"])
-    P3(["3 · Lock (409 while one runs), then consumeAiQuota<br/>realign: 5 per minute, 30 per day"])
+    P3(["3 · Lock and regeneration check (409 while busy), then consumeAiQuota<br/>realign: 5 per minute, 30 per day"])
     D4[("ai_usage")]
     P4(["4 · Sentences of the stored text<br/>splitSentences"])
     P5(["5 · Decode with ffmpeg<br/>MP3 to PCM 24 kHz, no AI call"])
@@ -1197,6 +1204,8 @@ flowchart LR
 ```
 
 The PCM and the per-sentence timings only live in memory; the `.ogg` files, the `.cues.json` files (with the text of each part), the `.md` files and `.last-session.json` persist. If the process is cut off midway, `recoverInterruptedRuns` marks the run as error, but the temp files stay in the feed (they count toward the quota and show up in `/admin`).
+
+The audio regeneration (`regenerateSessionAudio` in `pipeline.ts`, trigger `audio`) runs the same audio step for a session that already has its German text: it reads `<date>-<topic>-de.md` again, checks it with `speechPartsOf` (the same parts and the same `MAX_TTS_PARTS` cap, before any request), writes the parts under the run's temporary names and only then replaces the existing `partN.ogg` and `partN.cues.json` together, deleting the parts beyond the new count. The `.md` files and `.last-session.json` are not written, and a failure or a cancel removes the temporary files and leaves the old audio in place.
 
 ### Identity
 

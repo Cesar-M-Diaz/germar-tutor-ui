@@ -56,6 +56,41 @@ export function sessionDateFor(now: Date, timeZone: string): string {
   }).format(now);
 }
 
+/**
+ * Instant (epoch ms) at which the session day of `now` begins in `timeZone`, its local midnight.
+ * The offset of the zone changes on DST days, so the midnight is corrected with the offset found
+ * at the first estimate.
+ */
+export function sessionDayStart(now: Date, timeZone: string): number {
+  const midnightAsUtc = Date.parse(`${sessionDateFor(now, timeZone)}T00:00:00Z`);
+  const estimate = midnightAsUtc - zoneOffsetMs(midnightAsUtc, timeZone);
+  return midnightAsUtc - zoneOffsetMs(estimate, timeZone);
+}
+
+/** Offset of a time zone at an instant: its wall-clock time minus UTC, in ms (whole seconds). */
+function zoneOffsetMs(epochMs: number, timeZone: string): number {
+  const parts = new Intl.DateTimeFormat('en-US', {
+    timeZone,
+    hourCycle: 'h23',
+    year: 'numeric',
+    month: 'numeric',
+    day: 'numeric',
+    hour: 'numeric',
+    minute: 'numeric',
+    second: 'numeric',
+  }).formatToParts(new Date(epochMs));
+  const field = (type: string): number => Number(parts.find((part) => part.type === type)?.value);
+  const wallClockAsUtc = Date.UTC(
+    field('year'),
+    field('month') - 1,
+    field('day'),
+    field('hour'),
+    field('minute'),
+    field('second'),
+  );
+  return wallClockAsUtc - Math.floor(epochMs / 1000) * 1000;
+}
+
 function parseProviderId(value: unknown): string {
   if (typeof value !== 'string' || value.trim() === '') {
     throw new SettingsValidationError('providerId', 'providerId must be a non-empty string');

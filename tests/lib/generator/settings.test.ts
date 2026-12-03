@@ -7,6 +7,7 @@ import {
   MODEL_ID_MAX,
   SettingsValidationError,
   sessionDateFor,
+  sessionDayStart,
   updateGenerationSettings,
 } from '../../../src/lib/generator/settings';
 import {
@@ -225,5 +226,29 @@ describe('sessionDateFor', () => {
     const instant = new Date('2026-06-15T22:30:00Z'); // 00:30 on Tuesday in Berlin
     expect(sessionDateFor(instant, 'Europe/Berlin')).toBe('2026-06-16');
     expect(sessionDateFor(instant, 'UTC')).toBe('2026-06-15');
+  });
+});
+
+describe('sessionDayStart', () => {
+  it('is the local midnight of the session day in the zone', () => {
+    // 15 June 2026, 12:00 in Berlin (UTC+2): the day began at 22:00 UTC on the 14th.
+    expect(new Date(sessionDayStart(new Date('2026-06-15T10:00:00Z'), 'Europe/Berlin')).toISOString()).toBe(
+      '2026-06-14T22:00:00.000Z',
+    );
+    // New York is UTC-4 in June: its midnight is 04:00 UTC.
+    expect(new Date(sessionDayStart(new Date('2026-06-15T10:00:00Z'), 'America/New_York')).toISOString()).toBe(
+      '2026-06-15T04:00:00.000Z',
+    );
+  });
+
+  it('follows the offset change of the day the clocks move', () => {
+    // Berlin moves to summer time on 29 March 2026: that day starts at 23:00 UTC on the 28th,
+    // and the next one (already UTC+2) at 22:00 UTC on the 29th.
+    expect(new Date(sessionDayStart(new Date('2026-03-29T12:00:00Z'), 'Europe/Berlin')).toISOString()).toBe(
+      '2026-03-28T23:00:00.000Z',
+    );
+    expect(new Date(sessionDayStart(new Date('2026-03-30T12:00:00Z'), 'Europe/Berlin')).toISOString()).toBe(
+      '2026-03-29T22:00:00.000Z',
+    );
   });
 });

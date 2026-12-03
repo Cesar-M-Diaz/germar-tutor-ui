@@ -15,6 +15,7 @@ import { requestUser } from '../../../../../lib/auth/user';
 import { getUserOutputDir } from '../../../../../lib/config';
 import { getDb } from '../../../../../lib/database';
 import { listSessionAudioParts, realignSessionAudio, type SessionAudioPart } from '../../../../../lib/generator/realign';
+import { getRunningAudioRun } from '../../../../../lib/generator/runs';
 import { logError } from '../../../../../lib/logSafe';
 import { aiLimitResponse, consumeAiQuota } from '../../../../../lib/rateLimit';
 import { SAFE_DATE_REGEX, SAFE_TOPIC_REGEX } from '../../../../../lib/sessions';
@@ -52,8 +53,13 @@ export const POST: APIRoute = async ({ request, params, locals }) => {
   if (realignInProgress) {
     return jsonError(409, 'Ya hay una re-alineación en curso. Inténtalo de nuevo en unos segundos.');
   }
+  // A regeneration of this session replaces the audio the cues describe: wait until it is over.
+  const db = getDb();
+  if (getRunningAudioRun(db, userId, date, topic)) {
+    return jsonError(409, 'Hay una regeneración de audio de esta sesión en cola o en curso. Espera a que termine.');
+  }
   // Counted right before the work: a refused call consumes nothing.
-  const quota = consumeAiQuota(getDb(), userId, 'realign');
+  const quota = consumeAiQuota(db, userId, 'realign');
   if (!quota.ok) return aiLimitResponse(quota);
 
   realignInProgress = true;

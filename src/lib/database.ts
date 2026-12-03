@@ -162,6 +162,49 @@ function migrateToV5(db: DatabaseType): void {
   })();
 }
 
+/**
+ * v9 — the 'audio' trigger (an audio regeneration, queue.ts). SQLite cannot change a CHECK constraint,
+ * so generation_runs is rebuilt with the new list when its stored definition does not have it yet (a
+ * fresh database gets it from APP_TABLES_SQL). Rows keep their rowid, so the order of the history holds.
+ * The indexes go with the old table; APP_INDEX_SQL recreates them right after the migrations.
+ */
+function migrateToV9(db: DatabaseType): void {
+  const table = db
+    .prepare("SELECT sql FROM sqlite_master WHERE type = 'table' AND name = 'generation_runs'")
+    .get() as { sql: string } | undefined;
+  if (!table || table.sql.includes("'audio'")) return;
+
+  db.transaction(() => {
+    db.exec(`
+      CREATE TABLE generation_runs_v9 (
+        id TEXT PRIMARY KEY,
+        user_id TEXT NOT NULL DEFAULT 'default',
+        topic_id TEXT,
+        topic_name TEXT NOT NULL,
+        trigger TEXT NOT NULL CHECK (trigger IN ('schedule', 'manual', 'audio')),
+        status TEXT NOT NULL CHECK (status IN ('running', 'success', 'error')),
+        step TEXT,
+        session_date TEXT,
+        session_topic TEXT,
+        error TEXT,
+        log TEXT NOT NULL DEFAULT '',
+        started_at INTEGER NOT NULL,
+        finished_at INTEGER
+      );
+      INSERT INTO generation_runs_v9 (
+        rowid, id, user_id, topic_id, topic_name, trigger, status, step,
+        session_date, session_topic, error, log, started_at, finished_at
+      )
+        SELECT
+          rowid, id, user_id, topic_id, topic_name, trigger, status, step,
+          session_date, session_topic, error, log, started_at, finished_at
+        FROM generation_runs;
+      DROP TABLE generation_runs;
+      ALTER TABLE generation_runs_v9 RENAME TO generation_runs;
+    `);
+  })();
+}
+
 /** Apply additive migrations gated by PRAGMA user_version. */
 function runMigrations(db: DatabaseType): void {
   const version = (db.pragma('user_version', { simple: true }) as number) ?? 0;
@@ -229,7 +272,11 @@ function runMigrations(db: DatabaseType): void {
     db.exec('DROP INDEX IF EXISTS idx_generation_runs_scheduled_once');
   }
 
-  db.pragma(`user_version = ${Math.max(version, 8)}`);
+  if (version < 9) {
+    migrateToV9(db);
+  }
+
+  db.pragma(`user_version = ${Math.max(version, 9)}`);
 }
 
 /**
@@ -287,7 +334,7 @@ CREATE TABLE IF NOT EXISTS generation_runs (
   user_id TEXT NOT NULL DEFAULT 'default',
   topic_id TEXT,
   topic_name TEXT NOT NULL,
-  trigger TEXT NOT NULL CHECK (trigger IN ('schedule', 'manual')),
+  trigger TEXT NOT NULL CHECK (trigger IN ('schedule', 'manual', 'audio')),
   status TEXT NOT NULL CHECK (status IN ('running', 'success', 'error')),
   step TEXT,
   session_date TEXT,

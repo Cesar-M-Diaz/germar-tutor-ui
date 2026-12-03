@@ -1,6 +1,7 @@
 import { useState } from 'react';
 import { SessionProvider, useSession } from './SessionContext';
 import { StudyHeaderControls } from './StudyHeaderControls';
+import { SessionAudioActions } from './SessionAudioActions';
 import { ThemeToggle } from './ThemeToggle';
 import { SessionController } from './SessionController';
 import { AudioPlayer } from './AudioPlayer';
@@ -58,6 +59,9 @@ function SessionReaderInner({
 
         <div className="flex items-center gap-1.5 sm:gap-2">
           <StudyHeaderControls />
+          {audioUrls.length > 0 && (
+            <SessionAudioActions lang={lang} sessionDate={sessionDate} sessionTopic={sessionTopic} />
+          )}
           <button
             data-testid="shadowing-toggle"
             type="button"

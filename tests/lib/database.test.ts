@@ -34,9 +34,9 @@ describe('openDatabase', () => {
     db.close();
   });
 
-  it('sets PRAGMA user_version to 8 after opening, creates ai_usage and adds auth_sessions.sub', () => {
+  it('sets PRAGMA user_version to 9 after opening, creates ai_usage and adds auth_sessions.sub', () => {
     const db = openDatabase(':memory:');
-    expect(db.pragma('user_version', { simple: true })).toBe(8);
+    expect(db.pragma('user_version', { simple: true })).toBe(9);
     const columns = db.prepare('PRAGMA table_info(ai_usage)').all() as { name: string }[];
     expect(columns.map((c) => c.name)).toEqual(['user_id', 'bucket', 'day', 'count']);
     const sessionColumns = db.prepare('PRAGMA table_info(auth_sessions)').all() as { name: string }[];
@@ -91,7 +91,7 @@ describe('openDatabase', () => {
     expect(columnNames).toEqual(
       expect.arrayContaining(['user_id', 'ease_factor', 'interval_days', 'repetitions', 'due_at', 'last_reviewed', 'cloze_sentence']),
     );
-    expect(migrated.pragma('user_version', { simple: true })).toBe(8);
+    expect(migrated.pragma('user_version', { simple: true })).toBe(9);
 
     // The legacy row survives with default SRS values.
     const row = migrated.prepare('SELECT * FROM vocabulary WHERE id = ?').get('legacy-1') as {
@@ -123,7 +123,7 @@ describe('openDatabase', () => {
     legacy.close();
 
     const migrated = openDatabase(dbPath);
-    expect(migrated.pragma('user_version', { simple: true })).toBe(8);
+    expect(migrated.pragma('user_version', { simple: true })).toBe(9);
     expect(migrated.prepare('SELECT email, sub FROM auth_sessions').all()).toEqual([
       { email: 'alumno@example.com', sub: null },
     ]);
@@ -131,7 +131,7 @@ describe('openDatabase', () => {
 
     // A second open (a restart) finds the column and changes nothing.
     const again = openDatabase(dbPath);
-    expect(again.pragma('user_version', { simple: true })).toBe(8);
+    expect(again.pragma('user_version', { simple: true })).toBe(9);
     again.close();
 
     // A version reset to 6 on a file that already has the column is accepted as is.
@@ -139,8 +139,74 @@ describe('openDatabase', () => {
     reset.pragma('user_version = 6');
     reset.close();
     const reopened = openDatabase(dbPath);
-    expect(reopened.pragma('user_version', { simple: true })).toBe(8);
+    expect(reopened.pragma('user_version', { simple: true })).toBe(9);
     reopened.close();
+    fs.rmSync(tempDir, { recursive: true, force: true });
+  });
+
+  it('migrates a v8 database to v9: generation_runs accepts the audio trigger and keeps its rows in order', () => {
+    const tempDir = fs.mkdtempSync(path.join(os.tmpdir(), 'v9-migrate-'));
+    const dbPath = path.join(tempDir, 'v8.db');
+    const legacy = openDatabase(dbPath);
+    // The v8 table allowed only the schedule and manual triggers.
+    legacy.exec(`
+      DROP TABLE generation_runs;
+      CREATE TABLE generation_runs (
+        id TEXT PRIMARY KEY,
+        user_id TEXT NOT NULL DEFAULT 'default',
+        topic_id TEXT,
+        topic_name TEXT NOT NULL,
+        trigger TEXT NOT NULL CHECK (trigger IN ('schedule', 'manual')),
+        status TEXT NOT NULL CHECK (status IN ('running', 'success', 'error')),
+        step TEXT,
+        session_date TEXT,
+        session_topic TEXT,
+        error TEXT,
+        log TEXT NOT NULL DEFAULT '',
+        started_at INTEGER NOT NULL,
+        finished_at INTEGER
+      );
+      PRAGMA user_version = 8;
+    `);
+    const insert = legacy.prepare(
+      `INSERT INTO generation_runs (id, topic_id, topic_name, trigger, status, session_date, started_at)
+       VALUES (?, 't1', 'IA', ?, 'success', '2026-06-15', ?)`,
+    );
+    insert.run('first', 'schedule', 1);
+    insert.run('second', 'manual', 2);
+    legacy.close();
+
+    const migrated = openDatabase(dbPath);
+    try {
+      expect(migrated.pragma('user_version', { simple: true })).toBe(9);
+      expect(migrated.prepare('SELECT id, trigger FROM generation_runs ORDER BY rowid').all()).toEqual([
+        { id: 'first', trigger: 'schedule' },
+        { id: 'second', trigger: 'manual' },
+      ]);
+      expect(() =>
+        migrated
+          .prepare(
+            `INSERT INTO generation_runs (id, topic_id, topic_name, trigger, status, session_topic, started_at)
+             VALUES ('audio-run', NULL, 'llm', 'audio', 'running', 'llm', 3)`,
+          )
+          .run(),
+      ).not.toThrow();
+      // The scheduled-once index is back after the rebuild, and it still covers the scheduled run of t1.
+      const indexes = migrated
+        .prepare("SELECT name FROM sqlite_master WHERE type = 'index' AND tbl_name = 'generation_runs'")
+        .all() as { name: string }[];
+      expect(indexes.map((index) => index.name)).toContain('idx_generation_runs_scheduled_once');
+      expect(() =>
+        migrated
+          .prepare(
+            `INSERT INTO generation_runs (id, topic_id, topic_name, trigger, status, session_date, started_at)
+             VALUES ('third', 't1', 'IA', 'schedule', 'running', '2026-06-15', 4)`,
+          )
+          .run(),
+      ).toThrow(/UNIQUE/);
+    } finally {
+      migrated.close();
+    }
     fs.rmSync(tempDir, { recursive: true, force: true });
   });
 
@@ -165,7 +231,7 @@ describe('openDatabase', () => {
 
     const migrated = openDatabase(dbPath);
     try {
-      expect(migrated.pragma('user_version', { simple: true })).toBe(8);
+      expect(migrated.pragma('user_version', { simple: true })).toBe(9);
       const insert = migrated.prepare(
         `INSERT INTO generation_runs (id, topic_id, topic_name, trigger, status, session_date, started_at)
          VALUES (?, 't1', 'IA', 'schedule', 'running', '2026-06-15', 2)`,

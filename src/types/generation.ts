@@ -26,7 +26,11 @@ export interface GenerationTopic {
   updated_at: number;
 }
 
-export type GenerationTrigger = 'schedule' | 'manual';
+/**
+ * Why a run was created. 'audio' regenerates the audio of an existing session (no topic: topic_id is
+ * NULL, so it never covers a topic for the scheduler); it counts toward the per-user caps like a manual run.
+ */
+export type GenerationTrigger = 'schedule' | 'manual' | 'audio';
 export type GenerationStatus = 'running' | 'success' | 'error';
 
 /** Pipeline steps, in order. */
@@ -133,4 +137,27 @@ export interface RunGenerationResult {
   sessionTopic: string;
   /** File names written to the feed. */
   files: string[];
+}
+
+/**
+ * Input of an audio regeneration (src/lib/generator/pipeline.ts regenerateSessionAudio): the session's
+ * German text is read aloud again with the user's current voice settings.
+ */
+export interface RegenerateAudioInput {
+  runId: string;
+  userId: string;
+  /** Session whose audio is replaced (its `<date>-<sessionTopic>-de.md` is the text read). */
+  sessionDate: string;
+  sessionTopic: string;
+  settings: GenerationSettings;
+  onStep: (step: GenerationStep) => void;
+  log: (line: string) => void;
+  signal?: AbortSignal;
+}
+
+export interface RegenerateAudioResult {
+  sessionDate: string;
+  sessionTopic: string;
+  /** Number of audio parts written. */
+  parts: number;
 }

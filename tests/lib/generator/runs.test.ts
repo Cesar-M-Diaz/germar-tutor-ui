@@ -5,8 +5,12 @@ import { DEFAULT_USER_ID } from '../../../src/lib/auth/user';
 import { openDatabase } from '../../../src/lib/database';
 import {
   AlreadyScheduledError,
+  countAudioRunsSince,
+  createAudioRun,
   createRun,
   finishRun,
+  getRunningAudioRun,
+  getScheduledTopicIds,
   MAX_FINISHED_RUNS_PER_USER,
   purgeOldRuns,
   recoverInterruptedRuns,
@@ -133,5 +137,63 @@ describe('purgeOldRuns', () => {
 
     expect(purgeOldRuns(db, NOW)).toBe(0);
     expect(remainingIds()).toEqual(['recent']);
+  });
+});
+
+describe('audio regeneration runs', () => {
+  /** An audio run inserted with a fixed start time (createAudioRun stamps the current time). */
+  function insertAudioRun(id: string, startedAt: number, userId: string = DEFAULT_USER_ID): void {
+    db.prepare(
+      `INSERT INTO generation_runs (id, user_id, topic_id, topic_name, trigger, status, session_date, session_topic, log, started_at)
+       VALUES (?, ?, NULL, 'llm', 'audio', 'success', '2026-06-01', 'llm', '', ?)`,
+    ).run(id, userId, startedAt);
+  }
+
+  it('creates a queued audio run without a topic, named after the session', () => {
+    const run = createAudioRun(db, { sessionDate: '2026-06-12', sessionTopic: 'llm-hardware', userId: 'alice@example.com' });
+
+    expect(run).toMatchObject({
+      trigger: 'audio',
+      status: 'running',
+      step: null,
+      topic_id: null,
+      topic_name: 'llm-hardware',
+      session_date: '2026-06-12',
+      session_topic: 'llm-hardware',
+    });
+    expect(db.prepare('SELECT user_id FROM generation_runs WHERE id = ?').get(run.id)).toEqual({
+      user_id: 'alice@example.com',
+    });
+  });
+
+  it('finds the regeneration of a session while it is queued or running, for that user only', () => {
+    const run = createAudioRun(db, { sessionDate: '2026-06-12', sessionTopic: 'llm-hardware' });
+
+    expect(getRunningAudioRun(db, DEFAULT_USER_ID, '2026-06-12', 'llm-hardware')?.id).toBe(run.id);
+    expect(getRunningAudioRun(db, DEFAULT_USER_ID, '2026-06-13', 'llm-hardware')).toBeNull();
+    expect(getRunningAudioRun(db, 'bob@example.com', '2026-06-12', 'llm-hardware')).toBeNull();
+
+    finishRun(db, run.id, { status: 'success', sessionTopic: 'llm-hardware' });
+    expect(getRunningAudioRun(db, DEFAULT_USER_ID, '2026-06-12', 'llm-hardware')).toBeNull();
+  });
+
+  it('counts the audio regenerations requested since a time, and no other kind of run', () => {
+    insertAudioRun('old', NOW.getTime() - 2 * DAY_MS);
+    insertAudioRun('today', NOW.getTime() - 1000);
+    insertAudioRun('other-user', NOW.getTime() - 1000, 'bob@example.com');
+    insertRun({ status: 'success', startedAt: NOW.getTime() - 1000, finishedAt: null });
+
+    expect(countAudioRunsSince(db, DEFAULT_USER_ID, NOW.getTime() - 60 * 60_000)).toBe(1);
+    expect(countAudioRunsSince(db, DEFAULT_USER_ID, 0)).toBe(2);
+  });
+
+  it('never covers a topic for the scheduler, so the topic still gets its scheduled run that day', () => {
+    const run = createAudioRun(db, { sessionDate: '2026-06-15', sessionTopic: 'ia' });
+    finishRun(db, run.id, { status: 'success', sessionTopic: 'ia' });
+
+    expect(getScheduledTopicIds(db, '2026-06-15', DEFAULT_USER_ID).size).toBe(0);
+    expect(() =>
+      createRun(db, { topic, trigger: 'schedule', sessionDate: '2026-06-15' }),
+    ).not.toThrow();
   });
 });

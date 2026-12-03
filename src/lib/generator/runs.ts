@@ -44,7 +44,8 @@ export class AlreadyScheduledError extends Error {
 
 export interface CreateRunInput {
   topic: Pick<GenerationTopic, 'id' | 'name'>;
-  trigger: GenerationTrigger;
+  /** Topic runs only: the audio regenerations are created by createAudioRun. */
+  trigger: Exclude<GenerationTrigger, 'audio'>;
   sessionDate: string;
   userId?: string;
 }
@@ -74,25 +75,24 @@ function isScheduleConflict(err: unknown): boolean {
  * another scheduled run of that topic and date is not interrupted; an interrupted one does not
  * count, so its retry can be created.
  */
-export function createRun(db: DatabaseType, input: CreateRunInput): GenerationRun {
-  const userId = input.userId ?? DEFAULT_USER_ID;
-  const run: GenerationRun = {
+/** A run queued (state 'running', step NULL) with the given identity; its id and start time are new. */
+function newRun(
+  fields: Pick<GenerationRun, 'topic_id' | 'topic_name' | 'trigger' | 'session_date' | 'session_topic'>,
+): GenerationRun {
+  return {
     id: uuidv4(),
-    topic_id: input.topic.id,
-    topic_name: input.topic.name,
-    trigger: input.trigger,
+    ...fields,
     status: 'running',
     step: null,
-    session_date: input.sessionDate,
-    session_topic: null,
     error: null,
     log: '',
     started_at: Date.now(),
     finished_at: null,
   };
+}
 
-  try {
-    db.prepare(`
+function insertRun(db: DatabaseType, run: GenerationRun, userId: string): void {
+  db.prepare(`
       INSERT INTO generation_runs (
         id, user_id, topic_id, topic_name, trigger, status, step, session_date,
         session_topic, error, log, started_at, finished_at
@@ -101,6 +101,19 @@ export function createRun(db: DatabaseType, input: CreateRunInput): GenerationRu
         @session_topic, @error, @log, @started_at, @finished_at
       )
     `).run({ ...run, user_id: userId });
+}
+
+export function createRun(db: DatabaseType, input: CreateRunInput): GenerationRun {
+  const run = newRun({
+    topic_id: input.topic.id,
+    topic_name: input.topic.name,
+    trigger: input.trigger,
+    session_date: input.sessionDate,
+    session_topic: null,
+  });
+
+  try {
+    insertRun(db, run, input.userId ?? DEFAULT_USER_ID);
   } catch (err) {
     if (input.trigger === 'schedule' && isScheduleConflict(err)) {
       throw new AlreadyScheduledError(input.topic.id, input.sessionDate);
@@ -108,6 +121,30 @@ export function createRun(db: DatabaseType, input: CreateRunInput): GenerationRu
     throw err;
   }
 
+  return run;
+}
+
+export interface CreateAudioRunInput {
+  /** Date of the session whose audio is regenerated (YYYY-MM-DD). */
+  sessionDate: string;
+  /** Slug of that session (its `<date>-<sessionTopic>-de.md` is the text read aloud). */
+  sessionTopic: string;
+  userId?: string;
+}
+
+/**
+ * Creates the run of an audio regeneration (trigger 'audio'). It has no topic (topic_id NULL), so the
+ * scheduler never counts it as covering one; topic_name and session_topic are the session's slug.
+ */
+export function createAudioRun(db: DatabaseType, input: CreateAudioRunInput): GenerationRun {
+  const run = newRun({
+    topic_id: null,
+    topic_name: input.sessionTopic,
+    trigger: 'audio',
+    session_date: input.sessionDate,
+    session_topic: input.sessionTopic,
+  });
+  insertRun(db, run, input.userId ?? DEFAULT_USER_ID);
   return run;
 }
 
@@ -199,6 +236,33 @@ export function countManualRunsOn(db: DatabaseType, sessionDate: string, userId:
     )
     .get(userId, sessionDate) as { n: number };
   return row.n;
+}
+
+/**
+ * Audio regenerations the user requested since `sinceMs` (epoch ms). Their session_date is the session
+ * regenerated, not the day requested, so they are counted by started_at (the daily cap of queue.ts).
+ */
+export function countAudioRunsSince(db: DatabaseType, userId: string, sinceMs: number): number {
+  const row = db
+    .prepare(`SELECT COUNT(*) AS n FROM generation_runs WHERE user_id = ? AND trigger = 'audio' AND started_at >= ?`)
+    .get(userId, sinceMs) as { n: number };
+  return row.n;
+}
+
+/** The audio regeneration of a session that is queued or running, or null when there is none. */
+export function getRunningAudioRun(
+  db: DatabaseType,
+  userId: string,
+  sessionDate: string,
+  sessionTopic: string,
+): GenerationRun | null {
+  const row = db
+    .prepare(`SELECT ${RUN_COLUMNS} FROM generation_runs
+              WHERE user_id = ? AND trigger = 'audio' AND status = 'running'
+                AND session_date = ? AND session_topic = ?
+              ORDER BY started_at ASC, rowid ASC LIMIT 1`)
+    .get(userId, sessionDate, sessionTopic);
+  return (row as GenerationRun | undefined) ?? null;
 }
 
 /** The user's most recent runs first (limit defaults to 20). */

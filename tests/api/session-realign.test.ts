@@ -9,7 +9,8 @@ const ffmpeg = vi.hoisted(() => ({ decodeAudioToPcm: vi.fn() }));
 vi.mock('../../src/lib/generator/ffmpeg', () => ffmpeg);
 
 import { ALL, POST } from '../../src/pages/api/sessions/[date]/[topic]/realign';
-import { resetDb } from '../../src/lib/database';
+import { getDb, resetDb } from '../../src/lib/database';
+import { createAudioRun } from '../../src/lib/generator/runs';
 import { resetAiQuotaMemory } from '../../src/lib/rateLimit';
 
 const DATE = '2026-06-12';
@@ -171,6 +172,16 @@ describe('POST /api/sessions/[date]/[topic]/realign', () => {
 
     release(speechPcm(SENTENCES));
     expect((await first).status).toBe(200);
+  });
+
+  it('answers 409 while an audio regeneration of the session is queued or running', async () => {
+    writePart(ownerDir(), 1, 'speech');
+    createAudioRun(getDb(), { sessionDate: DATE, sessionTopic: TOPIC });
+
+    const res = await call();
+    expect(res.status).toBe(409);
+    expect((await res.json()).error).toContain('regeneración de audio');
+    expect(ffmpeg.decodeAudioToPcm).not.toHaveBeenCalled();
   });
 
   it('answers 429 with Retry-After once the minute quota of the user is used up', async () => {
