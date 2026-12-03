@@ -357,31 +357,47 @@ export const RUN_RETENTION_DAYS = 90;
 export const MAX_FINISHED_RUNS_PER_USER = 500;
 const DAY_MS = 24 * 60 * 60 * 1000;
 
+/** Users whose runs the purge visits in one pass (a bound for the enumeration, rule 3). */
+const MAX_PURGE_USERS = 10_000;
+
 /**
- * Deletes the finished runs (not queued or running) older than RUN_RETENTION_DAYS and, for each
- * user, the finished runs beyond the newest MAX_FINISHED_RUNS_PER_USER. A queued run is stored
- * as 'running' (see createRun), so it is never deleted. Returns how many runs it deleted.
+ * Users that have runs: the purge's user enumeration, the run-history counterpart of the
+ * scheduler's (listTopicUserIds). Every other query of the purge filters by one of these ids.
+ */
+function listRunUserIds(db: DatabaseType): string[] {
+  const rows = db
+    .prepare('SELECT DISTINCT user_id FROM generation_runs ORDER BY user_id ASC LIMIT ?')
+    .all(MAX_PURGE_USERS) as { user_id: string }[];
+  return rows.map((row) => row.user_id);
+}
+
+/**
+ * Deletes, for each user, the finished runs (not queued or running) older than RUN_RETENTION_DAYS
+ * and the finished runs beyond the newest MAX_FINISHED_RUNS_PER_USER. A queued run is stored as
+ * 'running' (see createRun), so it is never deleted. Each DELETE filters by user_id (Security
+ * rule 1). Returns how many runs it deleted.
  */
 export function purgeOldRuns(db: DatabaseType, now: Date): number {
   const cutoff = now.getTime() - RUN_RETENTION_DAYS * DAY_MS;
-  const result = db
-    .prepare(`
-      DELETE FROM generation_runs
-      WHERE status <> 'running'
-        AND (
-          COALESCE(finished_at, started_at) < ?
-          OR id IN (
-            SELECT id FROM (
-              SELECT id, ROW_NUMBER() OVER (
-                PARTITION BY user_id ORDER BY COALESCE(finished_at, started_at) DESC, rowid DESC
-              ) AS newest_rank
-              FROM generation_runs
-              WHERE status <> 'running'
-            )
-            WHERE newest_rank > ?
-          )
+  const purgeUser = db.prepare(`
+    DELETE FROM generation_runs
+    WHERE user_id = @userId
+      AND status <> 'running'
+      AND (
+        COALESCE(finished_at, started_at) < @cutoff
+        OR id IN (
+          SELECT id FROM generation_runs
+          WHERE user_id = @userId AND status <> 'running'
+          ORDER BY COALESCE(finished_at, started_at) DESC, rowid DESC
+          LIMIT -1 OFFSET @keep
         )
-    `)
-    .run(cutoff, MAX_FINISHED_RUNS_PER_USER);
-  return result.changes;
+      )
+  `);
+  let deleted = 0;
+  db.transaction(() => {
+    for (const userId of listRunUserIds(db)) {
+      deleted += purgeUser.run({ userId, cutoff, keep: MAX_FINISHED_RUNS_PER_USER }).changes;
+    }
+  })();
+  return deleted;
 }
