@@ -577,11 +577,11 @@ stateDiagram-v2
     tiempo_agotado --> [*]
 ```
 
-The DB has only three `status` values (`running`, `success` and `error`, with a CHECK on `generation_runs`) plus the `step` column. There is no separate "queued" state: a queued run is `running` with `step` NULL, and the queue lives in memory. A server restart leaves half-finished runs as `error` with the message *Interrumpido (reinicio del servidor)* (Interrupted, server restart). A user cancel ends a run as `error` with *Cancelado*, and the 20-minute deadline ends it as `error` with *Tiempo máximo superado (20 min)*; the pipeline removes its temp files on either abort, and the queue records the end once the runner settles. A scheduled run that fails is not retried that day: `getScheduledTopicIds` counts `schedule` runs in any state, and so do the manual runs from that day that finished successfully or are still running, so *Generar ahora* suppresses that day's scheduled run.
+The DB has only three `status` values (`running`, `success` and `error`, with a CHECK on `generation_runs`) plus the `step` column. There is no separate "queued" state: a queued run is `running` with `step` NULL, and the queue lives in memory. A server restart leaves half-finished runs as `error` with the message *Interrumpido (reinicio del servidor)* (Interrupted, server restart). A user cancel ends a run as `error` with *Cancelado*, and the 20-minute deadline ends it as `error` with *Tiempo máximo superado (20 min)*; the pipeline removes its temp files on either abort, and the queue records the end once the runner settles. A scheduled run that fails with an ordinary error is not retried that day: `getScheduledTopicIds` counts `schedule` runs in any state except an interrupted one, and so do the manual runs from that day that finished successfully or are still running, so *Generar ahora* suppresses that day's scheduled run. An interrupted scheduled run (a restart or a deploy) is retried once: only its second interruption on the same session day counts the topic as covered (`MAX_INTERRUPTED_SCHEDULED_RUNS_PER_DAY`), so a run that itself crashes the VM does not loop.
 
 ## 7. Data
 
-### Database schema (`user_version` 7)
+### Database schema (`user_version` 8)
 
 ```mermaid
 erDiagram
@@ -668,7 +668,7 @@ erDiagram
     generation_topics |o..o{ generation_runs : "topic_id, no FK"
 ```
 
-Eight tables in `DATA_DIR/vocab.db`, with no declared `FOREIGN KEY`. The only relationship is logical: `generation_runs.topic_id` points to `generation_topics.id`, and `deleteTopic` sets it to NULL before deleting the topic. There is no users table: `user_id` (`'default'` or the email) is the isolation key of seven tables, and `auth_sessions` does not have it. `vocabulary.session_date` and `session_topic` point to feed files, not rows, so deleting a session from `/admin` leaves those references dangling. A partial unique index prevents two scheduled runs of the same topic on the same day. `ai_usage` counts the AI calls per user, bucket and UTC day for the per-user limit (`src/lib/rateLimit.ts`); its rows older than seven days are deleted, at most once an hour.
+Eight tables in `DATA_DIR/vocab.db`, with no declared `FOREIGN KEY`. The only relationship is logical: `generation_runs.topic_id` points to `generation_topics.id`, and `deleteTopic` sets it to NULL before deleting the topic. There is no users table: `user_id` (`'default'` or the email) is the isolation key of seven tables, and `auth_sessions` does not have it. `vocabulary.session_date` and `session_topic` point to feed files, not rows, so deleting a session from `/admin` leaves those references dangling. A partial unique index prevents two scheduled runs of the same topic on the same day, except that an interrupted one does not count, so its retry can be inserted (v8). `ai_usage` counts the AI calls per user, bucket and UTC day for the per-user limit (`src/lib/rateLimit.ts`); its rows older than seven days are deleted, at most once an hour.
 
 ### Migrations
 
@@ -695,12 +695,15 @@ flowchart TD
     N -->|"no"| O{"less than 7?"}
     N1 --> O
     O -->|"yes"| O1["v7 auth_sessions.sub, ADD COLUMN when hasColumn is false"]
-    O -->|"no"| L["PRAGMA user_version = 7"]
-    O1 --> L
-    L --> M["Indexes, including the user_id ones<br/>and the partial unique index for scheduled runs"]
+    O -->|"no"| P{"less than 8?"}
+    O1 --> P
+    P -->|"yes"| P1["v8 DROP INDEX idx_generation_runs_scheduled_once"]
+    P -->|"no"| L["PRAGMA user_version = 8"]
+    P1 --> L
+    L --> M["Indexes, including the user_id ones<br/>and the partial unique index for scheduled runs (v8 form)"]
 ```
 
-The version lives in the SQLite file header (`PRAGMA user_version`). Tables are created first in their final shape, and then the missing blocks are applied according to the version. There is no v4 block: v4 only created the app's tables, and today `APP_TABLES_SQL` does that on every open. Indexes come last because the `user_id` ones need the column that v5 adds. `migrateToV5` checks each step with `hasColumn`, so re-running it after an interruption does not alter data. v6 only creates `ai_usage` with `CREATE TABLE IF NOT EXISTS`, as v3 did for `practice_log`, so it is additive and running it again changes nothing. v7 adds `auth_sessions.sub` (nullable) with an `ALTER TABLE ... ADD COLUMN` guarded by `hasColumn`: `APP_TABLES_SQL` already creates the column for new databases, so the guard applies it once to legacy ones.
+The version lives in the SQLite file header (`PRAGMA user_version`). Tables are created first in their final shape, and then the missing blocks are applied according to the version. There is no v4 block: v4 only created the app's tables, and today `APP_TABLES_SQL` does that on every open. Indexes come last because the `user_id` ones need the column that v5 adds. `migrateToV5` checks each step with `hasColumn`, so re-running it after an interruption does not alter data. v6 only creates `ai_usage` with `CREATE TABLE IF NOT EXISTS`, as v3 did for `practice_log`, so it is additive and running it again changes nothing. v7 adds `auth_sessions.sub` (nullable) with an `ALTER TABLE ... ADD COLUMN` guarded by `hasColumn`: `APP_TABLES_SQL` already creates the column for new databases, so the guard applies it once to legacy ones. v8 drops the `idx_generation_runs_scheduled_once` index, which covered every scheduled run; `APP_INDEX_SQL` creates it again, this time leaving out the interrupted runs, so their retry can be inserted.
 
 ### The feed on disk
 
@@ -1200,7 +1203,7 @@ flowchart LR
   P6 -->|"deletes the cookie"| U
 ```
 
-The personal data the app stores is the email, name and photo from the identity provider, plus its subject (`sub`), in `auth_sessions`, and the email in lowercase as `user_id` in seven tables. The email is not sent to AI, search engines or logs. There is no account deletion: removing an email from `ALLOWED_EMAILS` cuts off its access but does not delete its vocabulary, keys or feed, and `generation_runs` is never purged.
+The personal data the app stores is the email, name and photo from the identity provider, plus its subject (`sub`), in `auth_sessions`, and the email in lowercase as `user_id` in seven tables. The email is not sent to AI, search engines or logs. There is no account deletion: removing an email from `ALLOWED_EMAILS` cuts off its access but does not delete its vocabulary, keys or feed, and `generation_runs` keeps its finished runs for 90 days and at most the newest 500 per user (`purgeOldRuns`, at start and once per UTC day).
 
 ### Which data goes where
 

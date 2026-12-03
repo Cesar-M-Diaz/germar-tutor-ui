@@ -1,4 +1,5 @@
-import { describe, it, expect, afterEach, vi } from 'vitest';
+import { describe, it, expect, beforeEach, afterEach, vi } from 'vitest';
+import type { Database as DatabaseType } from 'better-sqlite3';
 import {
   DEFAULT_GENERATION_SETTINGS,
   type GenerationSettings,
@@ -7,7 +8,13 @@ import {
 import { openDatabase } from '../../../src/lib/database';
 import { computeDueTopics, runSchedulerTick } from '../../../src/lib/generator/scheduler';
 import { createQueue, MAX_ACTIVE_RUNS_PER_USER } from '../../../src/lib/generator/queue';
-import { AlreadyScheduledError, listRuns } from '../../../src/lib/generator/runs';
+import {
+  AlreadyScheduledError,
+  createRun,
+  finishRun,
+  listRuns,
+  recoverInterruptedRuns,
+} from '../../../src/lib/generator/runs';
 import { createTopic } from '../../../src/lib/generator/topics';
 
 // Calendar for 2026: 2026-06-15 is a Monday; 2026-03-29 and 2026-10-25 are Sundays
@@ -221,5 +228,106 @@ describe('runSchedulerTick', () => {
 
     expect(runSchedulerTick({ getDb: () => db, now: () => now, enqueue, env: { ALLOW_PUBLIC_SIGNUP: '1' } })).toBe(1);
     expect(enqueued.map((input) => input.userId)).toEqual(['ex-alumno@example.com']);
+  });
+});
+
+describe('scheduled runs interrupted by a restart', () => {
+  /** 05:00 UTC on Monday 15 June 2026 is 07:00 in Berlin, the default runAt: the topic is due. */
+  const DUE = new Date('2026-06-15T05:00:00Z');
+  let db: DatabaseType;
+
+  beforeEach(() => {
+    db = openDatabase(':memory:');
+  });
+
+  afterEach(() => {
+    db.close();
+  });
+
+  /** One scheduler tick at `now`. Returns the ids of the topics it enqueued. */
+  function tick(now: Date = DUE): string[] {
+    const enqueued: string[] = [];
+    const enqueue = ((input: { topicId: string }) => {
+      enqueued.push(input.topicId);
+      return {} as never;
+    }) as never;
+    runSchedulerTick({ getDb: () => db, now: () => now, enqueue });
+    return enqueued;
+  }
+
+  it('retries a scheduled run interrupted by a restart, once', () => {
+    const alfa = createTopic(db, { name: 'Alfa', days: [1] });
+    createRun(db, { topic: alfa, trigger: 'schedule', sessionDate: '2026-06-15' });
+    recoverInterruptedRuns(db);
+
+    expect(tick()).toEqual([alfa.id]);
+  });
+
+  it('counts the day as covered once the retry is interrupted too', () => {
+    const alfa = createTopic(db, { name: 'Alfa', days: [1] });
+    createRun(db, { topic: alfa, trigger: 'schedule', sessionDate: '2026-06-15' });
+    recoverInterruptedRuns(db);
+    // The retry that the first tick enqueues.
+    createRun(db, { topic: alfa, trigger: 'schedule', sessionDate: '2026-06-15' });
+    recoverInterruptedRuns(db);
+
+    expect(tick()).toEqual([]);
+  });
+
+  it('does not retry again while the retry is queued or running', () => {
+    const alfa = createTopic(db, { name: 'Alfa', days: [1] });
+    createRun(db, { topic: alfa, trigger: 'schedule', sessionDate: '2026-06-15' });
+    recoverInterruptedRuns(db);
+    createRun(db, { topic: alfa, trigger: 'schedule', sessionDate: '2026-06-15' });
+
+    expect(tick()).toEqual([]);
+  });
+
+  it('does not retry a scheduled run that failed with an ordinary error', () => {
+    const alfa = createTopic(db, { name: 'Alfa', days: [1] });
+    const run = createRun(db, { topic: alfa, trigger: 'schedule', sessionDate: '2026-06-15' });
+    finishRun(db, run.id, { status: 'error', error: 'Fallo al generar el texto' });
+
+    expect(tick()).toEqual([]);
+  });
+
+  it('does not retry a scheduled run that succeeded', () => {
+    const alfa = createTopic(db, { name: 'Alfa', days: [1] });
+    const run = createRun(db, { topic: alfa, trigger: 'schedule', sessionDate: '2026-06-15' });
+    finishRun(db, run.id, { status: 'success', sessionTopic: 'alfa' });
+
+    expect(tick()).toEqual([]);
+  });
+
+  it('purges the runs past the retention period at most once per UTC day', () => {
+    const log = vi.spyOn(console, 'log').mockImplementation(() => {});
+    const alfa = createTopic(db, { name: 'Alfa', days: [1] });
+    /** A manual run finished in January 2029: older than 90 days at the 2030 ticks below. */
+    const addOldRun = () => {
+      const run = createRun(db, { topic: alfa, trigger: 'manual', sessionDate: '2029-01-10' });
+      finishRun(db, run.id, { status: 'success', sessionTopic: 'alfa' });
+      db.prepare('UPDATE generation_runs SET started_at = ?, finished_at = ? WHERE id = ?').run(
+        Date.parse('2029-01-10T05:00:00Z'),
+        Date.parse('2029-01-10T05:10:00Z'),
+        run.id,
+      );
+    };
+    const runCount = () => (db.prepare('SELECT COUNT(*) AS n FROM generation_runs').get() as { n: number }).n;
+
+    try {
+      addOldRun();
+      tick(new Date('2030-01-01T05:00:00Z'));
+      expect(runCount()).toBe(0);
+      expect(log).toHaveBeenCalledWith('[scheduler] purged 1 old run(s)');
+
+      addOldRun();
+      tick(new Date('2030-01-01T09:00:00Z')); // the same UTC day: no purge
+      expect(runCount()).toBe(1);
+
+      tick(new Date('2030-01-02T05:00:00Z')); // the next UTC day
+      expect(runCount()).toBe(0);
+    } finally {
+      log.mockRestore();
+    }
   });
 });

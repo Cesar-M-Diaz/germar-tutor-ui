@@ -159,7 +159,7 @@ describe('SQLite v4 → v5 migration preserves owner rows and unlocks composite 
 
     const db = openDatabase(dbPath);
     try {
-      expect(db.pragma('user_version', { simple: true })).toBe(7);
+      expect(db.pragma('user_version', { simple: true })).toBe(8);
       expect(getAllWords(db, DEFAULT_USER_ID).map((w) => w.word)).toEqual(['Haus']);
       expect(getAllWords(db, 'alice@example.com')).toEqual([]);
       expect(getGenerationSettings(db, DEFAULT_USER_ID).level).toBe('C1');

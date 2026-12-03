@@ -223,7 +223,13 @@ function runMigrations(db: DatabaseType): void {
     }
   }
 
-  db.pragma(`user_version = ${Math.max(version, 7)}`);
+  if (version < 8) {
+    // APP_INDEX_SQL (run after the migrations) leaves interrupted scheduled runs out of the unique
+    // index, so that their retry can be created. Dropping the old index lets it create the new one.
+    db.exec('DROP INDEX IF EXISTS idx_generation_runs_scheduled_once');
+  }
+
+  db.pragma(`user_version = ${Math.max(version, 8)}`);
 }
 
 /**
@@ -298,8 +304,12 @@ CREATE INDEX IF NOT EXISTS idx_auth_sessions_expires ON auth_sessions(expires_at
 CREATE INDEX IF NOT EXISTS idx_generation_topics_user ON generation_topics(user_id);
 CREATE INDEX IF NOT EXISTS idx_generation_runs_started ON generation_runs(started_at DESC);
 CREATE INDEX IF NOT EXISTS idx_generation_runs_user_started ON generation_runs(user_id, started_at DESC);
+-- One scheduled run per topic and day, except an interrupted one (status error and the error text
+-- 'Interrumpido (reinicio del servidor)', INTERRUPTED_RUN_ERROR in generator/runs.ts): that one is
+-- retried once. v8 replaced the index that covered every scheduled run.
 CREATE UNIQUE INDEX IF NOT EXISTS idx_generation_runs_scheduled_once
-  ON generation_runs(topic_id, session_date) WHERE trigger = 'schedule';
+  ON generation_runs(topic_id, session_date)
+  WHERE trigger = 'schedule' AND NOT (status = 'error' AND error = 'Interrumpido (reinicio del servidor)');
 `;
 
 let _db: DatabaseType | null = null;

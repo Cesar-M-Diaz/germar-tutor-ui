@@ -434,17 +434,17 @@ describe('runs', () => {
     const manual = createRun(db, { topic: topicRef(historia), trigger: 'manual', sessionDate: '2026-06-15' });
 
     // A manual run in progress covers the topic (the scheduler must not start another "-2" session).
-    expect(new Set(getScheduledTopicIds(db, '2026-06-15'))).toEqual(new Set([ia.id, historia.id]));
+    expect(new Set(getScheduledTopicIds(db, '2026-06-15', DEFAULT_USER_ID))).toEqual(new Set([ia.id, historia.id]));
 
     finishRun(db, manual.id, { status: 'success', sessionTopic: 'historia' });
-    expect(getScheduledTopicIds(db, '2026-06-15').has(historia.id)).toBe(true);
-    expect(getScheduledTopicIds(db, '2026-06-16').size).toBe(0);
+    expect(getScheduledTopicIds(db, '2026-06-15', DEFAULT_USER_ID).has(historia.id)).toBe(true);
+    expect(getScheduledTopicIds(db, '2026-06-16', DEFAULT_USER_ID).size).toBe(0);
   });
 
   it('does not count a failed manual run: the scheduler still generates that topic', () => {
     const manual = createRun(db, { topic: topicRef(historia), trigger: 'manual', sessionDate: '2026-06-15' });
     finishRun(db, manual.id, { status: 'error', error: 'fallo' });
-    expect(getScheduledTopicIds(db, '2026-06-15').has(historia.id)).toBe(false);
+    expect(getScheduledTopicIds(db, '2026-06-15', DEFAULT_USER_ID).has(historia.id)).toBe(false);
   });
 
   it('counts a user\'s manual runs of a session day, whatever their status, and no scheduled ones', () => {

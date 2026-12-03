@@ -3,9 +3,10 @@ import type { GenerationSettings, GenerationTopic, Weekday } from '../../types/g
 import { type Env, isEmailAllowed } from '../auth/config';
 import { isOwnerUser } from '../auth/user';
 import { getDb } from '../database';
+import { logError } from '../logSafe';
 import { getGenerationSettings, sessionDateFor } from './settings';
 import { listTopics, listTopicUserIds } from './topics';
-import { AlreadyScheduledError, getScheduledTopicIds, recoverInterruptedRuns } from './runs';
+import { AlreadyScheduledError, getScheduledTopicIds, purgeOldRuns, recoverInterruptedRuns } from './runs';
 import { enqueueRun, MAX_ACTIVE_RUNS_PER_USER, RunQueueFullError, TopicNotFoundError } from './queue';
 
 const TICK_INTERVAL_MS = 60_000;
@@ -47,13 +48,13 @@ export interface DueTopicsInput {
   now: Date;
   settings: GenerationSettings;
   topics: GenerationTopic[];
-  /** Ids of topics that already have a 'schedule' run for today's date. */
+  /** Ids of topics already covered today (see getScheduledTopicIds). */
   scheduledRunsToday: Set<string>;
 }
 
 /**
  * Topics to launch now: enabled, with today (in settings.timezone) among their
- * days, from settings.runAt onwards and without a run scheduled today. If the
+ * days, from settings.runAt onwards and not already covered today. If the
  * machine was off at runAt, the topic is launched later the same day; earlier
  * days are never recovered.
  */
@@ -93,12 +94,32 @@ function userMayGenerate(userId: string, env: Env): boolean {
   return false;
 }
 
+/** UTC day of the last purge of the old runs in this process. */
+let lastPurgeDay: string | null = null;
+
+/**
+ * Purges the old runs at most once per UTC day, at start and then from the ticks. A failure is
+ * logged, and the purge is not retried until the next day.
+ */
+function purgeOldRunsOncePerUtcDay(db: DatabaseType, now: Date): void {
+  const day = now.toISOString().slice(0, 10);
+  if (day === lastPurgeDay) return;
+  lastPurgeDay = day;
+  try {
+    const deleted = purgeOldRuns(db, now);
+    if (deleted > 0) console.log(`[scheduler] purged ${deleted} old run(s)`);
+  } catch (err) {
+    logError('[scheduler] could not purge the old runs', '', err);
+  }
+}
+
 /** One scheduler cycle: enqueues each user's due topics. Returns how many it enqueued. */
 export function runSchedulerTick(deps: SchedulerTickDeps = {}): number {
   const db = (deps.getDb ?? getDb)();
   const now = deps.now ? deps.now() : new Date();
   const enqueue = deps.enqueue ?? enqueueRun;
   const env = deps.env ?? process.env;
+  purgeOldRunsOncePerUtcDay(db, now);
 
   let queued = 0;
   for (const userId of listTopicUserIds(db)) {
@@ -129,7 +150,7 @@ export function runSchedulerTick(deps: SchedulerTickDeps = {}): number {
         }
         // Another process or an earlier tick already scheduled it, or the topic was deleted: nothing to do.
         if (err instanceof AlreadyScheduledError || err instanceof TopicNotFoundError) continue;
-        console.error(`[scheduler] could not enqueue "${topic.name}"`, err);
+        logError('[scheduler] could not enqueue', topic.name, err);
       }
     }
   }
@@ -140,16 +161,16 @@ function tickSafely(): void {
   try {
     runSchedulerTick();
   } catch (err) {
-    console.error('[scheduler] tick failed', err);
+    logError('[scheduler] tick failed', '', err);
   }
 }
 
 let started = false;
 
 /**
- * Starts the scheduler once per process: recovers the interrupted runs, does one
- * immediate tick and then one every 60 s (timer unref'd, so it does not keep the
- * process alive). Does nothing in tests (VITEST) or with DISABLE_SCHEDULER=1.
+ * Starts the scheduler once per process: recovers the interrupted runs, purges the old ones (once
+ * per UTC day), does one immediate tick and then one every 60 s (timer unref'd, so it does not keep
+ * the process alive). Does nothing in tests (VITEST) or with DISABLE_SCHEDULER=1.
  */
 export function ensureSchedulerStarted(): void {
   if (process.env.VITEST || process.env.DISABLE_SCHEDULER === '1') return;
@@ -159,9 +180,11 @@ export function ensureSchedulerStarted(): void {
   state[SCHEDULER_STATE_KEY] = true;
 
   try {
-    recoverInterruptedRuns(getDb());
+    const db = getDb();
+    recoverInterruptedRuns(db);
+    purgeOldRunsOncePerUtcDay(db, new Date());
   } catch (err) {
-    console.error('[scheduler] could not recover the interrupted runs', err);
+    logError('[scheduler] could not recover the interrupted runs', '', err);
   }
   tickSafely();
   setInterval(tickSafely, TICK_INTERVAL_MS).unref();

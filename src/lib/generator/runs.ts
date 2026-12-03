@@ -22,6 +22,12 @@ export const INTERRUPTED_RUN_ERROR = 'Interrumpido (reinicio del servidor)';
 export const RUN_CANCELLED_ERROR = 'Cancelado';
 /** Error of a run that passed its deadline (MAX_RUN_MS in queue.ts). */
 export const RUN_TIMEOUT_ERROR = 'Tiempo máximo superado (20 min)';
+/**
+ * Interrupted scheduled runs of a topic on one session day after which the topic counts as covered.
+ * The first interruption is retried once; if the retry is interrupted too, the day is covered, so a
+ * run that itself crashes the VM (out of memory, say) is not retried forever.
+ */
+export const MAX_INTERRUPTED_SCHEDULED_RUNS_PER_DAY = 2;
 
 /** A scheduled run of that topic already exists for that date (partial unique index). */
 export class AlreadyScheduledError extends Error {
@@ -64,8 +70,9 @@ function isScheduleConflict(err: unknown): boolean {
 
 /**
  * Creates a run in state 'running' with step NULL (the UI shows it as "En cola",
- * i.e. "queued"). A duplicate 'schedule' run for the same topic and date throws
- * AlreadyScheduledError.
+ * i.e. "queued"). A 'schedule' run for a topic and date throws AlreadyScheduledError while
+ * another scheduled run of that topic and date is not interrupted; an interrupted one does not
+ * count, so its retry can be created.
  */
 export function createRun(db: DatabaseType, input: CreateRunInput): GenerationRun {
   const userId = input.userId ?? DEFAULT_USER_ID;
@@ -243,23 +250,74 @@ export function recoverInterruptedRuns(db: DatabaseType): number {
   return result.changes;
 }
 
-/** The user's topics with a scheduled ('schedule') run for that session date. */
-export function getScheduledTopicIds(
-  db: DatabaseType,
-  sessionDate: string,
-  userId: string = DEFAULT_USER_ID,
-): Set<string> {
+/**
+ * The user's topics already covered on a session date, so the scheduler does not start them again.
+ * Any scheduled run covers its topic, except one interrupted by a restart: that one is retried once,
+ * and the day is covered only after MAX_INTERRUPTED_SCHEDULED_RUNS_PER_DAY interruptions. A manual run
+ * covers the topic when it succeeded or is still running (a failed one does not count).
+ */
+export function getScheduledTopicIds(db: DatabaseType, sessionDate: string, userId: string): Set<string> {
+  // One row per topic of the user, so the result is bounded by MAX_TOPICS_PER_USER.
   const rows = db
     .prepare(`
-      SELECT DISTINCT topic_id FROM generation_runs
-      WHERE user_id = ? AND session_date = ? AND topic_id IS NOT NULL
+      SELECT topic_id,
+        SUM(CASE WHEN trigger = 'schedule' AND status = 'error' AND error = @interruptedError THEN 1 ELSE 0 END)
+          AS interrupted,
+        SUM(CASE WHEN trigger = 'schedule' AND status = 'error' AND error = @interruptedError THEN 0 ELSE 1 END)
+          AS covering
+      FROM generation_runs
+      WHERE user_id = @userId AND session_date = @sessionDate AND topic_id IS NOT NULL
         AND (
           trigger = 'schedule'
           -- A successful (or running) manual generation that day already covers the topic:
           -- the scheduler does not duplicate it with a "-2" session. A failed manual one does not count.
           OR (trigger = 'manual' AND status IN ('success', 'running'))
         )
+      GROUP BY topic_id
     `)
-    .all(userId, sessionDate) as { topic_id: string }[];
-  return new Set(rows.map((row) => row.topic_id));
+    .all({ userId, sessionDate, interruptedError: INTERRUPTED_RUN_ERROR }) as {
+    topic_id: string;
+    interrupted: number;
+    covering: number;
+  }[];
+  return new Set(
+    rows
+      .filter((row) => row.covering > 0 || row.interrupted >= MAX_INTERRUPTED_SCHEDULED_RUNS_PER_DAY)
+      .map((row) => row.topic_id),
+  );
+}
+
+/** Finished runs older than this are purged (by finished_at, or started_at when that is null). */
+export const RUN_RETENTION_DAYS = 90;
+/** Each user keeps at most this many finished runs: the newest ones. */
+export const MAX_FINISHED_RUNS_PER_USER = 500;
+const DAY_MS = 24 * 60 * 60 * 1000;
+
+/**
+ * Deletes the finished runs (not queued or running) older than RUN_RETENTION_DAYS and, for each
+ * user, the finished runs beyond the newest MAX_FINISHED_RUNS_PER_USER. A queued run is stored
+ * as 'running' (see createRun), so it is never deleted. Returns how many runs it deleted.
+ */
+export function purgeOldRuns(db: DatabaseType, now: Date): number {
+  const cutoff = now.getTime() - RUN_RETENTION_DAYS * DAY_MS;
+  const result = db
+    .prepare(`
+      DELETE FROM generation_runs
+      WHERE status <> 'running'
+        AND (
+          COALESCE(finished_at, started_at) < ?
+          OR id IN (
+            SELECT id FROM (
+              SELECT id, ROW_NUMBER() OVER (
+                PARTITION BY user_id ORDER BY COALESCE(finished_at, started_at) DESC, rowid DESC
+              ) AS newest_rank
+              FROM generation_runs
+              WHERE status <> 'running'
+            )
+            WHERE newest_rank > ?
+          )
+        )
+    `)
+    .run(cutoff, MAX_FINISHED_RUNS_PER_USER);
+  return result.changes;
 }
