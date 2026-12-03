@@ -661,7 +661,7 @@ erDiagram
     }
     ai_usage {
         TEXT user_id PK
-        TEXT bucket PK "chat, comprehension, translate, voice-preview or provider-check"
+        TEXT bucket PK "chat, comprehension, translate, voice-preview, provider-check or realign"
         TEXT day PK "YYYY-MM-DD, UTC"
         INTEGER count "calls counted that day"
     }
@@ -713,11 +713,13 @@ flowchart LR
         W1["generator/pipeline.ts with feedFiles.ts"]
         W2["api/sessions/[date]/[topic]/translate.ts<br/>translation of the missing base text"]
         W3["lib/feedAdmin.ts<br/>deletion from /admin"]
+        W4["api/sessions/[date]/[topic]/realign.ts<br/>re-aligned .cues.json"]
     end
     DIR["FEED_OUTPUT_DIR (owner)<br/>date-topic-es.md or -en.md (base text)<br/>date-topic-de.md (German)<br/>date-topic-research.md<br/>date-topic-partN.ogg (MP3 with .ogg extension)<br/>date-topic-partN.cues.json (alignment)<br/>.last-session.json<br/>.users/hash24/ (feed of each other user)"]
     W1 -->|"temp .tmp-runId-, then rename"| DIR
     W2 -->|"temp .tmp-translate-, then rename"| DIR
     W3 -->|"unlinkSync, never .last-session.json"| DIR
+    W4 -->|"temp .tmp-realign-, then rename"| DIR
     subgraph LEC["Reader: lib/sessions.ts"]
         R1["scanSessions: readdir and fingerprint<br/>of name, mtime and size"]
         R2{"same fingerprint as the cache?"}
@@ -743,7 +745,7 @@ flowchart LR
     DIR -->|"all files"| C6
 ```
 
-The feed is a flat directory with no index: a session is the pair `date-topic`, and each file is told apart by its suffix (`-es`, `-en`, `-de`, `-research`, `-partN`). `scanSessions` regroups the names and caches them in memory by fingerprint, so a cache hit reads no content. The `.cues.json` files are not part of the grouping: they are read on demand. Three modules write to the feed: the generator, the on-demand translation and the deletion from `/admin`. The first two write temp files and rename them at the end. Every user other than the owner has their feed in `.users/<sha256-24>`, which the root listing ignores.
+The feed is a flat directory with no index: a session is the pair `date-topic`, and each file is told apart by its suffix (`-es`, `-en`, `-de`, `-research`, `-partN`). `scanSessions` regroups the names and caches them in memory by fingerprint, so a cache hit reads no content. The `.cues.json` files are not part of the grouping: they are read on demand. Four modules write to the feed: the generator, the on-demand translation, the re-alignment of the cues and the deletion from `/admin`. The first three write temp files and rename them at the end. Every user other than the owner has their feed in `.users/<sha256-24>`, which the root listing ignores.
 
 ### Who touches each table
 
@@ -756,7 +758,7 @@ The feed is a flat directory with no index: a session is the pair `date-topic`, 
 | `app_settings` | `lib/generator/settings.ts` (key `generation`), `lib/preferences.ts` (key `preferences`) | the same | `api/generation/settings.ts`, `api/preferences.ts`, the queue and the scheduler, pages that use the language |
 | `generation_topics` | `lib/generator/topics.ts` | `lib/generator/topics.ts` | `api/generation/topics/*`, scheduler, queue |
 | `generation_runs` | `lib/generator/runs.ts`; `topics.ts` sets `topic_id` to NULL on delete | `lib/generator/runs.ts` | `api/generation/runs/index.ts`, `api/generation/runs/[id]/cancel.ts`, `api/generation/topics/[id]/run.ts`, queue, scheduler |
-| `ai_usage` | `lib/rateLimit.ts` `consumeAiQuota`, a check and an increment in one transaction; rows older than seven days are purged | `lib/rateLimit.ts` | `api/chat.ts`, `api/comprehension/*`, `api/sessions/[date]/[topic]/translate.ts`, `api/generation/voice-preview.ts`, `api/settings/providers/[providerId]/test.ts` |
+| `ai_usage` | `lib/rateLimit.ts` `consumeAiQuota`, a check and an increment in one transaction; rows older than seven days are purged | `lib/rateLimit.ts` | `api/chat.ts`, `api/comprehension/*`, `api/sessions/[date]/[topic]/translate.ts`, `api/sessions/[date]/[topic]/realign.ts`, `api/generation/voice-preview.ts`, `api/settings/providers/[providerId]/test.ts` |
 
 ## 8. Data flows
 
@@ -999,6 +1001,42 @@ flowchart LR
 ```
 
 The browser only sends the language and the model: the server reads the user's `-de.md` from the feed. The translation stays in the feed forever as a cache, and from then on it is also the reference the tutor chat sends to the model. The only record is the daily count in `ai_usage`: the translate limit (3 per minute, 30 per UTC day) is taken right before the model call, so a saved translation costs nothing and a refused call does not count.
+
+### Re-alignment of session audio
+
+```mermaid
+flowchart LR
+    U["User"]
+    P1(["1 · POST .../realign<br/>session date and topic"])
+    F1[("feed: -partN.ogg and -partN.cues.json")]
+    P2(["2 · Parts on disk<br/>from part 1 up to the first incomplete pair"])
+    P3(["3 · Lock (409 while one runs), then consumeAiQuota<br/>realign: 5 per minute, 30 per day"])
+    D4[("ai_usage")]
+    P4(["4 · Sentences of the stored text<br/>splitSentences"])
+    P5(["5 · Decode with ffmpeg<br/>MP3 to PCM 24 kHz, no AI call"])
+    P6(["6 · alignSentences<br/>confidence check"])
+    P7(["7 · buildCues without MP3 delay<br/>atomic write of the sidecar"])
+
+    U -->|"date, topic"| P1
+    P1 --> P2
+    F1 -->|"pairs"| P2
+    P2 -->|"no audio: 404"| U
+    P2 --> P3
+    P3 -->|"counted"| D4
+    P3 -->|"over the limit: 429"| U
+    P3 -->|"allowed, one part at a time"| P4
+    F1 -->|"voice and text"| P4
+    P4 -->|"no text: skipped"| U
+    P4 --> P5
+    F1 -->|"audio bytes"| P5
+    P5 --> P6
+    P6 -->|"not confident: unchanged, reason"| U
+    P6 -->|"confident"| P7
+    P7 -->|"rewritten: aligned"| F1
+    P7 -->|"per-part status"| U
+```
+
+The browser only sends the date and the topic. The server finds the parts on disk (a `.ogg` and a `.cues.json` for each part, from part 1 up to the first incomplete pair), refuses a second re-alignment while one runs in the process (409), and takes the `realign` quota right before the work. Then it handles one part at a time: the sentences come from the stored text of the sidecar, the audio is decoded with ffmpeg, and the sentence starts are aligned on the decoded samples. Those samples are the timeline the browser plays, so the cues are built without the MP3 delay that synthesis adds (`buildCues` in `cues.ts`). A part is rewritten only when the alignment passes its confidence check; otherwise its file stays as it was and the reason is returned. No provider is called, so the cost is CPU time only.
 
 ### API keys
 

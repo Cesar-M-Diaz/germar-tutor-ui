@@ -90,6 +90,15 @@ export function frameEnergies(pcm: Int16Array, sampleRate: number): Float64Array
   return energy;
 }
 
+/** PCM s16le (little-endian, whatever the alignment of the Buffer) → samples. */
+export function pcmToSamples(pcm: Buffer): Int16Array {
+  const samples = new Int16Array(Math.floor(pcm.length / 2));
+  for (let i = 0; i < samples.length; i += 1) {
+    samples[i] = pcm.readInt16LE(i * 2);
+  }
+  return samples;
+}
+
 /**
  * Locates the speech and the silences from the energy per frame. The threshold is adaptive
  * (the 5th and 90th percentiles of the recording itself), so it works at different volume levels.
