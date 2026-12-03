@@ -18,7 +18,10 @@ import { isRecord } from '../api';
 import { DEFAULT_USER_ID } from '../auth/user';
 import { splitSentences } from '../cloze';
 import { getProviderApiKey } from '../providers';
-import { alignSentences, type AlignmentResult } from './align';
+import { alignSentences, pcmToSamples, type AlignmentResult } from './align';
+import { buildCues } from './cues';
+
+export { MP3_DELAY_SECONDS } from './cues';
 
 const OPENROUTER_SPEECH_URL = 'https://openrouter.ai/api/v1/audio/speech';
 /**
@@ -37,15 +40,6 @@ const BYTES_PER_SAMPLE = 2;
 const MAX_PCM_BYTES = 32 * 1024 * 1024;
 /** Cap on Google's JSON response (base64 adds ~33% on top of MAX_PCM_BYTES, plus the JSON wrapper). */
 const MAX_GOOGLE_JSON_BYTES = 45 * 1024 * 1024;
-/** Lead-in before the speech: the highlight starts a little before the sentence is heard. */
-const LEAD_IN_SECONDS = 0.08;
-/**
- * Fixed delay that the MP3 adds when encoded through a pipe: 576 samples from the LAME encoder +
- * 529 from the decoder = 1105 samples at 24 kHz ≈ 46 ms. Through a pipe, ffmpeg does not write the
- * LAME/Xing header with that figure, so NO browser trims it: the offset is the same in all of them
- * and is compensated here (measured: speech at 0.546 s in the MP3 vs 0.500 s in the PCM).
- */
-export const MP3_DELAY_SECONDS = 1105 / 24000;
 const SENTENCE_GAP_SECONDS = 0.35;
 const REQUEST_TIMEOUT_MS = 120_000;
 const DEFAULT_BACKOFF_MS: readonly number[] = [2_000, 5_000];
@@ -145,12 +139,6 @@ export interface SynthesizePreviewInput {
   text: string;
   signal?: AbortSignal;
   transport?: SpeechTransportOptions;
-}
-
-interface Cue {
-  offset: number;
-  duration: number;
-  text: string;
 }
 
 interface SpeechRequest {
@@ -343,16 +331,6 @@ async function synthesizeEachSentence(
     cursor += pcmSeconds(pcm);
   }
   return { pcm: Buffer.concat(chunks), starts, speechEnd: cursor };
-}
-
-function buildCues(sentences: readonly string[], starts: readonly number[], speechEnd: number): Cue[] {
-  const offsets = starts.map((start) => round3(Math.max(0, start + MP3_DELAY_SECONDS - LEAD_IN_SECONDS)));
-  return sentences.map((text, k) => {
-    const offset = offsets[k];
-    // The last sentence lasts until the end of the speech; the others until the next sentence.
-    const next = k + 1 < offsets.length ? offsets[k + 1] : round3(Math.max(speechEnd + MP3_DELAY_SECONDS, offset));
-    return { offset, duration: round3(next - offset), text };
-  });
 }
 
 function transportOf(options?: SpeechTransportOptions): Pick<SpeechRequest, 'timeoutMs' | 'backoffMs' | 'customBackoff'> {
@@ -716,15 +694,6 @@ async function readPcm(response: Response, provider: TtsProvider): Promise<Buffe
   return pcm;
 }
 
-/** PCM s16le (little-endian, not depending on the Buffer's alignment) → samples. */
-function pcmToSamples(pcm: Buffer): Int16Array {
-  const samples = new Int16Array(pcm.length / BYTES_PER_SAMPLE);
-  for (let i = 0; i < samples.length; i += 1) {
-    samples[i] = pcm.readInt16LE(i * BYTES_PER_SAMPLE);
-  }
-  return samples;
-}
-
 function pcmSeconds(pcm: Buffer): number {
   return pcm.length / (SAMPLE_RATE * BYTES_PER_SAMPLE);
 }
@@ -786,8 +755,4 @@ function encodeMp3(pcm: Buffer): Promise<Buffer> {
     });
     child.stdin?.end(pcm);
   });
-}
-
-function round3(value: number): number {
-  return Math.round(value * 1000) / 1000;
 }

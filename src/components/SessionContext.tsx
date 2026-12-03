@@ -60,7 +60,7 @@ const SessionContext = createContext<SessionContextValue | null>(null);
 
 // localStorage can throw (private mode, disabled storage, quota). Persistence is a
 // convenience, so a failure must not break the in-memory state.
-function readStorage(key: string): string | null {
+export function readStorage(key: string): string | null {
   try {
     return localStorage.getItem(key);
   } catch {
@@ -68,7 +68,7 @@ function readStorage(key: string): string | null {
   }
 }
 
-function writeStorage(key: string, value: string | null): void {
+export function writeStorage(key: string, value: string | null): void {
   try {
     if (value === null) localStorage.removeItem(key);
     else localStorage.setItem(key, value);

@@ -36,6 +36,7 @@ const COPY: Record<
   {
     scheduled: string;
     manual: string;
+    audio: string;
     duration: string;
     refreshError: string;
     queued: string;
@@ -47,6 +48,7 @@ const COPY: Record<
   es: {
     scheduled: 'Programada',
     manual: 'Manual',
+    audio: 'Audio regenerado',
     duration: 'Duración',
     refreshError: 'No se pudo actualizar el historial',
     queued: 'En cola',
@@ -57,6 +59,7 @@ const COPY: Record<
   en: {
     scheduled: 'Scheduled',
     manual: 'Manual',
+    audio: 'Audio regenerated',
     duration: 'Duration',
     refreshError: 'Could not refresh the history',
     queued: 'Queued',
@@ -65,6 +68,12 @@ const COPY: Record<
     cancelError: 'Could not cancel',
   },
 };
+
+/** Label of how a run was requested: scheduled, manual or an audio regeneration. */
+function runLabel(trigger: GenerationRun['trigger'], lang: BaseLanguage): string {
+  if (trigger === 'schedule') return COPY[lang].scheduled;
+  return trigger === 'audio' ? COPY[lang].audio : COPY[lang].manual;
+}
 
 const RTF: Record<BaseLanguage, Intl.RelativeTimeFormat> = {
   es: new Intl.RelativeTimeFormat('es', { numeric: 'auto' }),
@@ -314,7 +323,7 @@ function RunRow({ run, now, lang, cancelling, cancelDisabled, cancelMessage, onC
             </span>
           </p>
           <p className="mt-1 text-[10px] uppercase tracking-[0.06em] text-[var(--bh-muted)]">
-            {run.trigger === 'schedule' ? COPY[lang].scheduled : COPY[lang].manual} ·{' '}
+            {runLabel(run.trigger, lang)} ·{' '}
             <time dateTime={startedAt.toISOString()} title={exact}>
               {formatRelative(run.started_at, now, lang)}
             </time>{' '}

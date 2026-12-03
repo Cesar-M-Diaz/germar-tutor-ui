@@ -22,6 +22,12 @@ export const INTERRUPTED_RUN_ERROR = 'Interrumpido (reinicio del servidor)';
 export const RUN_CANCELLED_ERROR = 'Cancelado';
 /** Error of a run that passed its deadline (MAX_RUN_MS in queue.ts). */
 export const RUN_TIMEOUT_ERROR = 'Tiempo máximo superado (20 min)';
+/**
+ * Interrupted scheduled runs of a topic on one session day after which the topic counts as covered.
+ * The first interruption is retried once; if the retry is interrupted too, the day is covered, so a
+ * run that itself crashes the VM (out of memory, say) is not retried forever.
+ */
+export const MAX_INTERRUPTED_SCHEDULED_RUNS_PER_DAY = 2;
 
 /** A scheduled run of that topic already exists for that date (partial unique index). */
 export class AlreadyScheduledError extends Error {
@@ -38,7 +44,8 @@ export class AlreadyScheduledError extends Error {
 
 export interface CreateRunInput {
   topic: Pick<GenerationTopic, 'id' | 'name'>;
-  trigger: GenerationTrigger;
+  /** Topic runs only: the audio regenerations are created by createAudioRun. */
+  trigger: Exclude<GenerationTrigger, 'audio'>;
   sessionDate: string;
   userId?: string;
 }
@@ -64,28 +71,28 @@ function isScheduleConflict(err: unknown): boolean {
 
 /**
  * Creates a run in state 'running' with step NULL (the UI shows it as "En cola",
- * i.e. "queued"). A duplicate 'schedule' run for the same topic and date throws
- * AlreadyScheduledError.
+ * i.e. "queued"). A 'schedule' run for a topic and date throws AlreadyScheduledError while
+ * another scheduled run of that topic and date is not interrupted; an interrupted one does not
+ * count, so its retry can be created.
  */
-export function createRun(db: DatabaseType, input: CreateRunInput): GenerationRun {
-  const userId = input.userId ?? DEFAULT_USER_ID;
-  const run: GenerationRun = {
+/** A run queued (state 'running', step NULL) with the given identity; its id and start time are new. */
+function newRun(
+  fields: Pick<GenerationRun, 'topic_id' | 'topic_name' | 'trigger' | 'session_date' | 'session_topic'>,
+): GenerationRun {
+  return {
     id: uuidv4(),
-    topic_id: input.topic.id,
-    topic_name: input.topic.name,
-    trigger: input.trigger,
+    ...fields,
     status: 'running',
     step: null,
-    session_date: input.sessionDate,
-    session_topic: null,
     error: null,
     log: '',
     started_at: Date.now(),
     finished_at: null,
   };
+}
 
-  try {
-    db.prepare(`
+function insertRun(db: DatabaseType, run: GenerationRun, userId: string): void {
+  db.prepare(`
       INSERT INTO generation_runs (
         id, user_id, topic_id, topic_name, trigger, status, step, session_date,
         session_topic, error, log, started_at, finished_at
@@ -94,6 +101,19 @@ export function createRun(db: DatabaseType, input: CreateRunInput): GenerationRu
         @session_topic, @error, @log, @started_at, @finished_at
       )
     `).run({ ...run, user_id: userId });
+}
+
+export function createRun(db: DatabaseType, input: CreateRunInput): GenerationRun {
+  const run = newRun({
+    topic_id: input.topic.id,
+    topic_name: input.topic.name,
+    trigger: input.trigger,
+    session_date: input.sessionDate,
+    session_topic: null,
+  });
+
+  try {
+    insertRun(db, run, input.userId ?? DEFAULT_USER_ID);
   } catch (err) {
     if (input.trigger === 'schedule' && isScheduleConflict(err)) {
       throw new AlreadyScheduledError(input.topic.id, input.sessionDate);
@@ -101,6 +121,30 @@ export function createRun(db: DatabaseType, input: CreateRunInput): GenerationRu
     throw err;
   }
 
+  return run;
+}
+
+export interface CreateAudioRunInput {
+  /** Date of the session whose audio is regenerated (YYYY-MM-DD). */
+  sessionDate: string;
+  /** Slug of that session (its `<date>-<sessionTopic>-de.md` is the text read aloud). */
+  sessionTopic: string;
+  userId?: string;
+}
+
+/**
+ * Creates the run of an audio regeneration (trigger 'audio'). It has no topic (topic_id NULL), so the
+ * scheduler never counts it as covering one; topic_name and session_topic are the session's slug.
+ */
+export function createAudioRun(db: DatabaseType, input: CreateAudioRunInput): GenerationRun {
+  const run = newRun({
+    topic_id: null,
+    topic_name: input.sessionTopic,
+    trigger: 'audio',
+    session_date: input.sessionDate,
+    session_topic: input.sessionTopic,
+  });
+  insertRun(db, run, input.userId ?? DEFAULT_USER_ID);
   return run;
 }
 
@@ -194,6 +238,33 @@ export function countManualRunsOn(db: DatabaseType, sessionDate: string, userId:
   return row.n;
 }
 
+/**
+ * Audio regenerations the user requested since `sinceMs` (epoch ms). Their session_date is the session
+ * regenerated, not the day requested, so they are counted by started_at (the daily cap of queue.ts).
+ */
+export function countAudioRunsSince(db: DatabaseType, userId: string, sinceMs: number): number {
+  const row = db
+    .prepare(`SELECT COUNT(*) AS n FROM generation_runs WHERE user_id = ? AND trigger = 'audio' AND started_at >= ?`)
+    .get(userId, sinceMs) as { n: number };
+  return row.n;
+}
+
+/** The audio regeneration of a session that is queued or running, or null when there is none. */
+export function getRunningAudioRun(
+  db: DatabaseType,
+  userId: string,
+  sessionDate: string,
+  sessionTopic: string,
+): GenerationRun | null {
+  const row = db
+    .prepare(`SELECT ${RUN_COLUMNS} FROM generation_runs
+              WHERE user_id = ? AND trigger = 'audio' AND status = 'running'
+                AND session_date = ? AND session_topic = ?
+              ORDER BY started_at ASC, rowid ASC LIMIT 1`)
+    .get(userId, sessionDate, sessionTopic);
+  return (row as GenerationRun | undefined) ?? null;
+}
+
 /** The user's most recent runs first (limit defaults to 20). */
 export function listRuns(
   db: DatabaseType,
@@ -243,23 +314,90 @@ export function recoverInterruptedRuns(db: DatabaseType): number {
   return result.changes;
 }
 
-/** The user's topics with a scheduled ('schedule') run for that session date. */
-export function getScheduledTopicIds(
-  db: DatabaseType,
-  sessionDate: string,
-  userId: string = DEFAULT_USER_ID,
-): Set<string> {
+/**
+ * The user's topics already covered on a session date, so the scheduler does not start them again.
+ * Any scheduled run covers its topic, except one interrupted by a restart: that one is retried once,
+ * and the day is covered only after MAX_INTERRUPTED_SCHEDULED_RUNS_PER_DAY interruptions. A manual run
+ * covers the topic when it succeeded or is still running (a failed one does not count).
+ */
+export function getScheduledTopicIds(db: DatabaseType, sessionDate: string, userId: string): Set<string> {
+  // One row per topic of the user, so the result is bounded by MAX_TOPICS_PER_USER.
   const rows = db
     .prepare(`
-      SELECT DISTINCT topic_id FROM generation_runs
-      WHERE user_id = ? AND session_date = ? AND topic_id IS NOT NULL
+      SELECT topic_id,
+        SUM(CASE WHEN trigger = 'schedule' AND status = 'error' AND error = @interruptedError THEN 1 ELSE 0 END)
+          AS interrupted,
+        SUM(CASE WHEN trigger = 'schedule' AND status = 'error' AND error = @interruptedError THEN 0 ELSE 1 END)
+          AS covering
+      FROM generation_runs
+      WHERE user_id = @userId AND session_date = @sessionDate AND topic_id IS NOT NULL
         AND (
           trigger = 'schedule'
           -- A successful (or running) manual generation that day already covers the topic:
           -- the scheduler does not duplicate it with a "-2" session. A failed manual one does not count.
           OR (trigger = 'manual' AND status IN ('success', 'running'))
         )
+      GROUP BY topic_id
     `)
-    .all(userId, sessionDate) as { topic_id: string }[];
-  return new Set(rows.map((row) => row.topic_id));
+    .all({ userId, sessionDate, interruptedError: INTERRUPTED_RUN_ERROR }) as {
+    topic_id: string;
+    interrupted: number;
+    covering: number;
+  }[];
+  return new Set(
+    rows
+      .filter((row) => row.covering > 0 || row.interrupted >= MAX_INTERRUPTED_SCHEDULED_RUNS_PER_DAY)
+      .map((row) => row.topic_id),
+  );
+}
+
+/** Finished runs older than this are purged (by finished_at, or started_at when that is null). */
+export const RUN_RETENTION_DAYS = 90;
+/** Each user keeps at most this many finished runs: the newest ones. */
+export const MAX_FINISHED_RUNS_PER_USER = 500;
+const DAY_MS = 24 * 60 * 60 * 1000;
+
+/** Users whose runs the purge visits in one pass (a bound for the enumeration, rule 3). */
+const MAX_PURGE_USERS = 10_000;
+
+/**
+ * Users that have runs: the purge's user enumeration, the run-history counterpart of the
+ * scheduler's (listTopicUserIds). Every other query of the purge filters by one of these ids.
+ */
+function listRunUserIds(db: DatabaseType): string[] {
+  const rows = db
+    .prepare('SELECT DISTINCT user_id FROM generation_runs ORDER BY user_id ASC LIMIT ?')
+    .all(MAX_PURGE_USERS) as { user_id: string }[];
+  return rows.map((row) => row.user_id);
+}
+
+/**
+ * Deletes, for each user, the finished runs (not queued or running) older than RUN_RETENTION_DAYS
+ * and the finished runs beyond the newest MAX_FINISHED_RUNS_PER_USER. A queued run is stored as
+ * 'running' (see createRun), so it is never deleted. Each DELETE filters by user_id (Security
+ * rule 1). Returns how many runs it deleted.
+ */
+export function purgeOldRuns(db: DatabaseType, now: Date): number {
+  const cutoff = now.getTime() - RUN_RETENTION_DAYS * DAY_MS;
+  const purgeUser = db.prepare(`
+    DELETE FROM generation_runs
+    WHERE user_id = @userId
+      AND status <> 'running'
+      AND (
+        COALESCE(finished_at, started_at) < @cutoff
+        OR id IN (
+          SELECT id FROM generation_runs
+          WHERE user_id = @userId AND status <> 'running'
+          ORDER BY COALESCE(finished_at, started_at) DESC, rowid DESC
+          LIMIT -1 OFFSET @keep
+        )
+      )
+  `);
+  let deleted = 0;
+  db.transaction(() => {
+    for (const userId of listRunUserIds(db)) {
+      deleted += purgeUser.run({ userId, cutoff, keep: MAX_FINISHED_RUNS_PER_USER }).changes;
+    }
+  })();
+  return deleted;
 }

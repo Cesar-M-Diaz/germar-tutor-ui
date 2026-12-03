@@ -4,7 +4,8 @@ import os from 'node:os';
 import path from 'node:path';
 import { getModel, getProviderApiKey } from '../../../src/lib/providers';
 import { researchTopic } from '../../../src/lib/generator/research';
-import { MAX_TTS_PARTS, runGeneration } from '../../../src/lib/generator/pipeline';
+import { DEFAULT_USER_ID } from '../../../src/lib/auth/user';
+import { MAX_TTS_PARTS, regenerateSessionAudio, runGeneration, speechPartsOf } from '../../../src/lib/generator/pipeline';
 import { markdownToSpeechText, splitIntoParts } from '../../../src/lib/generator/speech';
 import { synthesizePart } from '../../../src/lib/generator/tts';
 import {
@@ -18,6 +19,7 @@ import { loadAudioCues, scanSessions } from '../../../src/lib/sessions';
 import {
   DEFAULT_GENERATION_SETTINGS,
   type GenerationTopic,
+  type RegenerateAudioInput,
   type RunGenerationInput,
 } from '../../../src/types/generation';
 
@@ -563,6 +565,104 @@ describe('runGeneration with English base language', () => {
 
     expect(result.files).toContain(`${BASE}-es.md`);
     expect(writeReferenceArticle).not.toHaveBeenCalled();
+  });
+});
+
+describe('regenerateSessionAudio', () => {
+  const REGEN_TOPIC = 'llm-hardware';
+
+  /** A finished session: its texts, its metadata, and an audio that the new run has to replace. */
+  function writeFinishedSession(): void {
+    fs.writeFileSync(path.join(feedDir, `${BASE}-de.md`), germanMd);
+    fs.writeFileSync(path.join(feedDir, `${BASE}-es.md`), '# Texto en español\n');
+    fs.writeFileSync(path.join(feedDir, '.last-session.json'), '{"keep":true}\n');
+    fs.writeFileSync(path.join(feedDir, `${BASE}-part1.ogg`), 'OLD');
+    fs.writeFileSync(path.join(feedDir, `${BASE}-part1.cues.json`), 'OLD');
+    fs.writeFileSync(path.join(feedDir, `${BASE}-part9.ogg`), 'STALE');
+    fs.writeFileSync(path.join(feedDir, `${BASE}-part9.cues.json`), 'STALE');
+  }
+
+  function regenInput(runId: string, overrides: Partial<RegenerateAudioInput> = {}): RegenerateAudioInput {
+    return {
+      runId,
+      userId: DEFAULT_USER_ID,
+      sessionDate: SESSION_DATE,
+      sessionTopic: REGEN_TOPIC,
+      settings: { ...DEFAULT_GENERATION_SETTINGS },
+      onStep: () => {},
+      log: () => {},
+      ...overrides,
+    };
+  }
+
+  const read = (name: string): string => fs.readFileSync(path.join(feedDir, name), 'utf-8');
+  const tempFiles = (): string[] => feedNames().filter((name) => name.startsWith('.tmp-'));
+
+  it('replaces the parts, deletes the parts beyond the new count, and leaves the texts and metadata alone', async () => {
+    writeFinishedSession();
+    const count = speechPartsOf(germanMd).length;
+
+    const result = await regenerateSessionAudio(regenInput('regen-ok'));
+
+    expect(result).toEqual({ sessionDate: SESSION_DATE, sessionTopic: REGEN_TOPIC, parts: count });
+    expect(synthesizePart).toHaveBeenCalledTimes(count);
+    expect(vi.mocked(synthesizePart).mock.calls[0][0].audioPath).toContain('.tmp-regen-ok-');
+    expect(read(`${BASE}-part1.ogg`)).toBe('ID3-fake-mp3');
+    expect(fs.existsSync(path.join(feedDir, `${BASE}-part9.ogg`))).toBe(false);
+    expect(fs.existsSync(path.join(feedDir, `${BASE}-part9.cues.json`))).toBe(false);
+    expect(read(`${BASE}-de.md`)).toBe(germanMd);
+    expect(read(`${BASE}-es.md`)).toBe('# Texto en español\n');
+    expect(read('.last-session.json')).toBe('{"keep":true}\n');
+    expect(tempFiles()).toEqual([]);
+  });
+
+  it('keeps the existing audio and leaves no temporary files when a part fails', async () => {
+    writeFinishedSession();
+    let requests = 0;
+    vi.mocked(synthesizePart).mockImplementation(async (options) => {
+      requests += 1;
+      if (requests === 2) throw new Error('sin red');
+      fakeSynthesis(options);
+    });
+
+    await expect(regenerateSessionAudio(regenInput('regen-fail'))).rejects.toThrow(
+      'Regeneración del audio fallida: sin red',
+    );
+    expect(read(`${BASE}-part1.ogg`)).toBe('OLD');
+    expect(read(`${BASE}-part9.ogg`)).toBe('STALE');
+    expect(tempFiles()).toEqual([]);
+  });
+
+  it('commits nothing when the run is cancelled between parts', async () => {
+    writeFinishedSession();
+    const controller = new AbortController();
+    vi.mocked(synthesizePart).mockImplementation(async (options) => {
+      fakeSynthesis(options);
+      controller.abort();
+    });
+
+    await expect(
+      regenerateSessionAudio(regenInput('regen-cancel', { signal: controller.signal })),
+    ).rejects.toThrow('Generación cancelada');
+    expect(read(`${BASE}-part1.ogg`)).toBe('OLD');
+    expect(tempFiles()).toEqual([]);
+  });
+
+  it('fails before any request when the session has no German text', async () => {
+    fs.writeFileSync(path.join(feedDir, `${BASE}-part1.ogg`), 'OLD');
+
+    await expect(regenerateSessionAudio(regenInput('regen-none'))).rejects.toThrow(
+      'la sesión no tiene texto en alemán',
+    );
+    expect(synthesizePart).not.toHaveBeenCalled();
+    expect(read(`${BASE}-part1.ogg`)).toBe('OLD');
+  });
+
+  it('speechPartsOf refuses a text with nothing to read and one that needs more than MAX_TTS_PARTS parts', () => {
+    expect(() => speechPartsOf('## 📐 GRAMMATIK DEUTSCH\n\n1. "x"\n')).toThrow('no tiene contenido que leer');
+    expect(() => speechPartsOf(germanMarkdown(germanSentences(MAX_TTS_PARTS * 120)))).toThrow(
+      /demasiado largo para el audio/,
+    );
   });
 });
 

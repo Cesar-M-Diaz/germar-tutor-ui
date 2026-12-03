@@ -11,7 +11,7 @@
 import type { Database as DatabaseType } from 'better-sqlite3';
 import { jsonError } from './api';
 
-export type AiBucket = 'chat' | 'comprehension' | 'translate' | 'voice-preview' | 'provider-check';
+export type AiBucket = 'chat' | 'comprehension' | 'translate' | 'voice-preview' | 'provider-check' | 'realign';
 
 /** Limits per user and bucket. Generous on purpose: they stop loops and abuse, not normal use. */
 export const AI_LIMITS: Readonly<Record<AiBucket, { perMinute: number; perDay: number }>> = {
@@ -20,6 +20,8 @@ export const AI_LIMITS: Readonly<Record<AiBucket, { perMinute: number; perDay: n
   translate: { perMinute: 3, perDay: 30 },
   'voice-preview': { perMinute: 6, perDay: 40 },
   'provider-check': { perMinute: 10, perDay: 100 },
+  // Re-alignment decodes audio with ffmpeg (CPU only, no provider call).
+  realign: { perMinute: 5, perDay: 30 },
 };
 
 export type AiLimitResult =

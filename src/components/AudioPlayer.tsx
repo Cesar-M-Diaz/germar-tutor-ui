@@ -9,6 +9,11 @@ interface Props {
 
 const SPEEDS = [0.75, 1, 1.25, 1.5];
 
+/** Name and message of a failed play(), for the console: the error object itself is not logged. */
+function playbackErrorText(err: unknown): string {
+  return err instanceof Error ? `${err.name}: ${err.message}` : 'unknown error';
+}
+
 /** Monospace time readout with two-digit fields (01:12 / 02:34). */
 function formatTime(seconds: number): string {
   if (!isFinite(seconds) || isNaN(seconds)) return '00:00';
@@ -60,7 +65,7 @@ export function AudioPlayer({ urls, onHeightChange }: Props) {
       audio.play().catch((err) => {
         setIsPlaying(false);
         setError(true);
-        console.error(err);
+        console.error(`[AudioPlayer] could not play the audio: ${playbackErrorText(err)}`);
       });
     }
   }, [currentIndex]);
@@ -134,7 +139,7 @@ export function AudioPlayer({ urls, onHeightChange }: Props) {
       audio.play().catch((err) => {
         setIsPlaying(false);
         setError(true);
-        console.error(err);
+        console.error(`[AudioPlayer] could not play the audio: ${playbackErrorText(err)}`);
       });
     } else {
       audio.pause();

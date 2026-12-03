@@ -405,10 +405,11 @@ flowchart TD
     subgraph DISPARO ["Trigger"]
         A["scheduler.ts runSchedulerTick<br/>every 60 s, per user"]
         B["POST /api/generation/topics/:id/run<br/>Generar ahora button"]
+        AUD["POST /api/sessions/:date/:topic/regenerate-audio<br/>Regenerar audio button"]
         CANC["POST /api/generation/runs/:id/cancel"]
     end
-    C["queue.ts enqueueRun and runJob<br/>run running with step NULL (queued)"]
-    CAP["429 over the caps<br/>3 queued or running per user, 10 manual runs a day"]
+    C["queue.ts enqueueRun, enqueueAudioRun and runJob<br/>run running with step NULL (queued)"]
+    CAP["429 over the caps<br/>3 queued or running per user, 10 manual runs and audio regenerations a day"]
     subgraph INV ["Research (research.ts)"]
         E{"Google Search?<br/>google mode, or auto with a Google key and (Google model or no Tavily)"}
         F["researchWithGoogle<br/>Google Search and URL Context"]
@@ -431,6 +432,8 @@ flowchart TD
     A -->|"enqueues due topics, skipped at the queue cap"| C
     B -->|"manual trigger, 409 if a run for the topic already exists"| C
     B -->|"over the caps"| CAP
+    AUD -->|"audio run with no topic, 409 if one is queued for that session"| C
+    AUD -->|"over the caps"| CAP
     CANC -->|"cancelRun, 409 if already finished"| C
     C -->|"runGeneration, step research"| E
     C -->|"fails before research: validation, voice key, quota"| U
@@ -463,7 +466,7 @@ flowchart TD
     C -->|"deadline 20 min or cancel aborts the signal"| U
 ```
 
-Two triggers, the scheduler tick and the *Generar ahora* button, both converge on `enqueueRun`, which creates the row in `generation_runs` and processes it in a queue that runs one run at a time, picking the next run fairly (the owner first, then turns between users). The per-user caps are checked before the row is created, and the cancel route and the 20-minute deadline both abort a run through its signal. Research uses Google Search only in the cases the decision diamond sends there; otherwise the model searches and reads using tools, and the search falls back through Tavily → SearXNG → Bing News RSS → Google News RSS. A search or read failure is not fatal, but if no source gets read, the run fails. Audio is encoded as MP3 even though the file is named `.ogg`: that is the feed contract (`tts.ts`). Nothing is published until `commitFiles`, which renames the temp files, with the `.md` ones last, and rolls back if anything fails.
+Three triggers feed the queue. The scheduler tick and the *Generar ahora* button converge on `enqueueRun`, and the *Regenerar audio* action of a session converges on `enqueueAudioRun`, which stores a run with trigger `audio` and no topic, so it never covers a topic for the scheduler. Both create the row in `generation_runs` and process it in a queue that runs one run at a time, picking the next run fairly (the owner first, then turns between users). The per-user caps are checked before the row is created, and the cancel route and the 20-minute deadline both abort a run through its signal. Research uses Google Search only in the cases the decision diamond sends there; otherwise the model searches and reads using tools, and the search falls back through Tavily → SearXNG → Bing News RSS → Google News RSS. A search or read failure is not fatal, but if no source gets read, the run fails. Audio is encoded as MP3 even though the file is named `.ogg`: that is the feed contract (`tts.ts`). Nothing is published until `commitFiles`, which renames the temp files, with the `.md` ones last, and rolls back if anything fails.
 
 ### One run, step by step
 
@@ -487,6 +490,7 @@ sequenceDiagram
     Sched->>Sched: runSchedulerTick now, then every 60 s
     Sched->>Queue: enqueueRun trigger schedule for each due topic
     Api->>Queue: enqueueRun trigger manual
+    Api->>Queue: enqueueAudioRun trigger audio, no topic
     Note over Queue: Caps checked first, 3 per user and 10 manual a day, else 429
     Queue->>DB: createRun INSERT status running, step NULL
     Note over Queue: One run at a time, in-memory queue with a fair pick between users
@@ -577,11 +581,11 @@ stateDiagram-v2
     tiempo_agotado --> [*]
 ```
 
-The DB has only three `status` values (`running`, `success` and `error`, with a CHECK on `generation_runs`) plus the `step` column. There is no separate "queued" state: a queued run is `running` with `step` NULL, and the queue lives in memory. A server restart leaves half-finished runs as `error` with the message *Interrumpido (reinicio del servidor)* (Interrupted, server restart). A user cancel ends a run as `error` with *Cancelado*, and the 20-minute deadline ends it as `error` with *Tiempo máximo superado (20 min)*; the pipeline removes its temp files on either abort, and the queue records the end once the runner settles. A scheduled run that fails is not retried that day: `getScheduledTopicIds` counts `schedule` runs in any state, and so do the manual runs from that day that finished successfully or are still running, so *Generar ahora* suppresses that day's scheduled run.
+The DB has only three `status` values (`running`, `success` and `error`, with a CHECK on `generation_runs`) plus the `step` column. There is no separate "queued" state: a queued run is `running` with `step` NULL, and the queue lives in memory. A server restart leaves half-finished runs as `error` with the message *Interrumpido (reinicio del servidor)* (Interrupted, server restart). A user cancel ends a run as `error` with *Cancelado*, and the 20-minute deadline ends it as `error` with *Tiempo máximo superado (20 min)*; the pipeline removes its temp files on either abort, and the queue records the end once the runner settles. A scheduled run that fails with an ordinary error is not retried that day: `getScheduledTopicIds` counts `schedule` runs in any state except an interrupted one, and so do the manual runs from that day that finished successfully or are still running, so *Generar ahora* suppresses that day's scheduled run. An interrupted scheduled run (a restart or a deploy) is retried once: only its second interruption on the same session day counts the topic as covered (`MAX_INTERRUPTED_SCHEDULED_RUNS_PER_DAY`), so a run that itself crashes the VM does not loop.
 
 ## 7. Data
 
-### Database schema (`user_version` 7)
+### Database schema (`user_version` 9)
 
 ```mermaid
 erDiagram
@@ -649,7 +653,7 @@ erDiagram
         TEXT user_id
         TEXT topic_id "nullable, logical reference"
         TEXT topic_name "survives topic deletion"
-        TEXT trigger "schedule or manual"
+        TEXT trigger "schedule, manual or audio"
         TEXT status "running, success or error"
         TEXT step "nullable"
         TEXT session_date "nullable"
@@ -661,14 +665,14 @@ erDiagram
     }
     ai_usage {
         TEXT user_id PK
-        TEXT bucket PK "chat, comprehension, translate, voice-preview or provider-check"
+        TEXT bucket PK "chat, comprehension, translate, voice-preview, provider-check or realign"
         TEXT day PK "YYYY-MM-DD, UTC"
         INTEGER count "calls counted that day"
     }
     generation_topics |o..o{ generation_runs : "topic_id, no FK"
 ```
 
-Eight tables in `DATA_DIR/vocab.db`, with no declared `FOREIGN KEY`. The only relationship is logical: `generation_runs.topic_id` points to `generation_topics.id`, and `deleteTopic` sets it to NULL before deleting the topic. There is no users table: `user_id` (`'default'` or the email) is the isolation key of seven tables, and `auth_sessions` does not have it. `vocabulary.session_date` and `session_topic` point to feed files, not rows, so deleting a session from `/admin` leaves those references dangling. A partial unique index prevents two scheduled runs of the same topic on the same day. `ai_usage` counts the AI calls per user, bucket and UTC day for the per-user limit (`src/lib/rateLimit.ts`); its rows older than seven days are deleted, at most once an hour.
+Eight tables in `DATA_DIR/vocab.db`, with no declared `FOREIGN KEY`. The only relationship is logical: `generation_runs.topic_id` points to `generation_topics.id`, and `deleteTopic` sets it to NULL before deleting the topic. There is no users table: `user_id` (`'default'` or the email) is the isolation key of seven tables, and `auth_sessions` does not have it. `vocabulary.session_date` and `session_topic` point to feed files, not rows, so deleting a session from `/admin` leaves those references dangling. A partial unique index prevents two scheduled runs of the same topic on the same day, except that an interrupted one does not count, so its retry can be inserted (v8). `ai_usage` counts the AI calls per user, bucket and UTC day for the per-user limit (`src/lib/rateLimit.ts`); its rows older than seven days are deleted, at most once an hour.
 
 ### Migrations
 
@@ -695,12 +699,18 @@ flowchart TD
     N -->|"no"| O{"less than 7?"}
     N1 --> O
     O -->|"yes"| O1["v7 auth_sessions.sub, ADD COLUMN when hasColumn is false"]
-    O -->|"no"| L["PRAGMA user_version = 7"]
-    O1 --> L
-    L --> M["Indexes, including the user_id ones<br/>and the partial unique index for scheduled runs"]
+    O -->|"no"| P{"less than 8?"}
+    O1 --> P
+    P -->|"yes"| P1["v8 DROP INDEX idx_generation_runs_scheduled_once"]
+    P -->|"no"| Q{"less than 9?"}
+    P1 --> Q
+    Q -->|"yes"| Q1["v9 rebuild generation_runs with the audio trigger, if its CHECK lacks it"]
+    Q -->|"no"| L["PRAGMA user_version = 9"]
+    Q1 --> L
+    L --> M["Indexes, including the user_id ones<br/>and the partial unique index for scheduled runs (v8 form)"]
 ```
 
-The version lives in the SQLite file header (`PRAGMA user_version`). Tables are created first in their final shape, and then the missing blocks are applied according to the version. There is no v4 block: v4 only created the app's tables, and today `APP_TABLES_SQL` does that on every open. Indexes come last because the `user_id` ones need the column that v5 adds. `migrateToV5` checks each step with `hasColumn`, so re-running it after an interruption does not alter data. v6 only creates `ai_usage` with `CREATE TABLE IF NOT EXISTS`, as v3 did for `practice_log`, so it is additive and running it again changes nothing. v7 adds `auth_sessions.sub` (nullable) with an `ALTER TABLE ... ADD COLUMN` guarded by `hasColumn`: `APP_TABLES_SQL` already creates the column for new databases, so the guard applies it once to legacy ones.
+The version lives in the SQLite file header (`PRAGMA user_version`). Tables are created first in their final shape, and then the missing blocks are applied according to the version. There is no v4 block: v4 only created the app's tables, and today `APP_TABLES_SQL` does that on every open. Indexes come last because the `user_id` ones need the column that v5 adds. `migrateToV5` checks each step with `hasColumn`, so re-running it after an interruption does not alter data. v6 only creates `ai_usage` with `CREATE TABLE IF NOT EXISTS`, as v3 did for `practice_log`, so it is additive and running it again changes nothing. v7 adds `auth_sessions.sub` (nullable) with an `ALTER TABLE ... ADD COLUMN` guarded by `hasColumn`: `APP_TABLES_SQL` already creates the column for new databases, so the guard applies it once to legacy ones. v8 drops the `idx_generation_runs_scheduled_once` index, which covered every scheduled run; `APP_INDEX_SQL` creates it again, this time leaving out the interrupted runs, so their retry can be inserted.
 
 ### The feed on disk
 
@@ -710,11 +720,13 @@ flowchart LR
         W1["generator/pipeline.ts with feedFiles.ts"]
         W2["api/sessions/[date]/[topic]/translate.ts<br/>translation of the missing base text"]
         W3["lib/feedAdmin.ts<br/>deletion from /admin"]
+        W4["api/sessions/[date]/[topic]/realign.ts<br/>re-aligned .cues.json"]
     end
     DIR["FEED_OUTPUT_DIR (owner)<br/>date-topic-es.md or -en.md (base text)<br/>date-topic-de.md (German)<br/>date-topic-research.md<br/>date-topic-partN.ogg (MP3 with .ogg extension)<br/>date-topic-partN.cues.json (alignment)<br/>.last-session.json<br/>.users/hash24/ (feed of each other user)"]
     W1 -->|"temp .tmp-runId-, then rename"| DIR
     W2 -->|"temp .tmp-translate-, then rename"| DIR
     W3 -->|"unlinkSync, never .last-session.json"| DIR
+    W4 -->|"temp .tmp-realign-, then rename"| DIR
     subgraph LEC["Reader: lib/sessions.ts"]
         R1["scanSessions: readdir and fingerprint<br/>of name, mtime and size"]
         R2{"same fingerprint as the cache?"}
@@ -740,7 +752,7 @@ flowchart LR
     DIR -->|"all files"| C6
 ```
 
-The feed is a flat directory with no index: a session is the pair `date-topic`, and each file is told apart by its suffix (`-es`, `-en`, `-de`, `-research`, `-partN`). `scanSessions` regroups the names and caches them in memory by fingerprint, so a cache hit reads no content. The `.cues.json` files are not part of the grouping: they are read on demand. Three modules write to the feed: the generator, the on-demand translation and the deletion from `/admin`. The first two write temp files and rename them at the end. Every user other than the owner has their feed in `.users/<sha256-24>`, which the root listing ignores.
+The feed is a flat directory with no index: a session is the pair `date-topic`, and each file is told apart by its suffix (`-es`, `-en`, `-de`, `-research`, `-partN`). `scanSessions` regroups the names and caches them in memory by fingerprint, so a cache hit reads no content. The `.cues.json` files are not part of the grouping: they are read on demand. Four modules write to the feed: the generator, the on-demand translation, the re-alignment of the cues and the deletion from `/admin`. The first three write temp files and rename them at the end. Every user other than the owner has their feed in `.users/<sha256-24>`, which the root listing ignores.
 
 ### Who touches each table
 
@@ -752,8 +764,8 @@ The feed is a flat directory with no index: a session is the pair `date-topic`, 
 | `provider_credentials` | `lib/providerCredentials.ts` | `lib/providerCredentials.ts`, via `lib/providers.ts` and `generator/research.ts` | `api/settings/providers/*`, `api/chat.ts`, generation and comprehension |
 | `app_settings` | `lib/generator/settings.ts` (key `generation`), `lib/preferences.ts` (key `preferences`) | the same | `api/generation/settings.ts`, `api/preferences.ts`, the queue and the scheduler, pages that use the language |
 | `generation_topics` | `lib/generator/topics.ts` | `lib/generator/topics.ts` | `api/generation/topics/*`, scheduler, queue |
-| `generation_runs` | `lib/generator/runs.ts`; `topics.ts` sets `topic_id` to NULL on delete | `lib/generator/runs.ts` | `api/generation/runs/index.ts`, `api/generation/runs/[id]/cancel.ts`, `api/generation/topics/[id]/run.ts`, queue, scheduler |
-| `ai_usage` | `lib/rateLimit.ts` `consumeAiQuota`, a check and an increment in one transaction; rows older than seven days are purged | `lib/rateLimit.ts` | `api/chat.ts`, `api/comprehension/*`, `api/sessions/[date]/[topic]/translate.ts`, `api/generation/voice-preview.ts`, `api/settings/providers/[providerId]/test.ts` |
+| `generation_runs` | `lib/generator/runs.ts`; `topics.ts` sets `topic_id` to NULL on delete | `lib/generator/runs.ts` | `api/generation/runs/index.ts`, `api/generation/runs/[id]/cancel.ts`, `api/generation/topics/[id]/run.ts`, `api/sessions/[date]/[topic]/regenerate-audio.ts`, queue, scheduler |
+| `ai_usage` | `lib/rateLimit.ts` `consumeAiQuota`, a check and an increment in one transaction; rows older than seven days are purged | `lib/rateLimit.ts` | `api/chat.ts`, `api/comprehension/*`, `api/sessions/[date]/[topic]/translate.ts`, `api/sessions/[date]/[topic]/realign.ts`, `api/generation/voice-preview.ts`, `api/settings/providers/[providerId]/test.ts` |
 
 ## 8. Data flows
 
@@ -997,6 +1009,42 @@ flowchart LR
 
 The browser only sends the language and the model: the server reads the user's `-de.md` from the feed. The translation stays in the feed forever as a cache, and from then on it is also the reference the tutor chat sends to the model. The only record is the daily count in `ai_usage`: the translate limit (3 per minute, 30 per UTC day) is taken right before the model call, so a saved translation costs nothing and a refused call does not count.
 
+### Re-alignment of session audio
+
+```mermaid
+flowchart LR
+    U["User"]
+    P1(["1 · POST .../realign<br/>session date and topic"])
+    F1[("feed: -partN.ogg and -partN.cues.json")]
+    P2(["2 · Parts on disk<br/>from part 1 up to the first incomplete pair"])
+    P3(["3 · Lock and regeneration check (409 while busy), then consumeAiQuota<br/>realign: 5 per minute, 30 per day"])
+    D4[("ai_usage")]
+    P4(["4 · Sentences of the stored text<br/>splitSentences"])
+    P5(["5 · Decode with ffmpeg<br/>MP3 to PCM 24 kHz, no AI call"])
+    P6(["6 · alignSentences<br/>confidence check"])
+    P7(["7 · buildCues without MP3 delay<br/>atomic write of the sidecar"])
+
+    U -->|"date, topic"| P1
+    P1 --> P2
+    F1 -->|"pairs"| P2
+    P2 -->|"no audio: 404"| U
+    P2 --> P3
+    P3 -->|"counted"| D4
+    P3 -->|"over the limit: 429"| U
+    P3 -->|"allowed, one part at a time"| P4
+    F1 -->|"voice and text"| P4
+    P4 -->|"no text: skipped"| U
+    P4 --> P5
+    F1 -->|"audio bytes"| P5
+    P5 --> P6
+    P6 -->|"not confident: unchanged, reason"| U
+    P6 -->|"confident"| P7
+    P7 -->|"rewritten: aligned"| F1
+    P7 -->|"per-part status"| U
+```
+
+The browser only sends the date and the topic. The server finds the parts on disk (a `.ogg` and a `.cues.json` for each part, from part 1 up to the first incomplete pair), refuses a second re-alignment while one runs in the process (409), and takes the `realign` quota right before the work. Then it handles one part at a time: the sentences come from the stored text of the sidecar, the audio is decoded with ffmpeg, and the sentence starts are aligned on the decoded samples. Those samples are the timeline the browser plays, so the cues are built without the MP3 delay that synthesis adds (`buildCues` in `cues.ts`). A part is rewritten only when the alignment passes its confidence check; otherwise its file stays as it was and the reason is returned. No provider is called, so the cost is CPU time only.
+
 ### API keys
 
 ```mermaid
@@ -1157,6 +1205,8 @@ flowchart LR
 
 The PCM and the per-sentence timings only live in memory; the `.ogg` files, the `.cues.json` files (with the text of each part), the `.md` files and `.last-session.json` persist. If the process is cut off midway, `recoverInterruptedRuns` marks the run as error, but the temp files stay in the feed (they count toward the quota and show up in `/admin`).
 
+The audio regeneration (`regenerateSessionAudio` in `pipeline.ts`, trigger `audio`) runs the same audio step for a session that already has its German text: it reads `<date>-<topic>-de.md` again, checks it with `speechPartsOf` (the same parts and the same `MAX_TTS_PARTS` cap, before any request), writes the parts under the run's temporary names and only then replaces the existing `partN.ogg` and `partN.cues.json` together, deleting the parts beyond the new count. The `.md` files and `.last-session.json` are not written, and a failure or a cancel removes the temporary files and leaves the old audio in place.
+
 ### Identity
 
 ```mermaid
@@ -1200,7 +1250,7 @@ flowchart LR
   P6 -->|"deletes the cookie"| U
 ```
 
-The personal data the app stores is the email, name and photo from the identity provider, plus its subject (`sub`), in `auth_sessions`, and the email in lowercase as `user_id` in seven tables. The email is not sent to AI, search engines or logs. There is no account deletion: removing an email from `ALLOWED_EMAILS` cuts off its access but does not delete its vocabulary, keys or feed, and `generation_runs` is never purged.
+The personal data the app stores is the email, name and photo from the identity provider, plus its subject (`sub`), in `auth_sessions`, and the email in lowercase as `user_id` in seven tables. The email is not sent to AI, search engines or logs. There is no account deletion: removing an email from `ALLOWED_EMAILS` cuts off its access but does not delete its vocabulary, keys or feed, and `generation_runs` keeps its finished runs for 90 days and at most the newest 500 per user (`purgeOldRuns`, at start and once per UTC day).
 
 ### Which data goes where
 

@@ -11,10 +11,27 @@
 /** Minimum length for a sentence to be a usable cloze carrier. */
 const MIN_SENTENCE_LEN = 15;
 
+/** German month names: after an ordinal ("am 1. Dezember") the dot does not end the sentence. */
+const MONTH_START = /^(?:Januar|Jänner|Februar|März|April|Mai|Juni|Juli|August|September|Oktober|November|Dezember)\b/;
+/** A day or other ordinal written as digits and a dot: "1.", "29.", "100.". */
+const ORDINAL_END = /(?:^|[^\p{L}\p{N}])\d{1,3}\.$/u;
+
+/**
+ * True when the dot after an ordinal does not end the sentence: a month name after it is a date
+ * ("am 1. Dezember"), and a lowercase word after it continues the sentence ("zwischen dem 14. und
+ * 16. Mai"). Splitting there made short sentences the TTS reads without any pause, which threw the
+ * shadowing alignment off.
+ */
+function continuesSentence(current: string, rest: string): boolean {
+  if (!ORDINAL_END.test(current)) return false;
+  return MONTH_START.test(rest) || /^\p{Ll}/u.test(rest);
+}
+
 /**
  * Split block text into sentences. Splits on `.`, `!`, `?` that are followed
  * by whitespace and a capital letter or end-of-string, while sparing a small
- * allowlist of common German abbreviations (z.B., ca., etc.).
+ * allowlist of common German abbreviations (z.B., ca., etc.), and keeping
+ * ordinal dates ("am 1. Dezember", "dem 14. und 16. Mai") together.
  */
 export function splitSentences(text: string): string[] {
   const cleaned = text.replace(/\s+/g, ' ').trim();
@@ -39,7 +56,8 @@ export function splitSentences(text: string): string[] {
       isTerminator &&
       (next === undefined || /\s/.test(next)) &&
       // Don't split after a known abbreviation.
-      !ABBREV.test(current)
+      !ABBREV.test(current) &&
+      !continuesSentence(current, cleaned.slice(i + 2))
     ) {
       const trimmed = current.trim();
       if (trimmed.length > 0) sentences.push(trimmed);

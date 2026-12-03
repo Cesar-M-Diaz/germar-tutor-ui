@@ -1,7 +1,10 @@
 import type { Database as DatabaseType } from 'better-sqlite3';
 import type {
   GenerationRun,
+  GenerationStep,
   GenerationTrigger,
+  RegenerateAudioInput,
+  RegenerateAudioResult,
   RunGenerationInput,
   RunGenerationResult,
 } from '../../types/generation';
@@ -9,12 +12,15 @@ import { DEFAULT_USER_ID, isOwnerUser } from '../auth/user';
 import { getDb } from '../database';
 import { getUserPreferences } from '../preferences';
 import { getTopic } from './topics';
-import { getGenerationSettings, sessionDateFor } from './settings';
+import { getGenerationSettings, sessionDateFor, sessionDayStart } from './settings';
 import {
   appendRunLog,
+  countAudioRunsSince,
   countManualRunsOn,
+  createAudioRun,
   createRun,
   finishRun,
+  getRunningAudioRun,
   getRunningRun,
   recoverInterruptedRuns,
   RUN_CANCELLED_ERROR,
@@ -30,7 +36,7 @@ export { toShortError };
 export const MAX_ACTIVE_RUNS_PER_USER = 3;
 /**
  * Manual runs one user may request per session day, failed or cancelled ones included
- * (DailyManualLimitError beyond it). Scheduled runs do not count.
+ * (DailyManualLimitError beyond it). Scheduled runs do not count; audio regenerations do.
  */
 export const MAX_MANUAL_RUNS_PER_DAY = 10;
 /** A run is aborted this long after it starts (queued time does not count). */
@@ -91,11 +97,31 @@ export class RunDeadlineError extends Error {
   }
 }
 
+/** The session's audio is already queued or being regenerated. The API responds 409. */
+export class AudioRunBusyError extends Error {
+  readonly sessionDate: string;
+  readonly sessionTopic: string;
+
+  constructor(sessionDate: string, sessionTopic: string) {
+    super(`An audio regeneration is already queued or running for ${sessionDate}/${sessionTopic}`);
+    this.name = 'AudioRunBusyError';
+    this.sessionDate = sessionDate;
+    this.sessionTopic = sessionTopic;
+  }
+}
+
 export type GenerationRunner = (input: RunGenerationInput) => Promise<RunGenerationResult>;
+export type AudioRunner = (input: RegenerateAudioInput) => Promise<RegenerateAudioResult>;
 
 export interface EnqueueRunInput {
   topicId: string;
-  trigger: GenerationTrigger;
+  trigger: Exclude<GenerationTrigger, 'audio'>;
+  userId?: string;
+}
+
+export interface EnqueueAudioInput {
+  sessionDate: string;
+  sessionTopic: string;
   userId?: string;
 }
 
@@ -111,6 +137,8 @@ export interface GenerationLogger {
 export interface GenerationQueueOptions {
   getDb: () => DatabaseType;
   runner: GenerationRunner;
+  /** Audio regenerations (defaults to pipeline.ts regenerateSessionAudio). */
+  audioRunner?: AudioRunner;
   now?: () => Date;
   logger?: GenerationLogger;
   /** Deadline of one run, counted from its start (defaults to MAX_RUN_MS; tests inject a short one). */
@@ -126,6 +154,11 @@ export interface GenerationQueue {
    * DailyManualLimitError (manual runs) or RunQueueFullError.
    */
   enqueueRun(input: EnqueueRunInput): GenerationRun;
+  /**
+   * Creates the audio regeneration of a session (trigger 'audio', no topic) and queues it.
+   * Throws, without creating anything: AudioRunBusyError, DailyManualLimitError or RunQueueFullError.
+   */
+  enqueueAudioRun(input: EnqueueAudioInput): GenerationRun;
   /** Removes a pending run or aborts the one in progress. False if it is not in the queue. */
   cancelRun(runId: string): boolean;
   /** Resolves when no pending or in-progress run is left. */
@@ -155,13 +188,26 @@ export function pickNextJob<T extends { userId: string }>(
   return best;
 }
 
-interface Job {
+interface JobBase {
   runId: string;
   userId: string;
-  topicId: string;
   sessionDate: string;
   controller: AbortController;
 }
+
+/** A topic run: its topic is read when it starts. */
+interface TopicJob extends JobBase {
+  kind: 'topic';
+  topicId: string;
+}
+
+/** An audio regeneration of a session (`sessionDate` is the session's date). */
+interface AudioJob extends JobBase {
+  kind: 'audio';
+  sessionTopic: string;
+}
+
+type Job = TopicJob | AudioJob;
 
 /** Error recorded for a run whose signal was aborted: the deadline, or else a user cancel. */
 function abortedRunError(job: Job): string {
@@ -176,6 +222,7 @@ function abortedRunError(job: Job): string {
  */
 export function createQueue(options: GenerationQueueOptions): GenerationQueue {
   const { getDb, runner } = options;
+  const audioRunner = options.audioRunner ?? runAudio;
   const now = options.now ?? (() => new Date());
   const logger: GenerationLogger = options.logger ?? console;
   const maxRunMs = options.maxRunMs ?? MAX_RUN_MS;
@@ -212,35 +259,55 @@ export function createQueue(options: GenerationQueueOptions): GenerationQueue {
     deadline.unref();
     try {
       const db = getDb();
-      const topic = getTopic(db, job.topicId, job.userId);
-      if (!topic) throw new Error('El tema se eliminó antes de generarse');
       const settings = getGenerationSettings(db, job.userId);
-      // The user's base language: decides whether the reference text is `-es.md` or `-en.md`.
-      const baseLanguage = getUserPreferences(db, job.userId).baseLanguage;
-      logger.info(`[generator] starting "${topic.name}" (${job.sessionDate}, run ${job.runId})`);
-
-      const result = await runner({
-        runId: job.runId,
-        userId: job.userId,
-        topic,
-        settings,
-        baseLanguage,
-        sessionDate: job.sessionDate,
-        onStep: (step) => safely(() => setRunStep(getDb(), job.runId, step), 'record the step'),
-        log: (line) =>
+      const hooks = {
+        onStep: (step: GenerationStep) => safely(() => setRunStep(getDb(), job.runId, step), 'record the step'),
+        log: (line: string) =>
           safely(
             () => appendRunLog(getDb(), job.runId, line, { now: now(), timeZone: settings.timezone }),
             'record the log',
           ),
         signal: job.controller.signal,
-      });
+      };
+
+      let outcome: { sessionTopic: string; label: string };
+      if (job.kind === 'topic') {
+        const topic = getTopic(db, job.topicId, job.userId);
+        if (!topic) throw new Error('El tema se eliminó antes de generarse');
+        // The user's base language: decides whether the reference text is `-es.md` or `-en.md`.
+        const baseLanguage = getUserPreferences(db, job.userId).baseLanguage;
+        logger.info(`[generator] starting "${topic.name}" (${job.sessionDate}, run ${job.runId})`);
+        const result = await runner({
+          runId: job.runId,
+          userId: job.userId,
+          topic,
+          settings,
+          baseLanguage,
+          sessionDate: job.sessionDate,
+          ...hooks,
+        });
+        outcome = { sessionTopic: result.sessionTopic, label: `"${topic.name}"` };
+      } else {
+        logger.info(
+          `[generator] regenerating the audio of ${job.sessionDate}/${job.sessionTopic} (run ${job.runId})`,
+        );
+        const result = await audioRunner({
+          runId: job.runId,
+          userId: job.userId,
+          sessionDate: job.sessionDate,
+          sessionTopic: job.sessionTopic,
+          settings,
+          ...hooks,
+        });
+        outcome = { sessionTopic: result.sessionTopic, label: `audio of ${job.sessionTopic}` };
+      }
 
       if (job.controller.signal.aborted) {
         recordFinish(job.runId, { status: 'error', error: abortedRunError(job) });
         return;
       }
-      recordFinish(job.runId, { status: 'success', sessionTopic: result.sessionTopic });
-      logger.info(`[generator] "${topic.name}" finished as ${result.sessionTopic}`);
+      recordFinish(job.runId, { status: 'success', sessionTopic: outcome.sessionTopic });
+      logger.info(`[generator] ${outcome.label} finished as ${outcome.sessionTopic}`);
     } catch (err) {
       if (job.controller.signal.aborted) {
         recordFinish(job.runId, { status: 'error', error: abortedRunError(job) });
@@ -273,6 +340,18 @@ export function createQueue(options: GenerationQueueOptions): GenerationQueue {
     return count;
   }
 
+  /**
+   * Manual runs the user requested today, the count behind MAX_MANUAL_RUNS_PER_DAY: topic runs by
+   * their session date and audio regenerations by when they were requested.
+   */
+  function manualRunsToday(db: DatabaseType, userId: string, timeZone: string): number {
+    const at = now();
+    return (
+      countManualRunsOn(db, sessionDateFor(at, timeZone), userId) +
+      countAudioRunsSince(db, userId, sessionDayStart(at, timeZone))
+    );
+  }
+
   async function drain(): Promise<void> {
     for (let job = takeNext(); job; job = takeNext()) {
       await runJob(job);
@@ -297,7 +376,7 @@ export function createQueue(options: GenerationQueueOptions): GenerationQueue {
 
     const settings = getGenerationSettings(db, userId);
     const sessionDate = sessionDateFor(now(), settings.timezone);
-    if (trigger === 'manual' && countManualRunsOn(db, sessionDate, userId) >= MAX_MANUAL_RUNS_PER_DAY) {
+    if (trigger === 'manual' && manualRunsToday(db, userId, settings.timezone) >= MAX_MANUAL_RUNS_PER_DAY) {
       throw new DailyManualLimitError(MAX_MANUAL_RUNS_PER_DAY);
     }
     if (activeRunsOf(userId) >= MAX_ACTIVE_RUNS_PER_USER) {
@@ -305,7 +384,45 @@ export function createQueue(options: GenerationQueueOptions): GenerationQueue {
     }
 
     const run = createRun(db, { topic, trigger, sessionDate, userId });
-    pending.push({ runId: run.id, userId, topicId, sessionDate, controller: new AbortController() });
+    pending.push({
+      kind: 'topic',
+      runId: run.id,
+      userId,
+      topicId,
+      sessionDate,
+      controller: new AbortController(),
+    });
+    kick();
+    return run;
+  }
+
+  function enqueueAudioRun({
+    sessionDate,
+    sessionTopic,
+    userId = DEFAULT_USER_ID,
+  }: EnqueueAudioInput): GenerationRun {
+    const db = getDb();
+    if (getRunningAudioRun(db, userId, sessionDate, sessionTopic)) {
+      throw new AudioRunBusyError(sessionDate, sessionTopic);
+    }
+
+    const settings = getGenerationSettings(db, userId);
+    if (manualRunsToday(db, userId, settings.timezone) >= MAX_MANUAL_RUNS_PER_DAY) {
+      throw new DailyManualLimitError(MAX_MANUAL_RUNS_PER_DAY);
+    }
+    if (activeRunsOf(userId) >= MAX_ACTIVE_RUNS_PER_USER) {
+      throw new RunQueueFullError(MAX_ACTIVE_RUNS_PER_USER);
+    }
+
+    const run = createAudioRun(db, { sessionDate, sessionTopic, userId });
+    pending.push({
+      kind: 'audio',
+      runId: run.id,
+      userId,
+      sessionDate,
+      sessionTopic,
+      controller: new AbortController(),
+    });
     kick();
     return run;
   }
@@ -331,13 +448,19 @@ export function createQueue(options: GenerationQueueOptions): GenerationQueue {
     while (draining) await draining;
   }
 
-  return { enqueueRun, cancelRun, whenIdle };
+  return { enqueueRun, enqueueAudioRun, cancelRun, whenIdle };
 }
 
 /** Real pipeline, imported on the first run so it is not loaded in tests or at startup. */
 const runPipeline: GenerationRunner = async (input) => {
   const { runGeneration } = await import('./pipeline');
   return runGeneration(input);
+};
+
+/** Real audio regeneration (pipeline.ts), imported on the first run like the pipeline. */
+const runAudio: AudioRunner = async (input) => {
+  const { regenerateSessionAudio } = await import('./pipeline');
+  return regenerateSessionAudio(input);
 };
 
 const QUEUE_STATE_KEY = '__germarGenerationQueue__';
@@ -356,7 +479,7 @@ function defaultQueue(): GenerationQueue {
     } catch (err) {
       logError('[generator] could not recover the interrupted runs', '', err);
     }
-    queue = createQueue({ getDb, runner: runPipeline });
+    queue = createQueue({ getDb, runner: runPipeline, audioRunner: runAudio });
     state[QUEUE_STATE_KEY] = queue;
   }
   return queue;
@@ -364,6 +487,10 @@ function defaultQueue(): GenerationQueue {
 
 export function enqueueRun(input: EnqueueRunInput): GenerationRun {
   return defaultQueue().enqueueRun(input);
+}
+
+export function enqueueAudioRun(input: EnqueueAudioInput): GenerationRun {
+  return defaultQueue().enqueueAudioRun(input);
 }
 
 export function cancelRun(runId: string): boolean {
