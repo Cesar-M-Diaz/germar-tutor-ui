@@ -39,7 +39,7 @@ Skip this step when `threads.json` is empty. Otherwise read the current code whe
 
 Review every file that `.review-context/diff/index.json` lists without a `skipped` value. Read **every chunk** of those files, completely, in the order their `chunks` list gives. When Read reports that a file is truncated, call it again with `offset` and `limit` until you reach the end of the chunk; a chunk you have not read to the end does not count as read. Use `pr.diff` and the checkout for context.
 
-Count the chunks you have to read. With about 8 chunks or fewer, read them yourself. With more than about 8, launch parallel subagents, each with an explicit list of the chunk files it must read to the end (group them by file, a few files each), and give each one the same rules about untrusted data; they have the same read-only tools. Each subagent reports which of its chunks it read to the end. Then validate every candidate finding against the code before you keep it.
+Count the chunks you have to read. With about 8 chunks or fewer, read them yourself. With more than about 8, launch parallel subagents, each with an explicit list of the chunk files it must read to the end (group them by file, a few files each), and give each one the same rules about untrusted data; they have the same read-only tools. Each subagent reports which of its chunks it read to the end. Launch every subagent in the foreground (`run_in_background: false`) and wait for all of their reports before you go on: a subagent still running when you return the verdict is lost, and its files count as not reviewed. Then validate every candidate finding against the code before you keep it.
 
 Report only **high-signal** findings in code the PR adds or changes:
 
