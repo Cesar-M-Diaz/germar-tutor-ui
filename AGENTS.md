@@ -105,9 +105,9 @@ Diagrams of the system, generation pipeline, auth, data model and data flows: [`
 
 ### UI (`src/components/**`)
 - `.astro` = server-rendered; `.tsx` = React islands (interactive state). Keep interactive state in islands.
-- `SessionReader.tsx` — top-level session island; wraps children in `SessionProvider` and renders header (`StudyHeaderControls` + `ThemeToggle`), `SessionController` and the audio bar. When **shadowing** is on, the reader is forced to German-only and `ShadowingPlayer` replaces `AudioPlayer`.
+- `SessionReader.tsx` — top-level session island; wraps children in `SessionProvider` and renders header (`StudyHeaderControls` + `ThemeToggle`), `SessionController` and the audio bar. When **shadowing** is on, the reader is forced to German-only and `ShadowingPlayer` replaces `AudioPlayer`. On `sm:` and up its right margin follows the drawer width (`--tutor-width`).
 - `SessionContext.tsx` — global session state via context + `useCallback` + localStorage (provider/model, `reasoningEffort` low|medium|high|null, drawer seed, shadowing toggle).
-- `SessionController.tsx` — renders `StudySession` + the chat drawer, positioned above the audio bar.
+- `SessionController.tsx` — renders `StudySession` + the chat drawer, positioned above the audio bar. On `sm:` and up the drawer is resizable (`TutorResizeHandle.tsx`; pure rules in `src/lib/tutorWidth.ts`).
 - `BilingualReader.tsx` — DE/ES columns, text selection → persistent CSS Custom Highlight (`::highlight(reader-selection)`); **memoized** so selection state changes don't re-render/destroy the DOM.
 - `SelectionPopover.tsx`, `StudySession.tsx`, `StudyDrawer.tsx` (chat + vocab tabs), `ModelSelector.tsx`, `AudioPlayer.tsx`, `Markdown.tsx` (remark + GFM rendering client-side).
 - `ShadowingPlayer.tsx` — sentence-synced transcript highlight, AB-loop (cleared on part change), 0.5/0.75/1× speed (re-applied after `audio.load()`, which resets `playbackRate`), the "Pausa por frase" (pause per sentence) option auto-pauses after each sentence (localStorage `germar-shadowing-autopause`), shortcuts Space = play/pause, R = replay sentence; consumes `.cues.json`.

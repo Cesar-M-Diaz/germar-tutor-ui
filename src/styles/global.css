@@ -61,6 +61,27 @@ html.light {
   --bh-grid-line: rgb(0 0 0 / 0.04);
 }
 
+/* Desktop tutor drawer width. The drag handle (TutorResizeHandle) writes it on the client;
+   the default mirrors TUTOR_WIDTH_DEFAULT in src/lib/tutorWidth.ts. */
+:root {
+  --tutor-width: 420px;
+}
+
+/* While the tutor drawer is being resized: no transitions (the reader margin would lag
+   behind the pointer), no text selection, and the resize cursor everywhere. */
+html[data-tutor-resizing],
+html[data-tutor-resizing] * {
+  cursor: col-resize !important;
+  -webkit-user-select: none;
+  user-select: none;
+}
+
+html[data-tutor-resizing] *,
+html[data-tutor-resizing] *::before,
+html[data-tutor-resizing] *::after {
+  transition: none !important;
+}
+
 @layer base {
   html {
     accent-color: var(--bh-accent);

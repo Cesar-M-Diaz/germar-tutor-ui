@@ -87,7 +87,7 @@ function SessionReaderInner({
       </header>
 
       <main
-        className={`pt-12 transition-[margin-right] duration-300 ${drawerOpen ? 'sm:mr-[420px]' : ''}`}
+        className={`pt-12 transition-[margin-right] duration-300 ${drawerOpen ? 'sm:mr-[var(--tutor-width)]' : ''}`}
       >
         <div className="mx-auto max-w-[1440px] px-4 pb-44 pt-4 sm:px-6 sm:pt-8 lg:px-10">
           <div className="mb-4 border-b border-[var(--bh-border)] pb-4 sm:mb-6 sm:pb-5">
