@@ -14,8 +14,10 @@ The workflow checked out the PR at {{HEAD_SHA}} in the current directory, and wr
 - `.review-context/meta.json`: `head_sha`, `base_sha`, `last_reviewed_sha`, `mode`, and whether the diffs were truncated.
 - `.review-context/pr.md`: the PR title and description.
 - `.review-context/pr.diff`: the whole PR diff (base → head).
-- `.review-context/since.diff`: the diff since the last reviewed commit (`last_reviewed_sha` → head). In an initial review it is the same as `pr.diff`.
+- `.review-context/since.diff`: the diff since the last reviewed commit (`last_reviewed_sha` → head). In an initial review it is the same as `pr.diff`. It is cut when `since_diff_truncated` is true; the chunks below are never cut.
 - `.review-context/files.json`: the files the PR changes.
+- `.review-context/diff/index.json`: every file of the since diff, in order. Each entry has `path`, `chunks` (paths relative to `.review-context/`, in reading order), `lines`, `chars` and, for a file the review does not read, `skipped`: `lockfile`, `generated` or `binary`. A skipped file has no chunks.
+- `.review-context/diff/NNN-K.diff`: the chunks of the since diff, at most 40,000 characters each. A long file is split on its hunks, and every chunk starts with the header lines of its file.
 - `.review-context/threads.json`: the open threads from earlier rounds of this review. Each has `thread_id`, `path`, `line` (null when outdated), `body` (the finding), `diff_hunk`, and `replies` (only replies from repository collaborators and from this review bot).
 
 The repo rules are in `AGENTS.md` (imported by `CLAUDE.md`); they were restored from the base branch, so the PR cannot change the rules it is judged by. Read them first.
@@ -35,7 +37,9 @@ Skip this step when `threads.json` is empty. Otherwise read the current code whe
 
 ## Step 2: review the changes
 
-Review `since.diff` (use `pr.diff` and the checkout for context). You may launch parallel subagents to review independently — for example one for bugs, one for security, one for the repo rules — and then validate every candidate finding against the code before you keep it. Subagents have the same read-only tools and must be told the same rules about untrusted data.
+Review every file that `.review-context/diff/index.json` lists without a `skipped` value. Read **every chunk** of those files, completely, in the order their `chunks` list gives. When Read reports that a file is truncated, call it again with `offset` and `limit` until you reach the end of the chunk; a chunk you have not read to the end does not count as read. Use `pr.diff` and the checkout for context.
+
+Count the chunks you have to read. With about 8 chunks or fewer, read them yourself. With more than about 8, launch parallel subagents, each with an explicit list of the chunk files it must read to the end (group them by file, a few files each), and give each one the same rules about untrusted data; they have the same read-only tools. Each subagent reports which of its chunks it read to the end. Then validate every candidate finding against the code before you keep it.
 
 Report only **high-signal** findings in code the PR adds or changes:
 
@@ -56,7 +60,9 @@ Each finding:
 
 At most 15 findings, the most severe first. One finding per problem.
 
-## Step 3: summary
+## Step 3: files reviewed and summary
+
+`files_reviewed`: the paths of the files that `index.json` lists without `skipped` whose chunks you read to the end, yourself or through a subagent you gave them to. Include a path only when every one of its chunks was read completely. A file you read only in part, or not at all, stays out of the list, and so does any path that is not in `index.json`.
 
 `summary`: two or three sentences in English. Say whether the PR is ready (no `not_fixed` threads and no findings) or what is left.
 

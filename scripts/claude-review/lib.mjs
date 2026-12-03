@@ -19,6 +19,8 @@ export const DEFAULT_OUT_DIR = '.review-context';
 export const PAGE_SIZE = 100;
 /** Findings published per round; the prompt and the JSON schema use the same number. */
 export const MAX_FINDINGS = 15;
+/** Changed files the review lists (REVIEW_FILES, files_reviewed). A PR with more blocks; the workflow schema uses this number too. */
+export const MAX_REVIEW_FILES = 500;
 export const MAX_ERROR_BODY = 300;
 
 /** Our bot: GITHUB_TOKEN writes as the GitHub Actions app. */

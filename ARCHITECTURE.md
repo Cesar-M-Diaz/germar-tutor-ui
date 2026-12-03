@@ -199,7 +199,7 @@ flowchart LR
 
 ### Claude PR review
 
-`claude-review.yml` reviews every PR targeting `main` when it is opened, and reviews it again each time the `claude-review` label is added after a round of fixes. Claude only reads and returns a verdict in JSON. Everything written to GitHub is done by `apply.mjs`, always the copy from `main`, which validates the verdict before publishing it.
+`claude-review.yml` reviews every PR targeting `main` when it is opened, and reviews it again each time the `claude-review` label is added after a round of fixes. Claude only reads and returns a verdict in JSON. It runs on `claude-opus-5-5` at high effort (`--model` and `--effort` in `claude_args`): on the default model, CI reviews took 4 to 8 turns and skipped parts of large diffs. Everything written to GitHub is done by `apply.mjs`, always the copy from `main`, which validates the verdict before publishing it.
 
 ```mermaid
 sequenceDiagram
@@ -216,12 +216,13 @@ sequenceDiagram
   P->>GH: Claude review status set to pending
   GH->>V: pull_request
   V->>GH: collect.mjs from main reads threads, diffs and description
-  V->>C: prompt.md from main and .review-context/
-  C-->>V: verdict JSON
-  V->>AP: verdict, as the job output
+  V->>C: prompt.md from main, with .review-context/ and its diff chunks
+  C-->>V: verdict JSON, with files_reviewed
+  V->>AP: verdict and review_files, as job outputs
   AP->>GH: re-reads the threads and the changed files
+  AP->>AP: checks that every file of review_files is in files_reviewed
   AP->>GH: replies in the threads and resolves the ones it verifies
-  AP->>GH: inline findings and summary with the head=sha marker
+  AP->>GH: inline findings and summary, with the head marker only when every file was read
   AP->>GH: status of the reviewed commit, success or failure
   AP->>GH: removes the claude-review label
   A->>GH: push with fixes
@@ -239,7 +240,9 @@ What `apply.mjs` does with each thread verdict:
 | `dismissed` | None: it is never resolved on its own | Replies and leaves it open for you to resolve |
 | `not_fixed`, or no verdict | — | Replies and counts as pending |
 
-The `Claude review` status of the reviewed commit ends as **success** if there are no pending items or new findings, and as **failure** if there are. A push puts it back to pending until the next re-review. The threads left open for you are blocked by the ruleset's resolved-conversations rule.
+**Chunks and coverage.** `collect.mjs` splits the since diff into one section per file, and each section into chunks of at most 40,000 characters in `.review-context/diff/`, with an `index.json` that lists every file. Lockfiles (`package-lock.json`, `*.lock`, `pnpm-lock.yaml`), generated files (`.astro/`, `dist/`, `*.min.js`, `*.map`) and binary diffs are listed as `skipped` and have no chunks. The model reads every chunk of every other file to the end (through parallel subagents when there are more than about 8 chunks) and lists in `files_reviewed` the paths it read in full. `apply.mjs` compares that list with the files the review had to read (`REVIEW_FILES`): each file missing from it is listed under *Not reviewed* and blocks the status, whose description counts them. A review that left files unread gets no `head=` marker in its summary, so the retry reads the whole range again. A PR with more than 500 changed files blocks as well, since the review lists only the first 500. If the list of files is missing or invalid, the coverage check is skipped and the summary says so.
+
+The `Claude review` status of the reviewed commit ends as **success** if there are no pending items, new findings or unread files, and as **failure** if there are. A push puts it back to pending until the next re-review. The threads left open for you are blocked by the ruleset's resolved-conversations rule.
 
 Defenses against prompt injection: Claude has no Bash, no write access, no network and no access to `.git/` or `/proc`, and the token it sees is read-only. The prompt, the scripts and the rules (`AGENTS.md`) come from `main`, so a PR does not change the rules by which it is judged. Only replies from collaborators reach the model. Before publishing, all model text is trimmed, credentials and mentions are removed, and `<!--` is neutralized so it cannot forge the markers. Findings are only published on files that the PR changes.
 
