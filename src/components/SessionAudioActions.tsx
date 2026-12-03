@@ -83,12 +83,17 @@ export function SessionAudioActions({ lang, sessionDate, sessionTopic }: Props) 
         return;
       }
       const body = (await res.json()) as { parts: RealignPart[] };
+      // Reload only when a part got new cues: otherwise the reload would only erase the reasons.
+      const changed = body.parts.some((part) => part.status === 'aligned');
       setFeedback({
         tone: 'ok',
-        lines: [...body.parts.map((part) => partLine(part, lang)), t(lang, 'session.audioRealignDone')],
+        lines: [
+          ...body.parts.map((part) => partLine(part, lang)),
+          ...(changed ? [t(lang, 'session.audioRealignDone')] : []),
+        ],
         queued: false,
       });
-      window.setTimeout(() => window.location.reload(), RELOAD_DELAY_MS);
+      if (changed) window.setTimeout(() => window.location.reload(), RELOAD_DELAY_MS);
     } catch {
       setFeedback({ tone: 'error', lines: [t(lang, 'session.audioError')], queued: false });
     } finally {
