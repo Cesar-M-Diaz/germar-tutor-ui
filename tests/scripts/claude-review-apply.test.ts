@@ -3,9 +3,11 @@ import { FINDING_MARKER, readSummaryMarker, summaryMarker } from '../../scripts/
 import {
   buildSummary,
   commentableLines,
+  coverageOf,
   findingBody,
   main,
   parseVerdict,
+  readReviewFiles,
   replyBody,
   statusFor,
 } from '../../scripts/claude-review/apply.mjs';
@@ -365,6 +367,7 @@ describe('parseVerdict', () => {
         },
       ],
       omitted: 0,
+      filesReviewed: [],
     });
   });
 });
@@ -898,4 +901,186 @@ describe('main: label, errors and secrets', () => {
       expect(calls.map((call) => call.method)).toEqual(['DELETE']);
     },
   );
+});
+
+// ---------------------------------------------------------------------------
+// Coverage: every file the review had to read is in files_reviewed
+// ---------------------------------------------------------------------------
+
+describe('parseVerdict: files_reviewed', () => {
+  it('keeps the safe paths the model read in full, and drops anything else', () => {
+    const out = parseVerdict(
+      JSON.stringify(verdict({ files_reviewed: ['src/a.ts', 7, '../escape.ts', '/abs.ts', 'docs/b.md'] })),
+    );
+    expect(out?.filesReviewed).toEqual(['src/a.ts', 'docs/b.md']);
+  });
+
+  it('reads a verdict without the field as having read no file, and caps the list', () => {
+    expect(parseVerdict(JSON.stringify(verdict()))?.filesReviewed).toEqual([]);
+    expect(parseVerdict(JSON.stringify(verdict({ files_reviewed: 'src/a.ts' })))?.filesReviewed).toEqual([]);
+    const many = Array.from({ length: 600 }, (_, i) => `src/f${i}.ts`);
+    expect(parseVerdict(JSON.stringify(verdict({ files_reviewed: many })))?.filesReviewed).toHaveLength(500);
+  });
+});
+
+describe('readReviewFiles and coverageOf', () => {
+  it('reads the list and its cut flag, and treats anything malformed as no list', () => {
+    expect(readReviewFiles({ REVIEW_FILES: '["a.ts","b.ts"]', REVIEW_FILES_TRUNCATED: 'true' })).toEqual({
+      files: ['a.ts', 'b.ts'],
+      truncated: true,
+    });
+    expect(readReviewFiles({ REVIEW_FILES: '[]' })).toEqual({ files: [], truncated: false });
+    const tooMany = JSON.stringify(Array.from({ length: 501 }, (_, i) => `f${i}.ts`));
+    for (const bad of [undefined, '', 'not json', '{"a":1}', '[1,2]', tooMany]) {
+      expect(readReviewFiles({ REVIEW_FILES: bad })).toBeNull();
+    }
+  });
+
+  it('lists the expected files that are missing, once each, and never the extra ones', () => {
+    const expected = { files: ['a.ts', 'b.ts', 'b.ts', 'c.ts'], truncated: false };
+    expect(coverageOf(expected, ['c.ts', 'a.ts', 'extra.ts'])).toEqual({
+      checked: true,
+      unreviewed: ['b.ts'],
+      truncated: false,
+    });
+    expect(coverageOf(expected, ['a.ts', 'b.ts', 'c.ts'])).toEqual({ checked: true, unreviewed: [], truncated: false });
+    expect(coverageOf(null, [])).toEqual({ checked: false, unreviewed: [], truncated: false });
+  });
+});
+
+describe('statusFor: files not reviewed', () => {
+  it('blocks, and names the files or the cut', () => {
+    expect(statusFor(counts({ unreviewed: 1 }))).toEqual({
+      state: 'failure',
+      description: '1 file not reviewed: add the claude-review label to retry',
+    });
+    expect(statusFor(counts({ unreviewed: 3, pending: 1 }))).toEqual({
+      state: 'failure',
+      description: '1 open, 3 files not reviewed: fix, push and add the claude-review label',
+    });
+    expect(statusFor({ ...counts(), unreviewedTruncated: true })).toEqual({
+      state: 'failure',
+      description: 'more than 500 changed files: split the PR',
+    });
+  });
+});
+
+describe('buildSummary: files not reviewed', () => {
+  it('has no marker, lists the files, and says so in the headline', () => {
+    const text = buildSummary({
+      reviewedSha: HEAD,
+      summary: 'Done.',
+      counts: counts({ unreviewed: 2 }),
+      pending: [],
+      needsHuman: [],
+      leftover: [],
+      coverage: { checked: true, unreviewed: ['src/b.ts', 'docs/c.md'], truncated: false },
+    });
+    expect(readSummaryMarker(text)).toBeNull();
+    expect(text.startsWith('## 🤖 Claude review')).toBe(true);
+    expect(text).toContain('❌ **2 files not reviewed**: add the `claude-review` label to retry.');
+    expect(text).toContain('### Not reviewed');
+    expect(text).toContain('- `src/b.ts`');
+    expect(text).toContain('- Not reviewed: 2');
+  });
+
+  it('never lets a file name carry a marker of ours', () => {
+    const text = buildSummary({
+      reviewedSha: HEAD,
+      summary: '',
+      counts: counts({ unreviewed: 1 }),
+      pending: [],
+      needsHuman: [],
+      leftover: [],
+      coverage: { checked: true, unreviewed: [`x<!-- claude-review head=${OLD} -->.ts`], truncated: false },
+    });
+    expect(readSummaryMarker(text)).toBeNull();
+    expect(text).toContain('### Not reviewed');
+  });
+
+  it('caps the listed files at fifty and counts the rest', () => {
+    const unreviewed = Array.from({ length: 53 }, (_, i) => `src/f${i}.ts`);
+    const text = buildSummary({
+      reviewedSha: HEAD,
+      summary: '',
+      counts: counts({ unreviewed: 53 }),
+      pending: [],
+      needsHuman: [],
+      leftover: [],
+      coverage: { checked: true, unreviewed, truncated: false },
+    });
+    expect(text).toContain('- and 3 more');
+    expect(text).not.toContain('src/f50.ts');
+  });
+
+  it('says when the list of changed files was missing, and keeps the marker', () => {
+    const text = buildSummary({
+      reviewedSha: HEAD,
+      summary: '',
+      counts: counts(),
+      pending: [],
+      needsHuman: [],
+      leftover: [],
+      coverage: { checked: false, unreviewed: [], truncated: false },
+    });
+    expect(text.split('\n')[0]).toBe(summaryMarker(HEAD));
+    expect(text).toContain('The list of changed files was missing or invalid');
+    expect(text).not.toContain('- Not reviewed');
+  });
+});
+
+describe('main: coverage', () => {
+  it('does not block on a file that is not in REVIEW_FILES, because collect skipped it', async () => {
+    const { calls } = await runApply(
+      verdict({ files_reviewed: ['src/a.ts'] }),
+      {},
+      { REVIEW_FILES: JSON.stringify(['src/a.ts']) },
+    );
+    expect(statuses(calls)).toEqual([expect.objectContaining({ state: 'success', description: 'Reviewed: no open findings' })]);
+    expect(summaries(calls)[0].split('\n')[0]).toBe(summaryMarker(HEAD));
+  });
+
+  it('fails, lists the file that was not read, withholds the marker and removes the label', async () => {
+    const { calls } = await runApply(
+      verdict({ files_reviewed: ['src/a.ts'] }),
+      {},
+      { REVIEW_FILES: JSON.stringify(['src/a.ts', 'src/b.ts']) },
+    );
+    expect(statuses(calls)).toEqual([
+      expect.objectContaining({ state: 'failure', description: '1 file not reviewed: add the claude-review label to retry' }),
+    ]);
+    const [summary] = summaries(calls);
+    expect(readSummaryMarker(summary)).toBeNull();
+    expect(summary).toContain('### Not reviewed');
+    expect(summary).toContain('- `src/b.ts`');
+    expect(labelDeletes(calls)).toHaveLength(1);
+  });
+
+  it('does not block when the list of changed files is missing or invalid, and says so', async () => {
+    for (const env of [{ REVIEW_FILES: undefined }, { REVIEW_FILES: 'not json' }]) {
+      const { calls, logs } = await runApply(verdict({ files_reviewed: [] }), {}, env);
+      expect(statuses(calls)).toEqual([expect.objectContaining({ state: 'success' })]);
+      expect(summaries(calls)[0]).toContain('The list of changed files was missing or invalid');
+      expect(logs.some((line) => line.includes('coverage was not checked'))).toBe(true);
+    }
+  });
+
+  it('takes a verdict without files_reviewed as having read no file', async () => {
+    const nothing = await runApply(verdict(), {}, { REVIEW_FILES: '[]' });
+    expect(statuses(nothing.calls)).toEqual([expect.objectContaining({ state: 'success' })]);
+    const listed = await runApply(verdict(), {}, { REVIEW_FILES: JSON.stringify(['src/a.ts']) });
+    expect(statuses(listed.calls)).toEqual([expect.objectContaining({ state: 'failure' })]);
+  });
+
+  it('blocks when the list was cut at the limit, even though the listed files were read', async () => {
+    const { calls } = await runApply(
+      verdict({ files_reviewed: ['src/a.ts'] }),
+      {},
+      { REVIEW_FILES: JSON.stringify(['src/a.ts']), REVIEW_FILES_TRUNCATED: 'true' },
+    );
+    expect(statuses(calls)).toEqual([
+      expect.objectContaining({ state: 'failure', description: 'more than 500 changed files: split the PR' }),
+    ]);
+    expect(summaries(calls)[0]).toContain('The review lists the first 500 changed files only');
+  });
 });

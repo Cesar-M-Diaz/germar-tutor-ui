@@ -1,6 +1,15 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { FINDING_MARKER, summaryMarker } from '../../scripts/claude-review/lib.mjs';
-import { main } from '../../scripts/claude-review/collect.mjs';
+import {
+  MAX_CHUNK_CHARS,
+  buildReviewIndex,
+  chunkSection,
+  main,
+  sectionPath,
+  skipReason,
+  splitFileSections,
+  unquoteName,
+} from '../../scripts/claude-review/collect.mjs';
 
 const TOKEN = 'ghs_TEST_TOKEN_MUST_NEVER_APPEAR_0123';
 const BASE = '1'.repeat(40);
@@ -279,7 +288,11 @@ describe('main', () => {
 
     const output = files.get(GITHUB_OUTPUT) ?? '';
     expect(output).toMatch(
-      new RegExp(`^head_sha=${HEAD}\\nskip_model=false\\nthread_count=0\\nprompt<<CLAUDE_REVIEW_EOF_[0-9a-f]{16}\\n`),
+      new RegExp(
+        `^head_sha=${HEAD}\\nskip_model=false\\nthread_count=0\\nreview_files_truncated=false\\n` +
+          `review_files<<CLAUDE_REVIEW_EOF_[0-9a-f]{16}\\n\\["src/a.ts"\\]\\nCLAUDE_REVIEW_EOF_[0-9a-f]{16}\\n` +
+          `prompt<<CLAUDE_REVIEW_EOF_[0-9a-f]{16}\\n`,
+      ),
     );
     expect(logs).toEqual([`PR #42 mode=initial threads=0 last_reviewed=${BASE.slice(0, 7)} (base) skip_model=false`]);
   });
@@ -459,5 +472,175 @@ describe('main', () => {
   it('reports a head that moved after the checkout', async () => {
     const { files } = await run({}, { pr: { headRefOid: MOVED } });
     expect(outJson(files, 'meta.json')).toMatchObject({ head_sha: HEAD, head_moved: true });
+  });
+});
+
+// ---------------------------------------------------------------------------
+// Per-file sections and chunks
+// ---------------------------------------------------------------------------
+
+const BIG_HEADER = 'diff --git a/big.ts b/big.ts\nindex 1..2 100644\n--- a/big.ts\n+++ b/big.ts\n';
+const LOCK_SECTION =
+  'diff --git a/package-lock.json b/package-lock.json\n--- a/package-lock.json\n+++ b/package-lock.json\n@@ -1 +1 @@\n-a\n+b\n';
+const BINARY_SECTION = 'diff --git a/img.png b/img.png\nindex 1..2 100644\nBinary files a/img.png and b/img.png differ\n';
+
+/** A hunk of six lines of about 40 characters each: about 260 characters in all. */
+function bigHunk(start: number): string {
+  const lines = Array.from({ length: 6 }, (_, i) => `+line ${start} ${i} ${'x'.repeat(30)}\n`);
+  return `@@ -${start},3 +${start},3 @@\n${lines.join('')}`;
+}
+
+describe('splitFileSections and sectionPath', () => {
+  it('splits on the file headers and drops text before the first one', () => {
+    expect(splitFileSections(`stray text\n${PR_DIFF}${SINCE_DIFF}`)).toEqual([PR_DIFF, SINCE_DIFF]);
+  });
+
+  it.each([
+    ['a modified file', 'diff --git a/src/a.ts b/src/a.ts\n--- a/src/a.ts\n+++ b/src/a.ts\n@@ -1 +1 @@\n-a\n+b\n', 'src/a.ts'],
+    ['an added file', 'diff --git a/new.ts b/new.ts\nnew file mode 100644\n--- /dev/null\n+++ b/new.ts\n@@ -0,0 +1 @@\n+a\n', 'new.ts'],
+    ['a deleted file, under its old path', 'diff --git a/gone.ts b/gone.ts\ndeleted file mode 100644\n--- a/gone.ts\n+++ /dev/null\n@@ -1 +0,0 @@\n-a\n', 'gone.ts'],
+    ['a rename with changes, under its new path', 'diff --git a/old.ts b/new.ts\nrename from old.ts\nrename to new.ts\n--- a/old.ts\n+++ b/new.ts\n@@ -1 +1 @@\n-a\n+b\n', 'new.ts'],
+    ['a rename without changes', 'diff --git a/p.ts b/q.ts\nsimilarity index 100%\nrename from p.ts\nrename to q.ts\n', 'q.ts'],
+    ['a binary file', BINARY_SECTION, 'img.png'],
+    ['a mode-only change', 'diff --git a/run.sh b/run.sh\nold mode 100644\nnew mode 100755\n', 'run.sh'],
+    ['a C-quoted name', 'diff --git "a/caf\\303\\251.md" "b/caf\\303\\251.md"\n--- "a/caf\\303\\251.md"\n+++ "b/caf\\303\\251.md"\n@@ -1 +1 @@\n-a\n+b\n', 'café.md'],
+    ['a name with a space, which git ends with a tab', 'diff --git a/my file.md b/my file.md\n--- a/my file.md\t\n+++ b/my file.md\t\n@@ -1 +1 @@\n-a\n+b\n', 'my file.md'],
+  ])('reads the path of %s', (_label, section, path) => {
+    expect(sectionPath(section)).toBe(path);
+  });
+
+  it('decodes the escapes of a C-quoted name, and leaves a plain one alone', () => {
+    expect(unquoteName('"a\\tb\\"c\\\\d"')).toBe('a\tb"c\\d');
+    expect(unquoteName('plain/name.ts')).toBe('plain/name.ts');
+  });
+});
+
+describe('skipReason', () => {
+  it('skips lockfiles, generated output and binary diffs, and reads everything else', () => {
+    expect(skipReason('package-lock.json', false)).toBe('lockfile');
+    expect(skipReason('apps/tool/yarn.lock', false)).toBe('lockfile');
+    expect(skipReason('pnpm-lock.yaml', false)).toBe('lockfile');
+    expect(skipReason('.astro/types.d.ts', false)).toBe('generated');
+    expect(skipReason('dist/server/entry.mjs', false)).toBe('generated');
+    expect(skipReason('public/app.min.js', false)).toBe('generated');
+    expect(skipReason('maps/app.js.map', false)).toBe('generated');
+    expect(skipReason('src/app.ts', true)).toBe('binary');
+    expect(skipReason('src/app.ts', false)).toBeUndefined();
+  });
+});
+
+describe('chunkSection', () => {
+  it('keeps a section within the limit as one chunk', () => {
+    expect(chunkSection(PR_DIFF)).toEqual([PR_DIFF]);
+  });
+
+  it('splits a long section on its hunks, repeats the header in each chunk, and loses no line', () => {
+    const section = BIG_HEADER + [1, 10, 20, 30, 40, 50].map(bigHunk).join('');
+    const chunks = chunkSection(section, 400);
+    expect(chunks.length).toBeGreaterThan(1);
+    for (const chunk of chunks) {
+      expect(chunk.length).toBeLessThanOrEqual(400);
+      expect(chunk.startsWith(BIG_HEADER)).toBe(true);
+      expect(chunk.slice(BIG_HEADER.length).startsWith('@@')).toBe(true);
+    }
+    expect(chunks.map((chunk) => chunk.slice(BIG_HEADER.length)).join('')).toBe(section.slice(BIG_HEADER.length));
+  });
+
+  it('splits a hunk longer than a chunk on its lines, and a line longer than a chunk by characters', () => {
+    const section = `${BIG_HEADER}@@ -1 +1 @@\n+${'a'.repeat(900)}\n`;
+    const chunks = chunkSection(section, 400);
+    expect(chunks.length).toBeGreaterThanOrEqual(3);
+    expect(chunks.every((chunk) => chunk.length <= 400 && chunk.startsWith(BIG_HEADER))).toBe(true);
+    expect(chunks.map((chunk) => chunk.slice(BIG_HEADER.length)).join('')).toBe(section.slice(BIG_HEADER.length));
+  });
+
+  it('never cuts a surrogate pair in two', () => {
+    const section = `${BIG_HEADER}@@ -1 +1 @@\n+${'a'.repeat(325)}😀${'b'.repeat(40)}\n`;
+    const chunks = chunkSection(section, 400);
+    expect(chunks.every((chunk) => !/[\ud800-\udbff]$/.test(chunk))).toBe(true);
+    expect(chunks.join('')).toContain('😀');
+  });
+});
+
+describe('buildReviewIndex', () => {
+  const BIG_SECTION = `${BIG_HEADER}${[1, 10].map(bigHunk).join('')}`;
+
+  it('gives every file an entry, and chunk files only to the files it reads', () => {
+    const index = buildReviewIndex(`${PR_DIFF}${LOCK_SECTION}${BINARY_SECTION}${BIG_SECTION}`, 400);
+    expect(index.index.files).toEqual([
+      { path: 'src/a.ts', chunks: ['diff/001-1.diff'], lines: 2, chars: PR_DIFF.length },
+      { path: 'package-lock.json', chunks: [], lines: 6, chars: LOCK_SECTION.length, skipped: 'lockfile' },
+      { path: 'img.png', chunks: [], lines: 3, chars: BINARY_SECTION.length, skipped: 'binary' },
+      { path: 'big.ts', chunks: ['diff/004-1.diff', 'diff/004-2.diff'], lines: 18, chars: BIG_SECTION.length },
+    ]);
+    expect(index.chunks.map((chunk) => chunk.name)).toEqual(['001-1.diff', '004-1.diff', '004-2.diff']);
+    expect(index.reviewFiles).toEqual(['src/a.ts', 'big.ts']);
+    expect(index.reviewFilesTruncated).toBe(false);
+  });
+
+  it('flags text before the first header, and a file list cut at the limit', () => {
+    expect(buildReviewIndex(`junk\n${PR_DIFF}`).strayText).toBe(true);
+    expect(buildReviewIndex(PR_DIFF).strayText).toBe(false);
+    const many = Array.from(
+      { length: 501 },
+      (_, i) => `diff --git a/f${i}.ts b/f${i}.ts\n--- a/f${i}.ts\n+++ b/f${i}.ts\n@@ -1 +1 @@\n+x\n`,
+    ).join('');
+    const index = buildReviewIndex(many);
+    expect(index.index.files).toHaveLength(501);
+    expect(index.reviewFiles).toHaveLength(500);
+    expect(index.reviewFilesTruncated).toBe(true);
+  });
+});
+
+describe('main: the since diff in chunks', () => {
+  it('writes the index and the chunks, and lists the files to review in the step outputs', async () => {
+    const long = `diff --git a/src/long.ts b/src/long.ts\n--- a/src/long.ts\n+++ b/src/long.ts\n${Array.from(
+      { length: 6 },
+      (_, i) => `@@ -${i} +${i} @@\n${Array.from({ length: 100 }, () => `+${'x'.repeat(99)}\n`).join('')}`,
+    ).join('')}`;
+    const text = `${SINCE_DIFF}${LOCK_SECTION}${long}`;
+    const { files, logs } = await run({}, { compare: { [`${BASE}...${HEAD}`]: { text } } });
+    expect(process.exitCode).toBeUndefined();
+
+    const index = outJson(files, 'diff/index.json');
+    expect(index.files.map((file: any) => [file.path, file.chunks.length, file.skipped ?? null])).toEqual([
+      ['src/a.ts', 1, null],
+      ['package-lock.json', 0, 'lockfile'],
+      ['src/long.ts', 2, null],
+    ]);
+    expect(index.files[2].chunks).toEqual(['diff/003-1.diff', 'diff/003-2.diff']);
+    for (const name of ['001-1.diff', '003-1.diff', '003-2.diff']) {
+      expect(out(files, `diff/${name}`).length).toBeLessThanOrEqual(MAX_CHUNK_CHARS);
+    }
+    expect(out(files, 'diff/003-2.diff').startsWith('diff --git a/src/long.ts b/src/long.ts\n')).toBe(true);
+    expect(files.has('review/diff/002-1.diff')).toBe(false);
+
+    const output = files.get(GITHUB_OUTPUT) ?? '';
+    expect(output).toContain('review_files_truncated=false\n');
+    const listed = /review_files<<(CLAUDE_REVIEW_EOF_[0-9a-f]{16})\n(.*)\n\1\n/.exec(output);
+    expect(JSON.parse(listed?.[2] ?? 'null')).toEqual(['src/a.ts', 'src/long.ts']);
+    expect(logs.some((line) => line.startsWith('::warning::'))).toBe(false);
+  });
+
+  it('chunks the whole since diff, even the part that the context copy cuts at the cap', async () => {
+    const big = `diff --git a/big.txt b/big.txt\n--- a/big.txt\n+++ b/big.txt\n@@ -1 +1 @@\n+${'x'.repeat(400000)}${'y'.repeat(10)}\n`;
+    const { files } = await run({}, { compare: { [`${BASE}...${HEAD}`]: { text: big } } });
+    expect(outJson(files, 'meta.json')).toMatchObject({ since_diff_truncated: true });
+    const chunkNames = [...files.keys()].filter((key) => key.startsWith('review/diff/') && key.endsWith('.diff'));
+    expect(chunkNames.length).toBeGreaterThan(1);
+    expect(chunkNames.map((key) => files.get(key) ?? '').join('')).toContain('y'.repeat(10));
+  });
+
+  it('lists at most 500 files and flags the cut', async () => {
+    const text = Array.from(
+      { length: 501 },
+      (_, i) => `diff --git a/f${i}.ts b/f${i}.ts\n--- a/f${i}.ts\n+++ b/f${i}.ts\n@@ -1 +1 @@\n+x\n`,
+    ).join('');
+    const { files, logs } = await run({}, { compare: { [`${BASE}...${HEAD}`]: { text } } });
+    const output = files.get(GITHUB_OUTPUT) ?? '';
+    expect(output).toContain('review_files_truncated=true\n');
+    const listed = /review_files<<(CLAUDE_REVIEW_EOF_[0-9a-f]{16})\n(.*)\n\1\n/.exec(output);
+    expect(JSON.parse(listed?.[2] ?? 'null')).toHaveLength(500);
+    expect(logs.some((line) => line.startsWith('::warning::') && line.includes('500'))).toBe(true);
   });
 });

@@ -16,6 +16,7 @@ import {
   LABEL,
   LIMITS,
   MAX_FINDINGS,
+  MAX_REVIEW_FILES,
   SHA_RE,
   STATUS_CONTEXT,
   createContext,
@@ -39,10 +40,11 @@ import {
  * @typedef {'high' | 'medium' | 'low'} Severity
  * @typedef {'bug' | 'security' | 'rules'} Category
  * @typedef {{ path: string, line: number, severity: Severity, category: Category, title: string, body: string, placeable: boolean }} Finding
- * @typedef {{ summary: string, threads: ThreadVerdict[], findings: Finding[], omitted: number }} Verdict
+ * @typedef {{ summary: string, threads: ThreadVerdict[], findings: Finding[], omitted: number, filesReviewed: string[] }} Verdict
  * @typedef {{ databaseId: number, url: string | null, body?: string | null, author: { __typename?: string, login?: string } | null, originalCommit: { oid: string } | null }} ThreadComment
  * @typedef {{ id: string, isResolved: boolean, path: string, comments: { nodes: Array<ThreadComment | null> } }} ReviewThread
- * @typedef {{ resolved: number, obsolete: number, pending: number, needsHuman: number, unjudged: number, findings: number, omitted: number }} Counts
+ * @typedef {{ resolved: number, obsolete: number, pending: number, needsHuman: number, unjudged: number, findings: number, omitted: number, unreviewed?: number, unreviewedTruncated?: boolean }} Counts
+ * @typedef {{ checked: boolean, unreviewed: string[], truncated: boolean }} Coverage
  * @typedef {{ path: string, url: string | null, note: string, reason?: string }} ThreadRow
  * @typedef {{ names: Set<string>, truncated: boolean }} ChangedNames
  */
@@ -57,6 +59,11 @@ const LEFTOVER_CHARS = 1000;
 const NO_VERDICT_NOTE = 'no verdict in this review';
 const FOOTER = '<sub>When you fix it, push and add the `claude-review` label.</sub>';
 const LEFTOVER_HEADING = '### Findings that could not be posted inline';
+const NOT_REVIEWED_HEADING = '### Not reviewed';
+/** Paths listed under "Not reviewed"; the rest is counted. */
+const MAX_LISTED_FILES = 50;
+const UNCHECKED_NOTE =
+  '⚠️ The list of changed files was missing or invalid, so the review did not check that every file was read.';
 const THREAD_STATUSES = new Set(['fixed', 'not_fixed', 'obsolete', 'dismissed']);
 const SEVERITIES = new Set(['high', 'medium', 'low']);
 const CATEGORIES = new Set(['bug', 'security', 'rules']);
@@ -165,7 +172,8 @@ export async function main(deps = {}) {
  * Parses and validates the model's verdict. Null when it is not JSON or lacks the verdict shape. Every
  * text is sanitized. A finding without a title is dropped; one with an unsafe path or line is kept as
  * not placeable (summary only), so a real problem with a bad location still blocks. The first
- * MAX_FINDINGS findings are kept and the rest are counted in `omitted`.
+ * MAX_FINDINGS findings are kept and the rest are counted in `omitted`. `files_reviewed` is read as a list
+ * of safe paths; a verdict without it, from an older prompt or schema, lists none.
  * @param {unknown} text
  * @returns {Verdict | null}
  */
@@ -220,11 +228,15 @@ export function parseVerdict(text) {
     });
   }
   const findings = valid.slice(0, MAX_FINDINGS);
+  const filesReviewed = Array.isArray(json.files_reviewed)
+    ? json.files_reviewed.filter((path) => typeof path === 'string' && isSafePath(path)).slice(0, MAX_REVIEW_FILES)
+    : [];
   return {
     summary: sanitizeModelText(json.summary, LIMITS.summary),
     threads,
     findings,
     omitted: valid.length - findings.length,
+    filesReviewed,
   };
 }
 
@@ -286,22 +298,32 @@ export function replyBody(kind, note) {
 }
 
 /**
- * The commit status for the counts. Blocking items are pending threads, threads without a verdict,
- * new findings and omitted findings. Threads for humans never block: the ruleset already does.
- * @param {Counts | Pick<Counts, 'pending' | 'unjudged' | 'findings' | 'omitted'>} counts
+ * The commit status for the counts. Blocking items are pending threads, threads without a verdict, new
+ * findings, omitted findings and files the review did not read in full. Threads for humans never block:
+ * the ruleset already does.
+ * @param {Partial<Counts>} counts
  * @returns {{ state: 'success' | 'failure', description: string }}
  */
 export function statusFor(counts) {
-  const blocking = blockingOf(counts);
-  if (blocking === 0) return { state: 'success', description: 'Reviewed: no open findings' };
-  return {
-    state: 'failure',
-    description: `${blocking} open: fix, push and add the claude-review label`,
-  };
+  const open = openOf(counts);
+  const missed = notReviewedOf(counts);
+  if (open + missed === 0) return { state: 'success', description: 'Reviewed: no open findings' };
+  const listed = counts.unreviewed ?? 0;
+  /** @type {string[]} */
+  const parts = [];
+  if (open > 0) parts.push(`${open} open`);
+  if (listed > 0) parts.push(`${listed} ${plural(listed, 'file', 'files')} not reviewed`);
+  else if (missed > 0) parts.push(`more than ${MAX_REVIEW_FILES} changed files`);
+  let action = 'split the PR';
+  if (open > 0) action = 'fix, push and add the claude-review label';
+  else if (listed > 0) action = 'add the claude-review label to retry';
+  return { state: 'failure', description: `${parts.join(', ')}: ${action}` };
 }
 
 /**
- * The summary comment. Its first line is the marker of the reviewed commit; collect reads it.
+ * The summary comment. Its first line is the marker of the reviewed commit, which collect reads. A review
+ * that left files unread gets no marker: the next review then starts from an earlier commit and reads
+ * those files again, instead of taking this commit as reviewed.
  * @param {{
  *   reviewedSha: string,
  *   headSha?: string,
@@ -310,21 +332,17 @@ export function statusFor(counts) {
  *   pending: ThreadRow[],
  *   needsHuman: ThreadRow[],
  *   leftover: Finding[],
+ *   coverage?: Coverage,
  * }} input
  * @returns {string}
  */
 export function buildSummary(input) {
   const { reviewedSha, headSha, counts, pending, needsHuman, leftover } = input;
+  const coverage = input.coverage ?? { checked: true, unreviewed: [], truncated: false };
   const summary = sanitizeModelText(input.summary, LIMITS.summary);
-  const blocking = blockingOf(counts);
-  const lines = [
-    summaryMarker(reviewedSha),
-    `## 🤖 Claude review · ${codeSpan(reviewedSha.slice(0, 7))}`,
-    '',
-    blocking === 0
-      ? '✅ **Ready**: no open findings remain.'
-      : `❌ **${blocking} open ${plural(blocking, 'item', 'items')}**: fix, push and add the \`claude-review\` label.`,
-  ];
+  /** @type {string[]} */
+  const lines = notReviewedOf(counts) === 0 ? [summaryMarker(reviewedSha)] : [];
+  lines.push(`## 🤖 Claude review · ${codeSpan(reviewedSha.slice(0, 7))}`, '', headlineOf(counts));
   if (headSha && headSha !== reviewedSha) {
     lines.push(
       '',
@@ -338,11 +356,16 @@ export function buildSummary(input) {
     `- Still open: ${counts.pending}`,
     `- For you to resolve: ${counts.needsHuman}`,
     `- No verdict: ${counts.unjudged}`,
+    ...(coverage.checked ? [`- Not reviewed: ${notReviewedOf(counts)}`] : []),
     `- New findings: ${counts.findings}${
       counts.omitted > 0 ? ` (${counts.omitted} more not posted: at most ${MAX_FINDINGS} per review)` : ''
     }`,
   );
+  if (!coverage.checked) lines.push('', UNCHECKED_NOTE);
   if (summary !== '') lines.push('', summary);
+  if (coverage.unreviewed.length > 0 || coverage.truncated) {
+    lines.push('', NOT_REVIEWED_HEADING, '', ...notReviewedLines(coverage));
+  }
   if (pending.length > 0) {
     lines.push('', '### Still open', '', ...pending.map((row) => withNote(`- ${threadLink(row)}`, row.note)));
   }
@@ -418,12 +441,23 @@ async function review(ctx, sha) {
     );
   }
   const verdicts = new Map(verdict.threads.map((entry) => [entry.thread_id, entry]));
+  // Every file the review had to read must be in files_reviewed. Without the list, the check is skipped.
+  const coverage = coverageOf(readReviewFiles(ctx.env), verdict.filesReviewed);
+  if (!coverage.checked) {
+    ctx.log('claude-review: the list of changed files is missing or invalid, so coverage was not checked');
+  }
 
   const judged = await judgeThreads(ctx, sha, open, verdicts);
   const leftover = await publishFindings(ctx, sha, pull.baseRefOid, verdict.findings);
 
   /** @type {Counts} */
-  const counts = { ...judged.tally, findings: verdict.findings.length, omitted: verdict.omitted };
+  const counts = {
+    ...judged.tally,
+    findings: verdict.findings.length,
+    omitted: verdict.omitted,
+    unreviewed: coverage.unreviewed.length,
+    unreviewedTruncated: coverage.truncated,
+  };
   const runUrl = runUrlOf(ctx);
   const summaryUrl = await postSummary(ctx, {
     reviewedSha: sha,
@@ -433,6 +467,7 @@ async function review(ctx, sha) {
     pending: judged.pending,
     needsHuman: judged.needsHuman,
     leftover,
+    coverage,
   });
   const { state, description } = statusFor(counts);
   await postStatus(ctx, sha, state, description, summaryUrl ?? runUrl);
@@ -440,7 +475,9 @@ async function review(ctx, sha) {
   ctx.log(
     `claude-review: ${state} · resolved=${counts.resolved} obsolete=${counts.obsolete} ` +
       `pending=${counts.pending} needs-human=${counts.needsHuman} unjudged=${counts.unjudged} ` +
-      `findings=${counts.findings} omitted=${counts.omitted} summary-only=${leftover.length}`,
+      `findings=${counts.findings} omitted=${counts.omitted} summary-only=${leftover.length} ` +
+      `not-reviewed=${counts.unreviewed}${coverage.truncated ? '+' : ''} ` +
+      `coverage=${coverage.checked ? 'checked' : 'unchecked'}`,
   );
 }
 
@@ -771,9 +808,43 @@ async function removeLabel(ctx) {
 function readVerdict(env) {
   const text = env.VERDICT_JSON ?? '';
   if ((env.SKIP_MODEL ?? '').trim() === 'true' && text.trim() === '') {
-    return { summary: '', threads: [], findings: [], omitted: 0 };
+    return { summary: '', threads: [], findings: [], omitted: 0, filesReviewed: [] };
   }
   return parseVerdict(text);
+}
+
+/**
+ * The files the review had to read, from the collect job: REVIEW_FILES (a JSON array of paths) and
+ * REVIEW_FILES_TRUNCATED. Null when the list is missing, or is not a JSON array of at most MAX_REVIEW_FILES
+ * strings: the coverage check is then skipped, and the summary says so.
+ * @param {Record<string, string | undefined>} env
+ * @returns {{ files: string[], truncated: boolean } | null}
+ */
+export function readReviewFiles(env) {
+  let list;
+  try {
+    list = JSON.parse((env.REVIEW_FILES ?? '').trim());
+  } catch {
+    return null;
+  }
+  if (!Array.isArray(list) || list.length > MAX_REVIEW_FILES || !list.every((path) => typeof path === 'string')) {
+    return null;
+  }
+  return { files: list, truncated: (env.REVIEW_FILES_TRUNCATED ?? '').trim() === 'true' };
+}
+
+/**
+ * Which of the files the review had to read are missing from the list the model says it read in full.
+ * Skipped files are not in the list at all, so they never count.
+ * @param {{ files: string[], truncated: boolean } | null} expected from readReviewFiles
+ * @param {string[]} reviewed the verdict's files_reviewed
+ * @returns {Coverage}
+ */
+export function coverageOf(expected, reviewed) {
+  if (expected === null) return { checked: false, unreviewed: [], truncated: false };
+  const done = new Set(reviewed);
+  const unreviewed = [...new Set(expected.files)].filter((path) => !done.has(path));
+  return { checked: true, unreviewed, truncated: expected.truncated };
 }
 
 /**
@@ -825,11 +896,58 @@ function tokenOf(env) {
 }
 
 /**
- * @param {Counts | Pick<Counts, 'pending' | 'unjudged' | 'findings' | 'omitted'>} counts
+ * Blocking items that a fix settles: open threads, threads without a verdict, new findings, omitted ones.
+ * @param {Partial<Counts>} counts
  * @returns {number}
  */
-function blockingOf(counts) {
-  return counts.pending + counts.unjudged + counts.findings + counts.omitted;
+function openOf(counts) {
+  return (counts.pending ?? 0) + (counts.unjudged ?? 0) + (counts.findings ?? 0) + (counts.omitted ?? 0);
+}
+
+/**
+ * Blocking items that a retry settles: files the review did not read in full, and a file list that was cut.
+ * @param {Partial<Counts>} counts
+ * @returns {number}
+ */
+function notReviewedOf(counts) {
+  return (counts.unreviewed ?? 0) + (counts.unreviewedTruncated === true ? 1 : 0);
+}
+
+/**
+ * The line under the summary heading: what blocks, or that nothing does.
+ * @param {Partial<Counts>} counts
+ * @returns {string}
+ */
+function headlineOf(counts) {
+  const open = openOf(counts);
+  const missed = notReviewedOf(counts);
+  if (open + missed === 0) return '✅ **Ready**: no open findings remain.';
+  const listed = counts.unreviewed ?? 0;
+  /** @type {string[]} */
+  const parts = [];
+  if (open > 0) parts.push(`${open} open ${plural(open, 'item', 'items')}`);
+  if (listed > 0) parts.push(`${listed} ${plural(listed, 'file', 'files')} not reviewed`);
+  else if (missed > 0) parts.push(`more than ${MAX_REVIEW_FILES} changed files`);
+  let action = 'split the PR.';
+  if (open > 0) action = 'fix, push and add the `claude-review` label.';
+  else if (listed > 0) action = 'add the `claude-review` label to retry.';
+  return `❌ **${parts.join(' and ')}**: ${action}`;
+}
+
+/**
+ * The rows of the "Not reviewed" section: at most MAX_LISTED_FILES paths, then the count of the rest, and
+ * the cut of the file list when there was one.
+ * @param {Coverage} coverage
+ * @returns {string[]}
+ */
+function notReviewedLines(coverage) {
+  const rows = coverage.unreviewed.slice(0, MAX_LISTED_FILES).map((path) => `- ${codeSpan(path)}`);
+  const more = coverage.unreviewed.length - MAX_LISTED_FILES;
+  if (more > 0) rows.push(`- and ${more} more`);
+  if (coverage.truncated) {
+    rows.push(`- The review lists the first ${MAX_REVIEW_FILES} changed files only: the rest were not checked.`);
+  }
+  return rows;
 }
 
 /**
@@ -870,10 +988,11 @@ function isSafeUrl(value) {
 
 /**
  * @param {string} text
- * @returns {string} the text in a code span, with the characters that would end it removed
+ * @returns {string} the text in a code span, with the characters that would end it removed. `<!--` is cut
+ *   too, so a path can never read as one of our markers (readSummaryMarker finds the first one).
  */
 function codeSpan(text) {
-  return `\`${text.replace(/[`\r\n]/g, '')}\``;
+  return `\`${text.replace(/[`\r\n]/g, '').replace(/<!--/g, '&lt;!--')}\``;
 }
 
 /**
